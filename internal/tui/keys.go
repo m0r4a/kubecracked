@@ -3,6 +3,7 @@ package tui
 // Key handling for the list, detail and filter.
 
 import (
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"strings"
@@ -71,6 +72,8 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.jump(false)
 	case "G", "end":
 		m.jump(true)
+	case "a":
+		m.randomPick()
 	case "]", "}":
 		m.nextCategory(1)
 	case "[", "{":
@@ -279,4 +282,34 @@ func (m *model) nextCategory(dir int) {
 func (m *model) hasWorkspace(ch *challenge.Challenge) bool {
 	_, err := os.Stat(m.r.Workspace(ch))
 	return err == nil
+}
+
+// randomPick moves the cursor to a random challenge in the list. It prefers
+// the ones you can start now: not done, not locked and available on the
+// cluster.
+func (m *model) randomPick() {
+	var ready, others []int
+	for i, r := range m.rows {
+		if r.ch == nil || i == m.cursor {
+			continue
+		}
+		if !m.prog[r.ch.ID].Done() && len(m.locked(r.ch)) == 0 && len(m.missing(r.ch)) == 0 {
+			ready = append(ready, i)
+		} else {
+			others = append(others, i)
+		}
+	}
+	pool := ready
+	if len(pool) == 0 {
+		pool = others
+	}
+	if len(pool) == 0 {
+		m.setMsg(msgInfo, "there's nothing else to pick in this list")
+		return
+	}
+	m.cursor = pool[rand.IntN(len(pool))]
+	m.confirm = ""
+	m.clampScroll()
+	m.refreshDetail(true)
+	m.setMsg(msgInfo, "picked %s at random, press a again for another one", m.rows[m.cursor].ch.ID)
 }

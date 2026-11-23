@@ -358,14 +358,16 @@ func (m *model) viewList() string {
 	if m.filtering || m.filter.Value() != "" {
 		lines = append(lines, m.filter.View())
 	}
-	end := min(len(m.rows), m.offset+m.listHeight())
+	// Sticky header: when the list starts in the middle of a category, that
+	// category's header stays on top until its last challenge scrolls away.
+	if m.offset < len(m.rows) && m.rows[m.offset].header == "" {
+		lines = append(lines, headerLine(m.rows[m.headerOf(m.offset)], w))
+	}
+	end := min(len(m.rows), m.offset+m.visibleRows())
 	for i := m.offset; i < end; i++ {
 		r := m.rows[i]
 		if r.header != "" {
-			count := theme.Dim.Render(fmt.Sprintf("%d/%d", r.done, r.total))
-			title := theme.Accent.Render(strings.ToUpper(r.header))
-			pad := max(1, w-lipgloss.Width(title)-lipgloss.Width(count))
-			lines = append(lines, title+strings.Repeat(" ", pad)+count)
+			lines = append(lines, headerLine(r, w))
 			continue
 		}
 		lines = append(lines, m.listRow(r.ch, i == m.cursor, w))
@@ -374,6 +376,15 @@ func (m *model) viewList() string {
 		lines = append(lines, theme.Dim.Render("nothing here"))
 	}
 	return box(strings.Join(lines, "\n"), m.leftWidth(), m.bodyHeight(), true)
+}
+
+// headerLine renders a category header row: its title and how many of its
+// challenges are done.
+func headerLine(r row, w int) string {
+	count := theme.Dim.Render(fmt.Sprintf("%d/%d", r.done, r.total))
+	title := theme.Accent.Render(strings.ToUpper(r.header))
+	pad := max(1, w-lipgloss.Width(title)-lipgloss.Width(count))
+	return title + strings.Repeat(" ", pad) + count
 }
 
 func (m *model) listRow(ch *challenge.Challenge, sel bool, w int) string {
@@ -411,7 +422,7 @@ func (m *model) listRow(ch *challenge.Challenge, sel bool, w int) string {
 	pad := max(1, w-lipgloss.Width(left)-lipgloss.Width(diff))
 	line := left + strings.Repeat(" ", pad) + diff
 	if sel {
-		return lipgloss.NewStyle().Background(theme.Deep).Render(line)
+		return fillBackground(line, theme.Deep)
 	}
 	return line
 }
@@ -467,7 +478,7 @@ func (m *model) viewKeys() string {
 		if ch := m.selected(); ch != nil && runner.HasMainFile(ch) {
 			keys = append(keys, kb{"e", filepath.Base(m.r.MainFile(ch))})
 		}
-		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"d", "docs"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f/F", "filter"}, {"tab", "view"}, {"q", "quit"}}...)
+		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"d", "docs"}, {"a", "random"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f/F", "filter"}, {"tab", "view"}, {"q", "quit"}}...)
 	default:
 		keys = []kb{{"↑↓", "scroll"}, {"tab", "view"}, {"q", "quit"}}
 	}

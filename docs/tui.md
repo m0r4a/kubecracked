@@ -190,7 +190,14 @@ filters, search, cluster env):
 5. The cursor goes back to the same challenge ID if it's still visible.
 
 `move()` skips header rows; `clampScroll()` keeps the cursor visible and shows the category header when scrolling up
-to the first item.
+to the first item. When the list starts in the middle of a category, `viewList` pins that category's header on the
+first line (a sticky header), so `visibleRows()` is one less and `clampScroll` scrolls one row earlier. `a`
+(`randomPick`) jumps to a random challenge you can start (not done, not locked, available), or any other one if none
+is left.
+
+The selected row is painted with `fillBackground`, which sets the background cell by cell on a lipgloss `Canvas`.
+`Style.Background` on the whole line isn't enough, because the reset after each styled part (icon, type, title)
+clears it. The docs window uses the same helper.
 
 Row icons (Nerd Font glyphs from `theme/icons.go`): `IconPass` done, `IconStarted` in progress (only the active challenge), `IconAttempted` started before
 and given up, `IconNew` new,

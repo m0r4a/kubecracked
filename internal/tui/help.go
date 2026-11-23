@@ -14,7 +14,7 @@ You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecra
 
 | key | action |
 |---|---|
-| j/k, ↑/↓ | move · **[ ]** jump category · **g/G** top/bottom |
+| j/k, ↑/↓ | move · **[ ]** jump category · **g/G** top/bottom · **a** a random challenge you can start |
 | J/K, pgup/pgdn | scroll the description |
 | s / enter | start (set up) the challenge · **!** then **s** bypasses a lock |
 | e | open the challenge's file in $EDITOR (only when it has one: answer.txt or a starter file) |

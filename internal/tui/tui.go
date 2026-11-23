@@ -356,20 +356,45 @@ func (m *model) listHeight() int {
 	return max(h, 1)
 }
 
+// clampScroll moves the list's offset so the cursor is visible.
 func (m *model) clampScroll() {
-	h := m.listHeight()
-	c := m.cursor
-	// Keep the category header visible when scrolling up to its first item.
-	if c > 0 && m.rows[c-1].header != "" {
-		c--
+	if len(m.rows) == 0 {
+		m.offset = 0
+		return
 	}
-	if c < m.offset {
-		m.offset = c
+	// Don't leave empty space at the bottom when the list got shorter.
+	m.offset = max(0, min(m.offset, len(m.rows)-m.listHeight()))
+	// Scrolling up: show the cursor, and its category header when it's the
+	// first item of the category.
+	top := m.cursor
+	if top > 0 && m.rows[top-1].header != "" {
+		top--
 	}
-	if m.cursor >= m.offset+h {
-		m.offset = m.cursor - h + 1
+	if top < m.offset {
+		m.offset = top
 	}
-	m.offset = max(0, min(m.offset, max(0, len(m.rows)-h)))
+	// Scrolling down: move until the cursor fits under the sticky header.
+	for m.cursor >= m.offset+m.visibleRows() {
+		m.offset++
+	}
+}
+
+// visibleRows is how many rows fit in the list from the current offset. When
+// the first one is a challenge, its category header is pinned on top
+// (viewList) and takes one line.
+func (m *model) visibleRows() int {
+	if m.offset < len(m.rows) && m.rows[m.offset].header == "" {
+		return m.listHeight() - 1
+	}
+	return m.listHeight()
+}
+
+// headerOf returns the index of the category header above row i.
+func (m *model) headerOf(i int) int {
+	for i > 0 && m.rows[i].header == "" {
+		i--
+	}
+	return i
 }
 
 func (m *model) leftWidth() int  { return min(max(m.width*2/5, 40), 64) }
