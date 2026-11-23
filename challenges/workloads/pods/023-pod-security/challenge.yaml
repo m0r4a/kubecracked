@@ -1,0 +1,73 @@
+id: pods-023
+title: Restricted by the namespace
+category: workloads
+resource: pods
+resources: [namespaces, deployments]
+type: fix
+difficulty: 4
+description: |
+  Namespace `kc-pods-023` enforces the **restricted** Pod Security Standard. Deployment `web`
+  (`nginxinc/nginx-unprivileged:1.27-alpine`, which already runs as a non-root user) has **0 Pods**: none
+  can be created.
+
+  Fix the Deployment so it becomes **available**. The namespace must keep enforcing `restricted`.
+hints:
+  - "The ReplicaSet's events (`kubectl describe rs -l app=web`) list every violation."
+  - "Restricted wants `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities: {drop: [ALL]}` and `seccompProfile: {type: RuntimeDefault}`."
+docs:
+  - title: Pod Security Standards
+    url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+    summary: What the privileged, baseline and restricted profiles require
+  - title: Pod Security Admission
+    url: https://kubernetes.io/docs/concepts/security/pod-security-admission/
+    summary: How namespace labels enforce, audit or warn on a profile
+  - title: Configure a security context
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+    summary: Pod and container security settings
+    explain: pods.spec.containers.securityContext
+setup:
+  script: |
+    kubectl label namespace "$KC_NS" pod-security.kubernetes.io/enforce=restricted --overwrite
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginxinc/nginx-unprivileged:1.27-alpine
+              ports:
+                - containerPort: 8080
+    YAML
+solution:
+  notes: |
+    The ReplicaSet can't create Pods: `violates PodSecurity "restricted:latest"`. Add the four settings the
+    restricted profile requires.
+  script: |
+    kubectl patch deployment web -n "$KC_NS" --type=strategic -p '{"spec":{"template":{"spec":{
+      "securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},
+      "containers":[{"name":"web","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}}}'
+checks:
+  - name: the namespace still enforces restricted
+    resource: namespaces
+    objName: kc-pods-023
+    namespace: ""
+    assert:
+      - path: .metadata.labels.pod-security\.kubernetes\.io/enforce
+        equals: restricted
+  - name: web is available
+    resource: deployments
+    objName: web
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+        message: web has no available replica yet

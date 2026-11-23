@@ -1,0 +1,78 @@
+id: pods-014
+title: Killed before it could start
+category: workloads
+resource: pods
+resources: [deployments]
+type: fix
+difficulty: 4
+description: |
+  Deployment `slowpoke` in `kc-pods-014` runs an app that needs about **40 seconds** to warm up before it
+  serves HTTP on port 80. Its Pods restart over and over and never become available.
+
+  The **liveness probe** is tuned for the running app: keep it exactly as it is. Don't change the command
+  either. Fix the Deployment so the app gets the time it needs at startup and the Deployment becomes
+  **available**.
+hints:
+  - "`kubectl describe pod`: which probe fails, and when does the kubelet restart the container?"
+  - "There is a probe type made for slow starters. While it hasn't succeeded, the liveness probe doesn't run."
+docs:
+  - title: Liveness, readiness and startup probes
+    url: https://kubernetes.io/docs/concepts/workloads/pods/probes/
+    summary: What each probe decides and how they interact
+  - title: Configure probes
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+    summary: HTTP, TCP and exec probes with their timing fields
+    explain: pods.spec.containers.startupProbe
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: slowpoke
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: slowpoke}
+      template:
+        metadata:
+          labels: {app: slowpoke}
+        spec:
+          containers:
+            - name: app
+              image: nginx:1.27-alpine
+              command: [sh, -c, 'echo warming up; sleep 40; exec nginx -g "daemon off;"']
+              ports:
+                - containerPort: 80
+              livenessProbe:
+                httpGet: {path: /, port: 80}
+                initialDelaySeconds: 5
+                periodSeconds: 5
+                failureThreshold: 3
+solution:
+  notes: |
+    The liveness probe starts failing after 5s and kills the container after 3 failures, long before the app
+    listens. A `startupProbe` holds the liveness probe back until the app answers once; here it allows up to
+    5s x 20 = 100s.
+  script: |
+    kubectl patch deployment slowpoke -n "$KC_NS" --type=json -p '[{"op":"add","path":"/spec/template/spec/containers/0/startupProbe","value":{"httpGet":{"path":"/","port":80},"periodSeconds":5,"failureThreshold":20}}]'
+checks:
+  - name: slowpoke is available
+    resource: deployments
+    objName: slowpoke
+    timeout: 180s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+        message: slowpoke has no available replica yet
+  - name: the liveness probe and the command are unchanged
+    resource: deployments
+    objName: slowpoke
+    assert:
+      - path: .spec.template.spec.containers[0].livenessProbe.initialDelaySeconds
+        equals: 5
+      - path: .spec.template.spec.containers[0].livenessProbe.periodSeconds
+        equals: 5
+      - path: .spec.template.spec.containers[0].livenessProbe.failureThreshold
+        equals: 3
+      - path: .spec.template.spec.containers[0].command[2]
+        contains: sleep 40

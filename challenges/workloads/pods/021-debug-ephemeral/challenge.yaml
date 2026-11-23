@@ -1,0 +1,53 @@
+id: pods-021
+title: Debug a container without a shell
+category: workloads
+resource: pods
+type: imperative
+difficulty: 4
+description: |
+  Pod `silent` in `kc-pods-021` runs a minimal image with **no shell and no tools**: `kubectl exec` has nothing
+  to run in it.
+
+  Attach an **ephemeral debug container** (`busybox:1.37`) that shares the process namespace of the container
+  `app`, and find out which program runs as its main process. Write that program's path into `answer.txt`.
+hints:
+  - "`kubectl debug -it silent --image=busybox:1.37 --target=app`"
+  - "With `--target`, `ps` in the debug container lists the processes of `app` too."
+docs:
+  - title: Debug running Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+    summary: Ephemeral containers with kubectl debug, and process namespace targeting
+  - title: Ephemeral containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/ephemeral-containers/
+    summary: Temporary containers added to a running Pod for troubleshooting
+    explain: pods.spec.ephemeralContainers.targetContainerName
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: silent
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10.2
+  waitFor: [pod/silent]
+solution:
+  script: |
+    kubectl debug silent -n "$KC_NS" --image=busybox:1.37 --target=app -c debugger -- sh -c 'ps; sleep 600'
+    echo /pause > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: an ephemeral container targets app
+    resource: pods
+    objName: silent
+    assert:
+      - path: .spec.ephemeralContainers[*].targetContainerName
+        contains: app
+        message: no ephemeral container targets the container app
+  - name: answer.txt names the main program
+    type: answer
+    path: answer.txt
+    assert:
+      - matches: '^/?pause$'

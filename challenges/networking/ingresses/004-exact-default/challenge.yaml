@@ -1,0 +1,167 @@
+id: ing-004
+title: Exact paths and a catch-all
+category: networking
+resource: ingresses
+type: build
+difficulty: 3
+requires: [ingress, cilium]
+description: |
+  Services `web` and `health` (port 80) run in `kc-ing-004`. Create Ingress `site` (IngressClass `cilium`) for
+  host **`site.kubecracked.local`** where:
+
+  - **only** the exact path `/healthz` goes to `health`; `/healthz/details` must **not**
+  - every other path of `site.kubecracked.local` goes to `web`
+  - requests for **any other host** go to `web` through the Ingress's **default backend**
+
+  > Cilium's shared ingress is the Service `cilium-ingress` in `kube-system`; the checks send requests to it.
+hints:
+  - "`pathType` can be `Exact`, `Prefix` or `ImplementationSpecific`."
+  - "An `Exact` path wins over a `Prefix` path like `/`, so both can live in the same rule."
+  - "`spec.defaultBackend` catches requests for hosts no rule matches."
+docs:
+  - title: "Ingress: path types"
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/#path-types
+    summary: Exact and Prefix matching, with examples
+    explain: ingresses.spec.rules.http.paths.pathType
+  - title: "Ingress: default backend"
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/#default-backend
+    summary: Where requests go when no rule matches
+    explain: ingresses.spec.defaultBackend
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: health
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: health}
+      template:
+        metadata:
+          labels: {app: health}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: health
+    spec:
+      selector: {app: health}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, deployment/health, pod/client]
+solution:
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: site
+    spec:
+      ingressClassName: cilium
+      defaultBackend:
+        service:
+          name: web
+          port: {number: 80}
+      rules:
+        - host: site.kubecracked.local
+          http:
+            paths:
+              - path: /healthz
+                pathType: Exact
+                backend:
+                  service:
+                    name: health
+                    port: {number: 80}
+              - path: /
+                pathType: Prefix
+                backend:
+                  service:
+                    name: web
+                    port: {number: 80}
+checks:
+  - name: site uses the cilium IngressClass
+    resource: ingresses
+    objName: site
+    assert:
+      - path: .spec.ingressClassName
+        equals: cilium
+  - name: /healthz goes to health
+    type: exec
+    pod: client
+    timeout: 90s
+    command: [curl, -s, -m, "3", -H, "Host: site.kubecracked.local", http://cilium-ingress.kube-system/healthz]
+    output:
+      matches: '^health-'
+  - name: /healthz/details goes to web
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [curl, -s, -m, "3", -H, "Host: site.kubecracked.local", http://cilium-ingress.kube-system/healthz/details]
+    output:
+      matches: '^web-'
+  - name: other hosts go to web
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [curl, -s, -m, "3", -H, "Host: elsewhere.kubecracked.local", http://cilium-ingress.kube-system/]
+    output:
+      matches: '^web-'

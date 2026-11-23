@@ -1,0 +1,88 @@
+id: role-006
+title: The binding that binds nobody
+category: security
+resource: rolebindings
+resources: [roles, serviceaccounts]
+type: troubleshoot
+difficulty: 3
+description: |
+  The release pipeline runs as ServiceAccount `deployer` in `kc-role-006`. Role `deploy-manager` and
+  RoleBinding `deployer-binding` were created for it, and the Role looks right, yet every deploy fails with
+  `forbidden`.
+
+  Fix it so `deployer` can **get, list, update and patch Deployments** in `kc-role-006`, without granting
+  anything more than the Role already does.
+hints:
+  - "`kubectl auth can-i patch deployments --as=system:serviceaccount:kc-role-006:deployer -n kc-role-006`, then read the RoleBinding's subjects."
+  - "A ServiceAccount subject is identified by name **and** namespace."
+docs:
+  - title: "RBAC: referring to subjects"
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-subjects
+    summary: Users, groups and ServiceAccounts as subjects, with examples
+    explain: rolebindings.subjects
+  - title: kubectl auth can-i
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/
+    summary: Check what a ServiceAccount is allowed to do
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: deployer
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: deploy-manager
+    rules:
+      - apiGroups: [apps]
+        resources: [deployments]
+        verbs: [get, list, update, patch]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: deployer-binding
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: deploy-manager
+    subjects:
+      - kind: ServiceAccount
+        name: deployer
+        namespace: default
+solution:
+  notes: |
+    The subject is `deployer` in the `default` namespace: a different ServiceAccount, which doesn't even exist.
+    Point it at `kc-role-006`. (Only `roleRef` is immutable; `subjects` can be edited.)
+  script: |
+    kubectl patch rolebinding deployer-binding -n "$KC_NS" --type=json \
+      -p '[{"op":"replace","path":"/subjects/0/namespace","value":"kc-role-006"}]'
+checks:
+  - name: deployer can patch Deployments
+    type: can-i
+    as: system:serviceaccount:kc-role-006:deployer
+    verb: patch
+    group: apps
+    resource: deployments
+    expect: true
+  - name: deployer can list Deployments
+    type: can-i
+    as: system:serviceaccount:kc-role-006:deployer
+    verb: list
+    group: apps
+    resource: deployments
+    expect: true
+  - name: deployer still can't delete Deployments
+    type: can-i
+    as: system:serviceaccount:kc-role-006:deployer
+    verb: delete
+    group: apps
+    resource: deployments
+    expect: false
+  - name: deployer still can't read Secrets
+    type: can-i
+    as: system:serviceaccount:kc-role-006:deployer
+    verb: get
+    resource: secrets
+    expect: false

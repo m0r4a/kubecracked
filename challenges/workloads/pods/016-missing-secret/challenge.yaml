@@ -1,0 +1,64 @@
+id: pods-016
+title: Stuck in ContainerCreating
+category: workloads
+resource: pods
+resources: [secrets]
+type: troubleshoot
+difficulty: 3
+description: |
+  Pod `reporter` in `kc-pods-016` has been in `ContainerCreating` for a long time.
+
+  Get it running **without modifying the Pod**. The credential it expects is `api-key` with the value
+  `kc-7f3a9`.
+
+  > After you fix the cause, the kubelet retries on its own schedule: the Pod can take a minute to start.
+hints:
+  - "`kubectl describe pod reporter`: read the events at the bottom."
+  - "A volume can't be mounted because the object it refers to doesn't exist. Create it with the name and key the Pod expects."
+docs:
+  - title: Debug Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+    summary: Why a Pod stays in a waiting state and how events tell you
+  - title: Distribute credentials securely
+    url: https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/
+    summary: Mount Secret keys as files in a container
+    explain: pods.spec.volumes.secret
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reporter
+    spec:
+      containers:
+        - name: reporter
+          image: busybox:1.37
+          command: [sh, -c, 'echo "using key $(cat /etc/creds/api-key)"; sleep 86400']
+          volumeMounts:
+            - name: creds
+              mountPath: /etc/creds
+              readOnly: true
+      volumes:
+        - name: creds
+          secret:
+            secretName: reporter-creds
+solution:
+  notes: |
+    The events say `MountVolume.SetUp failed ... secret "reporter-creds" not found`. Create that Secret with the
+    expected key and the kubelet mounts it on its next retry.
+  script: |
+    kubectl create secret generic reporter-creds -n "$KC_NS" --from-literal=api-key=kc-7f3a9
+checks:
+  - name: reporter is Running
+    resource: pods
+    objName: reporter
+    timeout: 180s
+    assert:
+      - path: .status.phase
+        equals: Running
+  - name: reporter reads the expected key
+    type: exec
+    pod: reporter
+    command: [cat, /etc/creds/api-key]
+    output:
+      equals: kc-7f3a9

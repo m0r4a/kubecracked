@@ -1,0 +1,210 @@
+id: gw-002
+title: HTTPS at the Gateway, and a redirect for the rest
+category: networking
+resource: gateways
+resources: [httproutes, secrets]
+type: build
+difficulty: 5
+requires: [gateway-api]
+description: |
+  In `kc-gw-002`, Service `shop` (port 80) and the TLS Secret `shop-tls` for `shop.kubecracked.local` exist.
+  Serve the shop **only over HTTPS**:
+
+  1. Gateway `shop-gw` (GatewayClass `cilium`) with two listeners for host `shop.kubecracked.local`:
+     - `http`: HTTP on port 80
+     - `https`: HTTPS on port 443, **terminating TLS** with Secret `shop-tls`
+  2. HTTPRoute `shop` attached **only to the `https` listener**, sending everything to Service `shop` on port 80.
+  3. HTTPRoute `shop-redirect` attached **only to the `http` listener**, answering every request with a
+     **301 redirect** to the same URL over `https`.
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "A listener with `protocol: HTTPS` needs `tls: {mode: Terminate, certificateRefs: [{name: shop-tls}]}`. A route picks a listener with `parentRefs[].sectionName`."
+  - "The redirect is a rule filter: `filters: [{type: RequestRedirect, requestRedirect: {scheme: https, statusCode: 301}}]`, with no backendRefs."
+docs:
+  - title: TLS configuration
+    url: https://gateway-api.sigs.k8s.io/guides/tls/
+    summary: Terminate TLS at a listener with a certificate Secret
+    explain: gateways.spec.listeners.tls
+  - title: HTTP redirects and rewrites
+    url: https://gateway-api.sigs.k8s.io/guides/http-redirect-rewrite/
+    summary: Redirect HTTP to HTTPS with a RequestRedirect filter
+    explain: httproutes.spec.rules.filters.requestRedirect
+  - title: Gateway
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/gateway/
+    summary: Listeners, addresses and which routes may attach
+    explain: gateways.spec.listeners
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/shop, pod/client]
+  script: |
+    d=$(mktemp -d)
+    openssl req -x509 -nodes -newkey rsa:2048 -days 30 -subj "/CN=shop.kubecracked.local" \
+      -addext "subjectAltName=DNS:shop.kubecracked.local" -keyout "$d/tls.key" -out "$d/tls.crt" >/dev/null 2>&1
+    kubectl create secret tls shop-tls -n "$KC_NS" --cert="$d/tls.crt" --key="$d/tls.key"
+    rm -rf "$d"
+solution:
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: shop-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+          hostname: shop.kubecracked.local
+        - name: https
+          protocol: HTTPS
+          port: 443
+          hostname: shop.kubecracked.local
+          tls:
+            mode: Terminate
+            certificateRefs:
+              - name: shop-tls
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: shop
+    spec:
+      parentRefs:
+        - name: shop-gw
+          sectionName: https
+      hostnames: [shop.kubecracked.local]
+      rules:
+        - backendRefs:
+            - name: shop
+              port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: shop-redirect
+    spec:
+      parentRefs:
+        - name: shop-gw
+          sectionName: http
+      hostnames: [shop.kubecracked.local]
+      rules:
+        - filters:
+            - type: RequestRedirect
+              requestRedirect:
+                scheme: https
+                statusCode: 301
+checks:
+  - name: shop-gw terminates TLS on 443 with shop-tls
+    resource: gateways.gateway.networking.k8s.io
+    objName: shop-gw
+    assert:
+      - path: '.spec.listeners[?(@.name=="https")].port'
+        equals: 443
+      - path: '.spec.listeners[?(@.name=="https")].tls.certificateRefs[*].name'
+        equals: shop-tls
+  - name: Gateway shop-gw is programmed
+    resource: gateways.gateway.networking.k8s.io
+    objName: shop-gw
+    timeout: 90s
+    assert:
+      - path: '.status.conditions[?(@.type=="Programmed")].status'
+        equals: "True"
+        message: shop-gw is not programmed yet (kubectl describe gateway shop-gw)
+  - name: HTTPRoute shop is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: shop
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: shop is not accepted by its Gateway (kubectl describe httproute shop)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of shop don't resolve (kubectl describe httproute shop)
+  - name: HTTPRoute shop-redirect is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: shop-redirect
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: shop-redirect is not accepted by its Gateway (kubectl describe httproute shop-redirect)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of shop-redirect don't resolve (kubectl describe httproute shop-redirect)
+  - name: https://shop.kubecracked.local reaches shop
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -k -m 3 --resolve shop.kubecracked.local:443:$ip https://shop.kubecracked.local/ || true)
+      case "$out" in shop-*) ;; *) echo "/ was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: http://shop.kubecracked.local redirects to https with a 301
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 -o /dev/null -w '%{http_code} %{redirect_url}' \
+        --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/cart || true)
+      # The spec says implementations should drop :443 from the Location, but some keep it.
+      case "$out" in "301 https://shop.kubecracked.local/cart"|"301 https://shop.kubecracked.local:443/cart") ;;
+        *) echo "http answered: ${out:-nothing}"; exit 1;; esac

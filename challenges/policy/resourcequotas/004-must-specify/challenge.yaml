@@ -1,0 +1,80 @@
+id: quota-004
+title: must specify limits
+category: policy
+resource: resourcequotas
+resources: [limitranges, deployments]
+type: troubleshoot
+difficulty: 4
+description: |
+  Deployment `api` in `kc-quota-004` was scaled to 2 replicas, but it has **0 Pods** and there are no failing
+  Pods to look at.
+
+  Get both replicas running. Keep ResourceQuota `compute` exactly as it is. Any approach that leaves the quota
+  untouched is fine.
+hints:
+  - "The ReplicaSet's events (`kubectl describe rs -l app=api`) say why Pods can't be created."
+  - "A quota on `requests.cpu`/`limits.memory` makes them mandatory for every Pod. Set them on the Deployment, or give the namespace defaults with a LimitRange."
+docs:
+  - title: Resource Quotas
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+    summary: What a compute quota requires from every Pod in the namespace
+    explain: resourcequotas.spec.hard
+  - title: Limit Ranges
+    url: https://kubernetes.io/docs/concepts/policy/limit-range/
+    summary: Default requests and limits for containers that don't set them
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: compute
+    spec:
+      hard:
+        requests.cpu: "1"
+        requests.memory: 1Gi
+        limits.cpu: "2"
+        limits.memory: 2Gi
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: api
+              image: nginx:1.27-alpine
+solution:
+  notes: |
+    `failed quota: compute: must specify limits.cpu ... requests.memory`. With a compute quota in place, every
+    container must declare those resources. Setting them on the Deployment works, and so does a LimitRange with
+    defaults.
+  script: |
+    kubectl set resources deployment api -n "$KC_NS" --requests=cpu=100m,memory=64Mi --limits=cpu=200m,memory=128Mi
+checks:
+  - name: the quota is unchanged
+    resource: resourcequotas
+    objName: compute
+    assert:
+      - path: .spec.hard.requests\.cpu
+        equals: "1"
+      - path: .spec.hard.requests\.memory
+        equals: 1Gi
+      - path: .spec.hard.limits\.cpu
+        equals: "2"
+      - path: .spec.hard.limits\.memory
+        equals: 2Gi
+  - name: api has 2 available replicas
+    resource: deployments
+    objName: api
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+        message: api doesn't have 2 available replicas yet

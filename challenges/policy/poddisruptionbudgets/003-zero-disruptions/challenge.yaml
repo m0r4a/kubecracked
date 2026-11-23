@@ -1,0 +1,72 @@
+id: pdb-003
+title: ALLOWED DISRUPTIONS 0
+category: policy
+resource: poddisruptionbudgets
+resources: [deployments]
+type: troubleshoot
+difficulty: 3
+description: |
+  Node maintenance is blocked: every eviction of the `web` Pods in `kc-pdb-003` is refused, so drains hang
+  forever.
+
+  The business rule is that **at least 3** `web` Pods must be running at all times, and that must stay
+  guaranteed. Make it possible to evict **at least one** `web` Pod at a time.
+hints:
+  - "`kubectl get pdb`: compare MIN AVAILABLE with the number of replicas."
+  - "If 3 must stay up and only 3 exist, none can go. Keep the budget and add room above it."
+docs:
+  - title: Disruptions
+    url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+    summary: How a PDB computes the disruptions it allows
+    explain: poddisruptionbudgets.status.disruptionsAllowed
+  - title: Specifying a Disruption Budget
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    summary: minAvailable or maxUnavailable, and checking the status of a PDB
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: web-pdb
+    spec:
+      minAvailable: 3
+      selector:
+        matchLabels: {app: web}
+  waitFor: [deployment/web]
+solution:
+  notes: |
+    With `minAvailable: 3` and 3 replicas, the PDB allows 0 disruptions. Lowering the budget would break the
+    business rule; a fourth replica gives one Pod of room.
+  script: |
+    kubectl scale deployment web -n "$KC_NS" --replicas=4
+checks:
+  - name: at least one disruption is allowed
+    resource: poddisruptionbudgets
+    timeout: 90s
+    match: any
+    assert:
+      - path: .status.disruptionsAllowed
+        gte: 1
+        message: no PDB covering web allows a disruption yet
+  - name: every PDB still guarantees at least 3 healthy web Pods
+    resource: poddisruptionbudgets
+    assert:
+      - path: .status.desiredHealthy
+        gte: 3
+        message: a PDB in the namespace lets fewer than 3 web Pods run

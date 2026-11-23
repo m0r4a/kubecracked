@@ -1,0 +1,81 @@
+id: sa-003
+title: A token for one audience only
+category: security
+resource: serviceaccounts
+type: build
+difficulty: 4
+description: |
+  A Pod needs to log in to an external secrets service that accepts Kubernetes tokens issued **for it**. It must
+  not carry the usual API token.
+
+  In `kc-sa-003`:
+
+  1. Create ServiceAccount `api-client`.
+  2. Create Pod `client` (`busybox:1.37`, `sleep 3600`) that runs as `api-client`, **does not** get the default
+     API token mounted, and instead gets a token for the audience **`vault`**, valid for **600** seconds, at
+     `/var/run/secrets/vault/token`.
+hints:
+  - "`automountServiceAccountToken: false` on the Pod (or the ServiceAccount) removes the default token."
+  - "A `projected` volume with a `serviceAccountToken` source: `{path: token, audience: vault, expirationSeconds: 600}`, mounted at `/var/run/secrets/vault`."
+docs:
+  - title: "Service account token volume projection"
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#launch-a-pod-using-service-account-token-projection
+    summary: Mount a short-lived token for a given audience
+    explain: pods.spec.volumes.projected.sources.serviceAccountToken
+  - title: Service Accounts
+    url: https://kubernetes.io/docs/concepts/security/service-accounts/
+    summary: Workload identities and how their tokens are issued
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: api-client
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      serviceAccountName: api-client
+      automountServiceAccountToken: false
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "3600"]
+          volumeMounts:
+            - name: vault-token
+              mountPath: /var/run/secrets/vault
+              readOnly: true
+      volumes:
+        - name: vault-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: vault
+                  expirationSeconds: 600
+checks:
+  - name: client runs as api-client
+    resource: pods
+    objName: client
+    assert:
+      - path: .spec.serviceAccountName
+        equals: api-client
+  - name: the token is for audience vault, valid 600s
+    resource: pods
+    objName: client
+    assert:
+      - path: .spec.volumes[*].projected.sources[*].serviceAccountToken.audience
+        contains: vault
+      - path: '.spec.volumes[*].projected.sources[?(@.serviceAccountToken.audience=="vault")].serviceAccountToken.expirationSeconds'
+        equals: 600
+  - name: the token is at /var/run/secrets/vault/token
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [test, -s, /var/run/secrets/vault/token]
+  - name: the default API token is not mounted
+    type: exec
+    pod: client
+    command: [sh, -c, '! test -e /var/run/secrets/kubernetes.io/serviceaccount/token']

@@ -1,0 +1,96 @@
+id: pods-020
+title: Everything in one directory
+category: workloads
+resource: pods
+resources: [configmaps, secrets, serviceaccounts]
+type: build
+difficulty: 4
+description: |
+  A **projected** volume combines several sources into one directory.
+
+  ConfigMap `app-config` (key `settings.json`) and Secret `app-secret` (key `token`) exist in `kc-pods-020`.
+  Create Pod `bundle` (`busybox:1.37`, `sleep 3600`) with a single projected volume mounted at
+  `/etc/bundle` that contains:
+
+  | file | source |
+  |---|---|
+  | `settings.json` | key `settings.json` of ConfigMap `app-config` |
+  | `token` | key `token` of Secret `app-secret` |
+  | `sa-token` | a ServiceAccount token for the audience `kc-api`, valid for `3600` seconds |
+hints:
+  - "One volume, `projected.sources`, with a `configMap`, a `secret` and a `serviceAccountToken` entry."
+  - "`serviceAccountToken: {path: sa-token, audience: kc-api, expirationSeconds: 3600}`"
+docs:
+  - title: Projected volumes
+    url: https://kubernetes.io/docs/concepts/storage/projected-volumes/
+    summary: The sources a projected volume can combine and their options
+    explain: pods.spec.volumes.projected.sources
+  - title: Configure a Pod to use a projected volume
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-projected-volume-storage/
+    summary: A worked example mixing Secrets into one directory
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: app-config
+    data:
+      settings.json: '{"mode": "bundle"}'
+    ---
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: app-secret
+    stringData:
+      token: kc-bundle-token
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: bundle
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "3600"]
+          volumeMounts:
+            - name: all-in-one
+              mountPath: /etc/bundle
+              readOnly: true
+      volumes:
+        - name: all-in-one
+          projected:
+            sources:
+              - configMap:
+                  name: app-config
+                  items: [{key: settings.json, path: settings.json}]
+              - secret:
+                  name: app-secret
+                  items: [{key: token, path: token}]
+              - serviceAccountToken:
+                  path: sa-token
+                  audience: kc-api
+                  expirationSeconds: 3600
+checks:
+  - name: the token is requested for audience kc-api, for 3600s
+    resource: pods
+    objName: bundle
+    assert:
+      - path: .spec.volumes[*].projected.sources[*].serviceAccountToken.audience
+        contains: kc-api
+      - path: '.spec.volumes[*].projected.sources[?(@.serviceAccountToken.audience=="kc-api")].serviceAccountToken.expirationSeconds'
+        equals: 3600
+  - name: /etc/bundle has the settings, the secret and the token
+    type: exec
+    pod: bundle
+    timeout: 60s
+    command: [sh, -c, 'cat /etc/bundle/settings.json /etc/bundle/token && test -s /etc/bundle/sa-token']
+    output:
+      contains: kc-bundle-token
+  - name: settings.json comes from the ConfigMap
+    type: exec
+    pod: bundle
+    command: [cat, /etc/bundle/settings.json]
+    output:
+      contains: bundle

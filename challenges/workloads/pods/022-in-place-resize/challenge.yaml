@@ -1,0 +1,76 @@
+id: pods-022
+title: More CPU without a restart
+category: workloads
+resource: pods
+type: imperative
+difficulty: 5
+description: |
+  Pod `elastic` in `kc-pods-022` needs more CPU right now, and it must not restart: no new Pod, and the
+  container's restart count must stay at `0`.
+
+  Change its CPU **in place** to:
+
+  - request `200m`
+  - limit `400m`
+
+  Leave memory as it is. The change must be **applied** to the running container, not only requested.
+hints:
+  - "Most Pod fields are immutable, but resources can change through the Pod's `resize` subresource (Kubernetes 1.33+)."
+  - "`kubectl patch pod elastic --subresource resize --patch '{\"spec\":{\"containers\":[{\"name\":\"app\",\"resources\":{...}}]}}'`"
+docs:
+  - title: Resize CPU and memory assigned to containers
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/
+    summary: The resize subresource, resize policies and how to see the applied values
+    explain: pods.spec.containers.resizePolicy
+  - title: Resource management for containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: Requests, limits and how they are enforced
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: elastic
+    spec:
+      containers:
+        - name: app
+          image: nginx:1.27-alpine
+          resizePolicy:
+            - resourceName: cpu
+              restartPolicy: NotRequired
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+  waitFor: [pod/elastic]
+  script: |
+    # Remember the Pod's UID, to tell an in-place resize from a recreated Pod.
+    uid=$(kubectl get pod elastic -n "$KC_NS" -o jsonpath='{.metadata.uid}')
+    kubectl create configmap original -n "$KC_NS" --from-literal=uid="$uid"
+solution:
+  script: |
+    kubectl patch pod elastic -n "$KC_NS" --subresource resize --patch \
+      '{"spec":{"containers":[{"name":"app","resources":{"requests":{"cpu":"200m"},"limits":{"cpu":"400m"}}}]}}'
+checks:
+  - name: the CPU change is applied to the running container
+    resource: pods
+    objName: elastic
+    timeout: 60s
+    assert:
+      - path: .status.containerStatuses[0].resources.requests.cpu
+        equals: 200m
+      - path: .status.containerStatuses[0].resources.limits.cpu
+        equals: 400m
+  - name: memory is unchanged
+    resource: pods
+    objName: elastic
+    assert:
+      - path: .spec.containers[0].resources.limits.memory
+        equals: 128Mi
+  - name: no restart and no new Pod
+    type: script
+    run: |
+      want=$(kubectl get configmap original -n "$KC_NS" -o jsonpath='{.data.uid}')
+      uid=$(kubectl get pod elastic -n "$KC_NS" -o jsonpath='{.metadata.uid}')
+      [ "$uid" = "$want" ] || { echo "elastic was recreated: resize it in place instead"; exit 1; }
+      restarts=$(kubectl get pod elastic -n "$KC_NS" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+      [ "$restarts" = "0" ] || { echo "the container restarted $restarts time(s)"; exit 1; }

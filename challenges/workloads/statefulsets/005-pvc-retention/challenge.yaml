@@ -1,0 +1,100 @@
+id: sts-005
+title: Volumes that go away with their replicas
+category: workloads
+resource: statefulsets
+resources: [persistentvolumeclaims]
+type: build
+difficulty: 4
+requires: [default-storage]
+description: |
+  By default, the PersistentVolumeClaims of a StatefulSet stay around forever, even after you scale it down or
+  delete it. For a cache that's just wasted disk.
+
+  In `kc-sts-005`, create a headless Service `cache` (port 80, selector `app=cache`) and a StatefulSet `cache`
+  (2 replicas, `nginx:1.27-alpine`, label `app=cache`) where each replica gets its own `64Mi` volume `data`
+  (ReadWriteOnce, default StorageClass) mounted at `/usr/share/nginx/html`, and whose claims are
+  **deleted automatically** both when the StatefulSet is **scaled down** and when it is **deleted**.
+
+  Then scale it to **1** replica: only the claim of `cache-0` must remain.
+hints:
+  - "Look for `persistentVolumeClaimRetentionPolicy` in the StatefulSet spec."
+  - "`whenScaled: Delete` and `whenDeleted: Delete`, then `kubectl scale statefulset cache --replicas=1`."
+docs:
+  - title: PersistentVolumeClaim retention
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#persistentvolumeclaim-retention
+    summary: What happens to a StatefulSet's claims when it is scaled down or deleted
+    explain: statefulsets.spec.persistentVolumeClaimRetentionPolicy
+  - title: "StatefulSets: stable storage"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-storage
+    summary: volumeClaimTemplates give each replica its own claim
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: cache
+    spec:
+      clusterIP: None
+      selector: {app: cache}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: cache
+    spec:
+      serviceName: cache
+      replicas: 2
+      persistentVolumeClaimRetentionPolicy:
+        whenScaled: Delete
+        whenDeleted: Delete
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: data
+                  mountPath: /usr/share/nginx/html
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests: {storage: 64Mi}
+  script: |
+    kubectl rollout status statefulset/cache -n "$KC_NS" --timeout=180s
+    kubectl scale statefulset cache -n "$KC_NS" --replicas=1
+checks:
+  - name: claims are deleted on scale down and on delete
+    resource: statefulsets
+    objName: cache
+    assert:
+      - path: .spec.persistentVolumeClaimRetentionPolicy.whenScaled
+        equals: Delete
+      - path: .spec.persistentVolumeClaimRetentionPolicy.whenDeleted
+        equals: Delete
+  - name: cache runs 1 ready replica
+    resource: statefulsets
+    objName: cache
+    timeout: 120s
+    assert:
+      - path: .spec.replicas
+        equals: 1
+      - path: .status.readyReplicas
+        equals: 1
+  - name: only the claim of cache-0 remains
+    resource: persistentvolumeclaims
+    selector: app=cache
+    timeout: 90s
+    count:
+      equals: 1
+      message: there should be exactly one claim left (data-cache-0)
+    assert:
+      - path: .metadata.name
+        equals: data-cache-0

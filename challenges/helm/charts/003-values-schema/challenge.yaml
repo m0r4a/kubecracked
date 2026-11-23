@@ -1,0 +1,77 @@
+id: helm-009
+title: Reject bad values before they ship
+category: helm
+resource: charts
+resources: [releases]
+type: helm
+difficulty: 4
+requires: [helm]
+description: |
+  Someone installed `./kc-web` with `replicaCount: 0` and a Service type of `Nodeport` (lowercase p). Helm
+  happily rendered both. A **values schema** makes Helm reject values like these before anything is installed.
+
+  1. Add a schema to the chart in `./kc-web` so that:
+     - `replicaCount` must be an **integer of at least 1**
+     - `service.type` must be one of **`ClusterIP`, `NodePort`, `LoadBalancer`**
+  2. Install the chart as release **`web`** in `kc-helm-009` with its default values.
+hints:
+  - "Helm reads a JSON Schema from `values.schema.json` next to `values.yaml`, on install, upgrade, lint and template."
+  - "`{\"type\": \"object\", \"properties\": {\"replicaCount\": {\"type\": \"integer\", \"minimum\": 1}, \"service\": {\"type\": \"object\", \"properties\": {\"type\": {\"enum\": [...]}}}}}`"
+docs:
+  - title: Schema files
+    url: https://helm.sh/docs/topics/charts/#schema-files
+    summary: Validate values with values.schema.json
+  - title: helm lint
+    url: https://helm.sh/docs/helm/helm_lint/
+    summary: Check a chart, including its values against the schema
+solution:
+  script: |
+    cat > kc-web/values.schema.json <<'JSON'
+    {
+      "$schema": "https://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "replicaCount": {"type": "integer", "minimum": 1},
+        "service": {
+          "type": "object",
+          "properties": {
+            "type": {"enum": ["ClusterIP", "NodePort", "LoadBalancer"]}
+          }
+        }
+      }
+    }
+    JSON
+    helm install web ./kc-web -n "$KC_NS" --wait
+checks:
+  - name: release web is deployed
+    type: helm
+    release: web
+    assert:
+      - path: .info.status
+        equals: deployed
+  - name: its Deployment is available
+    resource: deployments
+    objName: web-kc-web
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+  - name: the chart rejects replicaCount 0
+    type: script
+    run: |
+      if helm template x ./kc-web --set replicaCount=0 > /dev/null 2>&1; then
+        echo "./kc-web still accepts replicaCount=0"; exit 1
+      fi
+      if helm template x ./kc-web --set replicaCount=1.5 > /dev/null 2>&1; then
+        echo "./kc-web still accepts replicaCount=1.5"; exit 1
+      fi
+  - name: the chart rejects an unknown Service type
+    type: script
+    run: |
+      if helm template x ./kc-web --set service.type=Nodeport > /dev/null 2>&1; then
+        echo "./kc-web still accepts service.type=Nodeport"; exit 1
+      fi
+      helm template x ./kc-web --set service.type=NodePort > /dev/null 2>&1 || { echo "./kc-web now rejects service.type=NodePort, a valid type"; exit 1; }
+cleanup:
+  helm:
+    - release: web

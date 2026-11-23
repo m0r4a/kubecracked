@@ -1,0 +1,60 @@
+id: ds-004
+title: Undo a DaemonSet update
+category: workloads
+resource: daemonsets
+resources: [controllerrevisions]
+type: rollback
+difficulty: 3
+description: |
+  DaemonSet `agent` in `kc-ds-004` was just updated to an image that doesn't exist, and its Pods are stuck in
+  `ImagePullBackOff` node after node.
+
+  Roll it back to the previous revision with `kubectl rollout`, without editing the image by hand. The rollout
+  must finish with every Pod running `busybox:1.37`.
+hints:
+  - "DaemonSets have a rollout history too: `kubectl rollout history daemonset/agent`."
+  - "`kubectl rollout undo daemonset/agent`, then `kubectl rollout status daemonset/agent`."
+docs:
+  - title: Perform a rollback on a DaemonSet
+    url: https://kubernetes.io/docs/tasks/manage-daemon/rollback-daemon-set/
+    summary: List revisions, roll back and watch the rollback progress
+  - title: Perform a rolling update on a DaemonSet
+    url: https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/
+    summary: How DaemonSet updates replace Pods node by node
+    explain: daemonsets.spec.updateStrategy
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: agent
+    spec:
+      selector:
+        matchLabels: {app: agent}
+      template:
+        metadata:
+          labels: {app: agent}
+        spec:
+          containers:
+            - name: agent
+              image: busybox:1.37
+              command: [sleep, "86400"]
+  waitFor: [daemonset/agent]
+  script: |
+    kubectl set image daemonset/agent -n "$KC_NS" agent=busybox:0.0-does-not-exist
+solution:
+  script: |
+    kubectl rollout undo daemonset/agent -n "$KC_NS"
+    kubectl rollout status daemonset/agent -n "$KC_NS" --timeout=120s
+checks:
+  - name: agent is back on busybox:1.37
+    resource: daemonsets
+    objName: agent
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: busybox:1.37
+  - name: the rollout finished
+    type: script
+    timeout: 120s
+    run: |
+      kubectl rollout status daemonset/agent -n "$KC_NS" --timeout=5s > /dev/null 2>&1 || { echo "agent is still rolling out"; exit 1; }

@@ -1,0 +1,84 @@
+id: deploy-012
+title: field is immutable
+category: workloads
+resource: deployments
+type: fix
+difficulty: 4
+description: |
+  Deployment `orders` is running in `kc-deploy-012`. `solution.yaml` in your workspace holds its next version,
+  which adds the label `track: stable` to the selector and the Pods. `kubectl apply` refuses it.
+
+  Get the new version **live**: `orders` must select Pods with `app=orders` **and** `track=stable`, and have
+  2 available replicas. Don't change `solution.yaml` to drop the new label.
+hints:
+  - "Read the error: which field can't change after a Deployment is created?"
+  - "An immutable field means a new object: delete `orders` and create it again from the file (`kubectl replace --force` does both)."
+docs:
+  - title: "Deployments: label selector updates"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates
+    summary: Why the selector of apps/v1 Deployments can't change
+    explain: deployments.spec.selector
+  - title: kubectl replace
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_replace/
+    summary: Replace an object, deleting and recreating it with --force
+files:
+  solution.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: orders
+    spec:
+      replicas: 2
+      selector:
+        matchLabels:
+          app: orders
+          track: stable
+      template:
+        metadata:
+          labels:
+            app: orders
+            track: stable
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: orders
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: orders}
+      template:
+        metadata:
+          labels: {app: orders}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+  waitFor: [deployment/orders]
+solution:
+  notes: |
+    `spec.selector: Invalid value ... field is immutable`. The selector of an apps/v1 Deployment can't change, so
+    the Deployment has to be recreated. `kubectl replace --force -f solution.yaml` deletes and creates it in one go.
+  script: |
+    kubectl replace --force -n "$KC_NS" -f "$KC_WORKSPACE/solution.yaml"
+checks:
+  - name: orders selects app=orders and track=stable
+    resource: deployments
+    objName: orders
+    assert:
+      - path: .spec.selector.matchLabels.app
+        equals: orders
+      - path: .spec.selector.matchLabels.track
+        equals: stable
+  - name: orders has 2 available replicas
+    resource: deployments
+    objName: orders
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2

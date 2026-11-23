@@ -1,0 +1,147 @@
+id: hr-004
+title: A route nobody listens to
+category: networking
+resource: httproutes
+resources: [gateways]
+type: troubleshoot
+difficulty: 4
+requires: [gateway-api]
+description: |
+  In `kc-hr-004`, Gateway `web-gw` serves `*.kubecracked.local` and Service `docs` (port 80) is up. HTTPRoute
+  `docs` should publish it at **`http://docs.kubecracked.local`**, but every request gets a **404**.
+
+  Fix the HTTPRoute so `docs.kubecracked.local` reaches Service `docs`. **Don't change the Gateway.**
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "`kubectl describe httproute docs`: the `Status.Parents` conditions say why the Gateway ignores it."
+  - "Compare the route's `parentRefs` and `hostnames` with the Gateway's listener names and hostname."
+docs:
+  - title: HTTPRoute
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/
+    summary: Matches, filters and backendRefs of an HTTPRoute
+    explain: httproutes.spec.rules
+  - title: Gateway
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/gateway/
+    summary: Listener names and hostnames, and how routes attach to them
+    explain: httproutes.spec.parentRefs.sectionName
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: docs
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: docs}
+      template:
+        metadata:
+          labels: {app: docs}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: docs
+    spec:
+      selector: {app: docs}
+      ports:
+        - port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: web-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: web
+          protocol: HTTP
+          port: 80
+          hostname: "*.kubecracked.local"
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: docs
+    spec:
+      parentRefs:
+        - name: web-gw
+          sectionName: http
+      hostnames: [docs.kubecracked.com]
+      rules:
+        - backendRefs:
+            - name: docs
+              port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/docs, pod/client]
+solution:
+  notes: |
+    Two mistakes: the route attaches to a listener called `http`, but the Gateway's listener is `web`; and its
+    hostname `docs.kubecracked.com` doesn't match the listener's `*.kubecracked.local`.
+  script: |
+    kubectl patch httproute docs -n "$KC_NS" --type=merge -p \
+      '{"spec":{"parentRefs":[{"name":"web-gw","sectionName":"web"}],"hostnames":["docs.kubecracked.local"]}}'
+checks:
+  - name: the Gateway is unchanged
+    resource: gateways.gateway.networking.k8s.io
+    objName: web-gw
+    assert:
+      - path: .spec.listeners[*].name
+        equals: web
+      - path: .spec.listeners[*].hostname
+        equals: "*.kubecracked.local"
+  - name: HTTPRoute docs is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: docs
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: docs is not accepted by its Gateway (kubectl describe httproute docs)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of docs don't resolve (kubectl describe httproute docs)
+  - name: docs.kubecracked.local reaches docs
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway web-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "web-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve docs.kubecracked.local:80:$ip http://docs.kubecracked.local/ || true)
+      case "$out" in docs-*) ;; *) echo "/ was answered by: ${out:-nothing}"; exit 1;; esac

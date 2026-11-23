@@ -1,0 +1,73 @@
+id: pods-018
+title: A native sidecar
+category: workloads
+resource: pods
+type: build
+difficulty: 4
+description: |
+  Since Kubernetes 1.29, a sidecar can be declared as an **init container that keeps running**: it starts
+  before the app, stays up next to it and is stopped after it.
+
+  Create Pod `web` in `kc-pods-018` with:
+
+  - a container `nginx` (`nginx:1.27-alpine`)
+  - a **native sidecar** `log-shipper` (`busybox:1.37`) running `tail -F /var/log/nginx/access.log`
+  - an `emptyDir` volume `logs` mounted at `/var/log/nginx` in both, so the sidecar sees nginx's access log
+
+  The Pod must be **Ready**, and a request to nginx must show up in the log the sidecar reads.
+hints:
+  - "A native sidecar lives under `initContainers`, not `containers`. One field turns it into a sidecar."
+  - "`restartPolicy: Always` on that init container."
+docs:
+  - title: Sidecar containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+    summary: Init containers with restartPolicy Always, and how they start and stop
+    explain: pods.spec.initContainers.restartPolicy
+  - title: "Volumes: emptyDir"
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
+    summary: A scratch volume shared by the containers of a Pod
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+    spec:
+      initContainers:
+        - name: log-shipper
+          image: busybox:1.37
+          restartPolicy: Always
+          command: [tail, -F, /var/log/nginx/access.log]
+          volumeMounts:
+            - name: logs
+              mountPath: /var/log/nginx
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          volumeMounts:
+            - name: logs
+              mountPath: /var/log/nginx
+      volumes:
+        - name: logs
+          emptyDir: {}
+checks:
+  - name: log-shipper is a native sidecar
+    resource: pods
+    objName: web
+    assert:
+      - path: '.spec.initContainers[?(@.name=="log-shipper")].restartPolicy'
+        equals: Always
+        message: log-shipper must be an init container with restartPolicy Always
+  - name: web is Ready
+    resource: pods
+    objName: web
+    timeout: 90s
+    assert:
+      - path: '.status.conditions[?(@.type=="Ready")].status'
+        equals: "True"
+  - name: the sidecar sees nginx's access log
+    type: exec
+    pod: web
+    container: log-shipper
+    timeout: 45s
+    command: [sh, -c, 'wget -qO- -T 3 http://127.0.0.1 > /dev/null && sleep 1 && grep -q "GET / " /var/log/nginx/access.log']

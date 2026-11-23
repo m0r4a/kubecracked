@@ -1,0 +1,192 @@
+id: hr-001
+title: One host, many services
+category: networking
+resource: httproutes
+resources: [gateways]
+type: build
+difficulty: 3
+requires: [gateway-api]
+description: |
+  Gateway `shop-gw` (HTTP on port 80) and Services `catalog` and `cart` (port 80) run in `kc-hr-001`.
+
+  Create HTTPRoute `shop` attached to `shop-gw` for host **`shop.kubecracked.local`** that sends:
+
+  | requests whose path starts with | to Service |
+  |---|---|
+  | `/catalog` | `catalog`, port 80 |
+  | `/cart` | `cart`, port 80 |
+
+  Any other path must get a **404** from the Gateway.
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "One HTTPRoute can hold several rules, each with its own `matches` and `backendRefs`."
+  - "`matches: [{path: {type: PathPrefix, value: /catalog}}]`"
+docs:
+  - title: HTTP routing
+    url: https://gateway-api.sigs.k8s.io/guides/http-routing/
+    summary: Route by hostname, path and header to different backends
+    explain: httproutes.spec.rules.matches
+  - title: HTTPRoute
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/
+    summary: Matches, filters and backendRefs of an HTTPRoute
+    explain: httproutes.spec.rules
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: catalog
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: catalog}
+      template:
+        metadata:
+          labels: {app: catalog}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: catalog
+    spec:
+      selector: {app: catalog}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cart
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: cart}
+      template:
+        metadata:
+          labels: {app: cart}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: cart
+    spec:
+      selector: {app: cart}
+      ports:
+        - port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: shop-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/catalog, deployment/cart, pod/client]
+solution:
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: shop
+    spec:
+      parentRefs:
+        - name: shop-gw
+      hostnames: [shop.kubecracked.local]
+      rules:
+        - matches:
+            - path: {type: PathPrefix, value: /catalog}
+          backendRefs:
+            - name: catalog
+              port: 80
+        - matches:
+            - path: {type: PathPrefix, value: /cart}
+          backendRefs:
+            - name: cart
+              port: 80
+checks:
+  - name: HTTPRoute shop is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: shop
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: shop is not accepted by its Gateway (kubectl describe httproute shop)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of shop don't resolve (kubectl describe httproute shop)
+  - name: /catalog/items goes to catalog
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/catalog/items || true)
+      case "$out" in catalog-*) ;; *) echo "/catalog/items was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: /cart goes to cart
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/cart || true)
+      case "$out" in cart-*) ;; *) echo "/cart was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: other paths get a 404
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 -o /dev/null -w '%{http_code}' --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/admin || true)
+      [ "$out" = "404" ] || { echo "/admin answered HTTP ${out:-nothing}, expected 404"; exit 1; }

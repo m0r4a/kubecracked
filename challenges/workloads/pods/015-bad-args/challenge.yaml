@@ -1,0 +1,67 @@
+id: pods-015
+title: It worked on my laptop
+category: workloads
+resource: pods
+resources: [deployments]
+type: troubleshoot
+difficulty: 3
+description: |
+  Deployment `api` in `kc-pods-015` runs `nginx:1.27-alpine`, but its Pod is in **CrashLoopBackOff**.
+  Someone changed how the container is started.
+
+  Read what the container says before it dies, then fix the Deployment so nginx serves its default page on
+  port 80 and the Deployment becomes **available**.
+hints:
+  - "`kubectl logs deploy/api` (add `--previous` if the container already restarted)."
+  - "Compare `command` and `args` in the Pod template with what the image would run by default."
+docs:
+  - title: Define a command and arguments
+    url: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/
+    summary: command, args and how they override the image's entrypoint and cmd
+    explain: pods.spec.containers.args
+  - title: Debug running Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+    summary: Read logs of the current and the previous container
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+              args: [nginx, -c, /etc/nginx/nginx.conf.bak, -g, "daemon off;"]
+              ports:
+                - containerPort: 80
+solution:
+  notes: |
+    The logs say `open() "/etc/nginx/nginx.conf.bak" failed`: the args point nginx at a config file that
+    doesn't exist. Remove the args (the image's default command is fine) or point `-c` at
+    `/etc/nginx/nginx.conf`.
+  script: |
+    kubectl patch deployment api -n "$KC_NS" --type=json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/args"}]'
+checks:
+  - name: api is available
+    resource: deployments
+    objName: api
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+        message: api has no available replica yet
+  - name: nginx serves its default page
+    type: exec
+    selector: app=api
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", http://127.0.0.1]
+    output:
+      contains: Welcome to nginx

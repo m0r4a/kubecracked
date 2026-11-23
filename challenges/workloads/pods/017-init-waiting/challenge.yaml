@@ -1,0 +1,78 @@
+id: pods-017
+title: Waiting for a database that never comes
+category: workloads
+resource: pods
+resources: [services]
+type: troubleshoot
+difficulty: 4
+description: |
+  Pod `app` in `kc-pods-017` has been in `Init:0/1` for ages. The database it waits for, Deployment `db`
+  (nginx on port 80, Pods labeled `app=db`), is up and healthy.
+
+  Get `app` running **without modifying the Pod or the Deployment**. Afterwards `app` must reach the database
+  at `http://db` on port 80.
+hints:
+  - "Init containers have logs too: `kubectl logs app -c <init container name>`."
+  - "It waits for a DNS name to resolve. Which object gives a name in cluster DNS to a set of Pods?"
+docs:
+  - title: Init containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+    summary: Containers that must finish before the app starts, and how to debug them
+    explain: pods.spec.initContainers
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+    summary: The DNS names Kubernetes creates for Services
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: db
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          containers:
+            - name: db
+              image: nginx:1.27-alpine
+              ports:
+                - containerPort: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: app
+    spec:
+      initContainers:
+        - name: wait-for-db
+          image: busybox:1.37
+          command: [sh, -c, 'until nslookup db.kc-pods-017.svc.cluster.local; do echo "waiting for db..."; sleep 2; done']
+      containers:
+        - name: app
+          image: nginx:1.27-alpine
+  waitFor: [deployment/db]
+solution:
+  notes: |
+    The init container loops on `nslookup db.kc-pods-017.svc.cluster.local`, and that name only exists once a
+    Service called `db` exists. Expose the Deployment.
+  script: |
+    kubectl expose deployment db -n "$KC_NS" --port=80
+checks:
+  - name: app is Running
+    resource: pods
+    objName: app
+    timeout: 90s
+    assert:
+      - path: .status.phase
+        equals: Running
+  - name: app reaches http://db
+    type: exec
+    pod: app
+    timeout: 45s
+    command: [wget, -qO-, -T, "3", http://db]
+    output:
+      contains: Welcome to nginx

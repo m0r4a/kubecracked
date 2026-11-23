@@ -1,0 +1,58 @@
+id: deploy-011
+title: Turn it off and on again
+category: workloads
+resource: deployments
+type: imperative
+difficulty: 2
+description: |
+  Deployment `cache` in `kc-deploy-011` only reads its configuration at startup, and the configuration just
+  changed. Replace all of its Pods with fresh ones, **gradually** (a rolling restart), without editing the
+  Deployment's YAML by hand and without deleting Pods yourself.
+hints:
+  - "There is a `kubectl rollout` subcommand for exactly this."
+  - "`kubectl rollout restart deployment/cache` sets an annotation on the Pod template, which starts a normal rollout."
+docs:
+  - title: kubectl rollout restart
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_restart/
+    summary: Restart the Pods of a Deployment, DaemonSet or StatefulSet with a rollout
+  - title: Deployments
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    summary: How a rollout replaces Pods gradually
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cache
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          containers:
+            - name: cache
+              image: nginx:1.27-alpine
+  waitFor: [deployment/cache]
+solution:
+  script: |
+    kubectl rollout restart deployment/cache -n "$KC_NS"
+checks:
+  - name: the Pod template was restarted
+    resource: deployments
+    objName: cache
+    assert:
+      - path: .spec.template.metadata.annotations.kubectl\.kubernetes\.io/restartedAt
+        exists: true
+        message: no rolling restart was requested on cache
+  - name: cache is fully rolled out
+    resource: deployments
+    objName: cache
+    timeout: 90s
+    assert:
+      - path: .status.updatedReplicas
+        equals: 2
+      - path: .status.availableReplicas
+        equals: 2

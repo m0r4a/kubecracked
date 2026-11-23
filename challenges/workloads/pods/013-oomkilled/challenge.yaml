@@ -1,0 +1,70 @@
+id: pods-013
+title: Killed without a word
+category: workloads
+resource: pods
+resources: [deployments]
+type: troubleshoot
+difficulty: 3
+description: |
+  Deployment `hog` in `kc-pods-013` keeps restarting and never becomes Ready. Its logs stop after
+  `allocating...` and show no error at all.
+
+  At startup it loads about **150Mi** of data into memory, then serves forever. Find out why it dies and fix
+  the Deployment so it becomes **available**. Don't change the container's command.
+hints:
+  - "`kubectl describe pod`: look at `Last State` of the container. What is the reason and the exit code?"
+  - "Exit code 137 with reason `OOMKilled` means the container used more memory than its limit. `kubectl set resources` can raise it."
+docs:
+  - title: Resource management for containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: How memory limits are enforced and what happens when a container exceeds one
+    explain: pods.spec.containers.resources.limits
+  - title: Pod lifecycle
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+    summary: Container states, termination reasons and restarts
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: hog
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: hog}
+      template:
+        metadata:
+          labels: {app: hog}
+        spec:
+          containers:
+            - name: hog
+              image: busybox:1.37
+              command: [sh, -c, 'echo allocating...; head -c 150m /dev/zero | tail > /dev/null; echo loaded; touch /tmp/ready; sleep 86400']
+              resources:
+                requests: {memory: 32Mi}
+                limits: {memory: 64Mi}
+              readinessProbe:
+                exec:
+                  command: [cat, /tmp/ready]
+                periodSeconds: 2
+solution:
+  notes: |
+    `kubectl describe pod` shows `Last State: Terminated, Reason: OOMKilled, Exit Code: 137`: the kernel killed
+    the process when it went over the 64Mi limit, so it never got to log anything. Give it room for its data.
+  script: |
+    kubectl set resources deployment hog -n "$KC_NS" --requests=memory=128Mi --limits=memory=256Mi
+checks:
+  - name: hog is available
+    resource: deployments
+    objName: hog
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+        message: hog has no available replica yet
+  - name: the command is unchanged
+    resource: deployments
+    objName: hog
+    assert:
+      - path: .spec.template.spec.containers[0].command[2]
+        contains: head -c 150m /dev/zero

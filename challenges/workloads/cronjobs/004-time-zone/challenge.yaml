@@ -1,0 +1,65 @@
+id: cj-004
+title: 9 a.m. in Mexico City
+category: workloads
+resource: cronjobs
+type: build
+difficulty: 3
+description: |
+  Cron schedules run in the kube-controller-manager's time zone (usually UTC) unless you say otherwise.
+
+  Create CronJob `standup` in `kc-cj-004` that:
+
+  - runs at **09:00, Monday to Friday**, in the **`America/Mexico_City`** time zone
+  - runs `busybox:1.37` with `echo "standup time"`
+  - skips a run if it can't start within **300 seconds** of its scheduled time (for example after an outage)
+hints:
+  - "CronJobs have a `timeZone` field. Don't put `TZ=` inside the schedule."
+  - "`schedule: \"0 9 * * 1-5\"`, `timeZone: America/Mexico_City`, `startingDeadlineSeconds: 300`."
+docs:
+  - title: "CronJobs: time zones"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#time-zones
+    summary: Run a schedule in a given time zone
+    explain: cronjobs.spec.timeZone
+  - title: CronJobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+    summary: Schedule syntax, missed runs and the starting deadline
+solution:
+  manifests: |
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: standup
+    spec:
+      schedule: "0 9 * * 1-5"
+      timeZone: America/Mexico_City
+      startingDeadlineSeconds: 300
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: OnFailure
+              containers:
+                - name: standup
+                  image: busybox:1.37
+                  command: [echo, standup time]
+checks:
+  - name: standup runs at 9:00 on weekdays, Mexico City time
+    resource: cronjobs
+    objName: standup
+    assert:
+      - path: .spec.schedule
+        in: ["0 9 * * 1-5", "0 9 * * MON-FRI", "00 09 * * 1-5", "00 09 * * MON-FRI"]
+      - path: .spec.timeZone
+        equals: America/Mexico_City
+  - name: late runs are skipped after 300 seconds
+    resource: cronjobs
+    objName: standup
+    assert:
+      - path: .spec.startingDeadlineSeconds
+        equals: 300
+  - name: it runs busybox:1.37
+    resource: cronjobs
+    objName: standup
+    assert:
+      - path: .spec.jobTemplate.spec.template.spec.containers[0].image
+        equals: busybox:1.37

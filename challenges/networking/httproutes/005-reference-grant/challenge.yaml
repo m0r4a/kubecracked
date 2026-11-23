@@ -1,0 +1,173 @@
+id: hr-005
+title: A backend in someone else's namespace
+category: networking
+resource: httproutes
+resources: [referencegrants, gateways]
+type: troubleshoot
+difficulty: 5
+requires: [gateway-api]
+description: |
+  The platform team runs Gateway `shared-gw` (HTTP on port 80) in `kc-hr-005`. The billing team runs Service
+  `billing` (port 80) in **their own namespace**, `kc-hr-005-billing`.
+
+  HTTPRoute `billing` in `kc-hr-005` should publish it at **`http://billing.kubecracked.local`**, but requests
+  fail. Fix it so they reach `billing`:
+
+  - keep the Service in `kc-hr-005-billing` and the route in `kc-hr-005`
+  - grant access **only** to HTTPRoutes from `kc-hr-005`, not from every namespace
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "`kubectl describe httproute billing`: look at the `ResolvedRefs` condition and its reason."
+  - "A cross-namespace reference needs a `ReferenceGrant` in the namespace that owns the target (`kc-hr-005-billing`), from `HTTPRoute` in `kc-hr-005` to `Service`."
+docs:
+  - title: ReferenceGrant
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/referencegrant/
+    summary: Allow references to objects in another namespace
+    explain: referencegrants.spec
+  - title: Cross-namespace routing
+    url: https://gateway-api.sigs.k8s.io/guides/multiple-ns/
+    summary: Gateways, routes and backends owned by different teams
+setup:
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: shared-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: billing
+    spec:
+      parentRefs:
+        - name: shared-gw
+      hostnames: [billing.kubecracked.local]
+      rules:
+        - backendRefs:
+            - name: billing
+              namespace: kc-hr-005-billing
+              port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [pod/client]
+  script: |
+    kubectl create namespace kc-hr-005-billing --dry-run=client -o yaml | kubectl apply -f -
+    kubectl label namespace kc-hr-005-billing kubecracked.dev/challenge=hr-005 --overwrite
+    kubectl apply -n kc-hr-005-billing -f - <<'YAML'
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: billing
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: billing}
+      template:
+        metadata:
+          labels: {app: billing}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: billing
+    spec:
+      selector: {app: billing}
+      ports:
+        - port: 80
+    YAML
+    kubectl rollout status deployment/billing -n kc-hr-005-billing --timeout=120s
+solution:
+  notes: |
+    The route's `ResolvedRefs` condition is `False` with reason `RefNotPermitted`: a route may only point at a
+    Service in another namespace if that namespace allows it with a ReferenceGrant.
+  script: |
+    kubectl apply -f - <<'YAML'
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: ReferenceGrant
+    metadata:
+      name: routes-from-kc-hr-005
+      namespace: kc-hr-005-billing
+    spec:
+      from:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+          namespace: kc-hr-005
+      to:
+        - group: ""
+          kind: Service
+    YAML
+checks:
+  - name: billing is still in kc-hr-005-billing
+    resource: services
+    objName: billing
+    namespace: kc-hr-005-billing
+  - name: HTTPRoute billing is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: billing
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: billing is not accepted by its Gateway (kubectl describe httproute billing)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of billing don't resolve (kubectl describe httproute billing)
+  - name: access is granted only to kc-hr-005
+    resource: referencegrants.gateway.networking.k8s.io
+    namespace: kc-hr-005-billing
+    assert:
+      - path: .spec.from[*].namespace
+        each: true
+        equals: kc-hr-005
+        message: a ReferenceGrant in kc-hr-005-billing allows other namespaces than kc-hr-005
+  - name: billing.kubecracked.local reaches billing
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shared-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shared-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve billing.kubecracked.local:80:$ip http://billing.kubecracked.local/invoices || true)
+      case "$out" in billing-*) ;; *) echo "/invoices was answered by: ${out:-nothing}"; exit 1;; esac
+cleanup:
+  namespaces: [kc-hr-005-billing]

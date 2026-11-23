@@ -1,0 +1,75 @@
+id: svc-009
+title: Always the same backend
+category: networking
+resource: services
+type: build
+difficulty: 3
+description: |
+  Deployment `shop` in `kc-svc-009` runs 3 replicas that keep each user's cart **in memory** (each Pod answers
+  with its own name). Users lose their cart when the Service sends them to another Pod.
+
+  Create Service `shop` (port `80`, selector `app=shop`) that keeps sending each **client** to the **same Pod**,
+  based on the client's IP. From `client`, repeated requests must always reach the same Pod.
+hints:
+  - "Services have a field for sticky sessions."
+  - "`sessionAffinity: ClientIP`"
+docs:
+  - title: "Services: session stickiness"
+    url: https://kubernetes.io/docs/reference/networking/virtual-ips/#session-affinity
+    summary: Send a client's connections to the same Pod with ClientIP affinity
+    explain: services.spec.sessionAffinity
+  - title: Services
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
+    summary: How a Service picks its Pods
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          containers:
+            - name: shop
+              image: busybox:1.37
+              command: [sh, -c, 'mkdir -p /www && hostname > /www/index.html && exec httpd -f -p 80 -h /www']
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/shop, pod/client]
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop}
+      sessionAffinity: ClientIP
+      ports:
+        - port: 80
+checks:
+  - name: shop uses client IP affinity
+    resource: services
+    objName: shop
+    assert:
+      - path: .spec.sessionAffinity
+        equals: ClientIP
+  - name: repeated requests from client reach the same Pod
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [sh, -c, 'first=$(wget -qO- -T 3 http://shop) || exit 1; for i in 1 2 3 4 5 6 7 8; do [ "$(wget -qO- -T 3 http://shop)" = "$first" ] || exit 1; done']

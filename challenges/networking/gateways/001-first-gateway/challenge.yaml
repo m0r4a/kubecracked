@@ -1,0 +1,163 @@
+id: gw-001
+title: Your first Gateway
+category: networking
+resource: gateways
+resources: [httproutes, gatewayclasses]
+type: build
+difficulty: 3
+requires: [gateway-api]
+description: |
+  The **Gateway API** is the successor of Ingress: a cluster operator runs a **Gateway**, and app teams attach
+  **routes** to it.
+
+  In `kc-gw-001`, Service `web` (port 80) is running. Create:
+
+  1. Gateway `web-gw` using the GatewayClass `cilium`, with one listener named `http` for **HTTP on port 80**.
+  2. HTTPRoute `web` attached to `web-gw` that sends every request for host **`web.kubecracked.local`** to
+     Service `web` on port 80. Requests for other hosts must not reach it.
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "`kubectl get gatewayclass` shows the class name. A Gateway needs `gatewayClassName` and `listeners`."
+  - "The route uses `parentRefs: [{name: web-gw}]`, `hostnames: [web.kubecracked.local]` and a rule with `backendRefs: [{name: web, port: 80}]`."
+docs:
+  - title: Gateway API
+    url: https://kubernetes.io/docs/concepts/services-networking/gateway/
+    summary: The Gateway API resources, their roles and how they fit together
+  - title: Gateway
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/gateway/
+    summary: Listeners, addresses and which routes may attach
+    explain: gateways.spec.listeners
+  - title: Getting started with Gateway API
+    url: https://gateway-api.sigs.k8s.io/guides/getting-started/
+    summary: Install, then create a Gateway and a simple route
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, pod/client]
+solution:
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: web-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: web
+    spec:
+      parentRefs:
+        - name: web-gw
+      hostnames: [web.kubecracked.local]
+      rules:
+        - backendRefs:
+            - name: web
+              port: 80
+checks:
+  - name: web-gw uses the cilium class and listens for HTTP on 80
+    resource: gateways.gateway.networking.k8s.io
+    objName: web-gw
+    assert:
+      - path: .spec.gatewayClassName
+        equals: cilium
+      - path: '.spec.listeners[?(@.name=="http")].port'
+        equals: 80
+      - path: '.spec.listeners[?(@.name=="http")].protocol'
+        equals: HTTP
+  - name: Gateway web-gw is programmed
+    resource: gateways.gateway.networking.k8s.io
+    objName: web-gw
+    timeout: 90s
+    assert:
+      - path: '.status.conditions[?(@.type=="Programmed")].status'
+        equals: "True"
+        message: web-gw is not programmed yet (kubectl describe gateway web-gw)
+  - name: HTTPRoute web is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: web
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: web is not accepted by its Gateway (kubectl describe httproute web)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of web don't resolve (kubectl describe httproute web)
+  - name: web.kubecracked.local reaches web
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway web-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "web-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve web.kubecracked.local:80:$ip http://web.kubecracked.local/ || true)
+      case "$out" in web-*) ;; *) echo "/ was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: other hosts don't reach web
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway web-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "web-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 -o /dev/null -w '%{http_code}' --resolve other.kubecracked.local:80:$ip http://other.kubecracked.local/ || true)
+      [ "$out" = "404" ] || { echo "/ answered HTTP ${out:-nothing}, expected 404"; exit 1; }

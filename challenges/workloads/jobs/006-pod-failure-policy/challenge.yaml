@@ -1,0 +1,71 @@
+id: job-006
+title: Don't retry what can't succeed
+category: workloads
+resource: jobs
+type: build
+difficulty: 5
+description: |
+  The migration tool exits with code **42** when the database schema doesn't match. Retrying never helps,
+  and every retry hammers the database.
+
+  Create Job `migrate` in `kc-job-006` that:
+
+  - runs `busybox:1.37` with `sh -c 'echo "schema mismatch"; exit 42'`
+  - keeps `backoffLimit: 6` for other kinds of failures
+  - **fails the whole Job at once**, without any retry, when the container exits with code `42`
+
+  The Job must end up **Failed** after a **single** Pod.
+hints:
+  - "`backoffLimit` applies to every failure. A Job can also react to specific exit codes."
+  - "`podFailurePolicy` with a rule `action: FailJob` and `onExitCodes: {operator: In, values: [42]}`. It needs `restartPolicy: Never`."
+docs:
+  - title: Pod failure policy
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#pod-failure-policy
+    summary: React to exit codes and Pod conditions with FailJob, Ignore or Count
+    explain: jobs.spec.podFailurePolicy
+  - title: Handling retriable and non-retriable failures
+    url: https://kubernetes.io/docs/tasks/job/pod-failure-policy/
+    summary: Worked examples of Pod failure policies
+solution:
+  manifests: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: migrate
+    spec:
+      backoffLimit: 6
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes:
+              containerName: migrate
+              operator: In
+              values: [42]
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: migrate
+              image: busybox:1.37
+              command: [sh, -c, 'echo "schema mismatch"; exit 42']
+checks:
+  - name: backoffLimit is still 6
+    resource: jobs
+    objName: migrate
+    assert:
+      - path: .spec.backoffLimit
+        equals: 6
+  - name: migrate failed because of the failure policy
+    resource: jobs
+    objName: migrate
+    timeout: 90s
+    assert:
+      - path: '.status.conditions[?(@.type=="Failed")].reason'
+        equals: PodFailurePolicy
+        message: migrate hasn't failed through a Pod failure policy (yet)
+  - name: only one Pod ran
+    resource: jobs
+    objName: migrate
+    assert:
+      - path: .status.failed
+        equals: 1

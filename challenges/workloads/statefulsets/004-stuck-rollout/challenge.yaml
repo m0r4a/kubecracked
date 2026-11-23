@@ -1,0 +1,91 @@
+id: sts-004
+title: A rollback that doesn't roll back
+category: workloads
+resource: statefulsets
+type: rollback
+difficulty: 5
+description: |
+  StatefulSet `ledger` in `kc-sts-004` (3 replicas) was updated to a broken image. `ledger-2` is stuck in
+  `ImagePullBackOff` and the rollout went nowhere.
+
+  Bring `ledger` back to `nginx:1.27-alpine` with **all 3 replicas ready**, and the rollout complete. Watch
+  closely: undoing the template alone is not always enough for a StatefulSet.
+hints:
+  - "`kubectl rollout undo statefulset/ledger` fixes the template. Then look at `ledger-2`: did it change?"
+  - "With the default OrderedReady policy, the controller waits for a broken Pod to become Ready before it replaces it, which never happens. Delete that Pod so it is recreated from the fixed template."
+docs:
+  - title: "StatefulSets: forced rollback"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#forced-rollback
+    summary: Why a StatefulSet can get stuck after a bad update and how to recover
+    explain: statefulsets.spec.podManagementPolicy
+  - title: StatefulSets
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+    summary: Ordered Pods, stable names and rolling updates
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: ledger
+    spec:
+      clusterIP: None
+      selector: {app: ledger}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: ledger
+    spec:
+      serviceName: ledger
+      replicas: 3
+      selector:
+        matchLabels: {app: ledger}
+      template:
+        metadata:
+          labels: {app: ledger}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+  waitFor: [statefulset/ledger]
+  script: |
+    kubectl set image statefulset/ledger -n "$KC_NS" web=nginx:0.0-does-not-exist
+    # Let the rollout reach ledger-2 and get stuck there.
+    for _ in $(seq 1 30); do
+      img=$(kubectl get pod ledger-2 -n "$KC_NS" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null || true)
+      [ "$img" = "nginx:0.0-does-not-exist" ] && break
+      sleep 2
+    done
+solution:
+  notes: |
+    `kubectl rollout undo` restores the template, but `ledger-2` keeps the broken image: with `OrderedReady`, the
+    controller won't touch a Pod that never became Ready. Deleting it lets the controller recreate it from the
+    current template.
+  script: |
+    kubectl rollout undo statefulset/ledger -n "$KC_NS"
+    kubectl delete pod ledger-2 -n "$KC_NS" --wait=false
+    kubectl rollout status statefulset/ledger -n "$KC_NS" --timeout=150s
+checks:
+  - name: the template is back on nginx:1.27-alpine
+    resource: statefulsets
+    objName: ledger
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: every ledger Pod runs nginx:1.27-alpine
+    resource: pods
+    selector: app=ledger
+    timeout: 120s
+    count:
+      equals: 3
+    assert:
+      - path: .spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: all 3 replicas are ready
+    resource: statefulsets
+    objName: ledger
+    timeout: 120s
+    assert:
+      - path: .status.readyReplicas
+        equals: 3

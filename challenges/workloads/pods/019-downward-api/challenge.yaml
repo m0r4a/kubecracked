@@ -1,0 +1,74 @@
+id: pods-019
+title: A Pod that knows who it is
+category: workloads
+resource: pods
+type: build
+difficulty: 3
+description: |
+  The **downward API** exposes a Pod's own metadata to its containers, without talking to the API server.
+
+  Create Pod `whoami` in `kc-pods-019` (`busybox:1.37`, `sleep 3600`) labeled `app=whoami` and `tier=demo`, with:
+
+  - environment variables `POD_NAME`, `POD_NAMESPACE` and `NODE_NAME` set to the Pod's name, namespace and
+    the node it runs on
+  - a volume that writes the Pod's **labels** to the file `/etc/podinfo/labels`
+hints:
+  - "Env vars use `valueFrom.fieldRef.fieldPath`: `metadata.name`, `metadata.namespace`, `spec.nodeName`."
+  - "Labels can only come through a `downwardAPI` volume, with an item `path: labels` and `fieldRef: {fieldPath: metadata.labels}`."
+docs:
+  - title: Expose Pod information through environment variables
+    url: https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/
+    summary: fieldRef and resourceFieldRef in env vars
+    explain: pods.spec.containers.env.valueFrom.fieldRef
+  - title: Expose Pod information through files
+    url: https://kubernetes.io/docs/tasks/inject-data-application/downward-api-volume-expose-pod-information/
+    summary: A downwardAPI volume with labels and annotations
+    explain: pods.spec.volumes.downwardAPI
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: whoami
+      labels: {app: whoami, tier: demo}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "3600"]
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+          volumeMounts:
+            - name: podinfo
+              mountPath: /etc/podinfo
+      volumes:
+        - name: podinfo
+          downwardAPI:
+            items:
+              - path: labels
+                fieldRef: {fieldPath: metadata.labels}
+checks:
+  - name: POD_NAME and POD_NAMESPACE are set
+    type: exec
+    pod: whoami
+    timeout: 60s
+    command: [sh, -c, 'echo "$POD_NAME/$POD_NAMESPACE"']
+    output:
+      equals: whoami/kc-pods-019
+  - name: NODE_NAME is the node the Pod runs on
+    type: script
+    run: |
+      want=$(kubectl get pod whoami -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+      got=$(kubectl exec whoami -n "$KC_NS" -- sh -c 'echo "$NODE_NAME"')
+      [ -n "$got" ] && [ "$got" = "$want" ] || { echo "NODE_NAME is '$got', the Pod runs on '$want'"; exit 1; }
+  - name: /etc/podinfo/labels lists the Pod's labels
+    type: exec
+    pod: whoami
+    command: [cat, /etc/podinfo/labels]
+    output:
+      contains: tier="demo"

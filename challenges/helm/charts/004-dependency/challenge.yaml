@@ -1,0 +1,69 @@
+id: helm-010
+title: A chart made of charts
+category: helm
+resource: charts
+resources: [releases]
+type: helm
+difficulty: 5
+requires: [helm]
+description: |
+  Your workspace has two charts: `./kc-shop`, the shop's own chart (it only ships a ConfigMap), and `./kc-web`,
+  a web server chart. The shop should ship the web server **as a dependency**, not as a copy.
+
+  1. Make `kc-web` a **dependency** of `kc-shop`, pulled from the local directory `../kc-web`.
+  2. In `kc-shop`'s values, run the web server with **2 replicas**.
+  3. Install `./kc-shop` as release **`shop`** in `kc-helm-010`.
+
+  The release must create the ConfigMap `shop-settings` and a Deployment `shop-kc-web` with 2 available replicas.
+hints:
+  - "Dependencies go in `Chart.yaml` under `dependencies:`, with `name`, `version` and `repository: file://../kc-web`. Then `helm dependency update ./kc-shop`."
+  - "A parent chart sets a subchart's values under the subchart's name: `kc-web: {replicaCount: 2}`."
+docs:
+  - title: Chart dependencies
+    url: https://helm.sh/docs/topics/charts/#chart-dependencies
+    summary: Declare dependencies in Chart.yaml and fetch them into charts/
+  - title: Subcharts and global values
+    url: https://helm.sh/docs/chart_template_guide/subcharts_and_globals/
+    summary: How a parent chart passes values to its subcharts
+  - title: helm dependency update
+    url: https://helm.sh/docs/helm/helm_dependency_update/
+    summary: Download or copy the dependencies listed in Chart.yaml
+solution:
+  script: |
+    cat >> kc-shop/Chart.yaml <<'YAML'
+    dependencies:
+      - name: kc-web
+        version: 0.1.0
+        repository: file://../kc-web
+    YAML
+    cat >> kc-shop/values.yaml <<'YAML'
+    kc-web:
+      replicaCount: 2
+    YAML
+    helm dependency update ./kc-shop
+    helm install shop ./kc-shop -n "$KC_NS" --wait
+checks:
+  - name: release shop is deployed from kc-shop
+    type: helm
+    release: shop
+    query: history
+    assert:
+      - path: '.items[-1:].status'
+        equals: deployed
+      - path: '.items[-1:].chart'
+        equals: kc-shop-0.1.0
+  - name: the shop's own ConfigMap exists
+    resource: configmaps
+    objName: shop-settings
+  - name: the web server comes from the dependency, with 2 replicas
+    resource: deployments
+    objName: shop-kc-web
+    timeout: 90s
+    assert:
+      - path: .metadata.labels.app\.kubernetes\.io/name
+        equals: kc-web
+      - path: .status.availableReplicas
+        equals: 2
+cleanup:
+  helm:
+    - release: shop

@@ -1,0 +1,87 @@
+id: cm-006
+title: I changed the ConfigMap, why didn't the app?
+category: config
+resource: configmaps
+resources: [deployments]
+type: troubleshoot
+difficulty: 3
+description: |
+  Deployment `greeter` in `kc-cm-006` reads its greeting from ConfigMap `greeting` (key `MESSAGE`).
+  Someone updated the ConfigMap to `hola` a while ago, but every Pod still says `hello`.
+
+  Make **all** running `greeter` Pods use the current value. Don't change the ConfigMap, and don't change what the
+  Deployment's Pods read (keep it an environment variable from that ConfigMap).
+hints:
+  - "Environment variables are read once, when the container starts. Updating the ConfigMap doesn't touch running containers."
+  - "New Pods would read the new value: `kubectl rollout restart deployment/greeter`."
+docs:
+  - title: "ConfigMaps: mounted ConfigMaps are updated automatically"
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically
+    summary: Which ways of consuming a ConfigMap see updates, and which don't
+  - title: kubectl rollout restart
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_restart/
+    summary: Replace the Pods of a workload with a rollout
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: greeting
+    data:
+      MESSAGE: hello
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: greeter
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: greeter}
+      template:
+        metadata:
+          labels: {app: greeter}
+        spec:
+          containers:
+            - name: greeter
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              env:
+                - name: MESSAGE
+                  valueFrom:
+                    configMapKeyRef: {name: greeting, key: MESSAGE}
+  waitFor: [deployment/greeter]
+  script: |
+    kubectl patch configmap greeting -n "$KC_NS" -p '{"data":{"MESSAGE":"hola"}}'
+solution:
+  notes: |
+    Env vars from a ConfigMap are copied into the container when it starts. Restarting the rollout creates new
+    Pods, which read `hola`. (Files from a mounted ConfigMap, by contrast, are refreshed after a short delay.)
+  script: |
+    kubectl rollout restart deployment/greeter -n "$KC_NS"
+    kubectl rollout status deployment/greeter -n "$KC_NS" --timeout=120s
+checks:
+  - name: the ConfigMap still says hola
+    resource: configmaps
+    objName: greeting
+    assert:
+      - path: .data.MESSAGE
+        equals: hola
+  - name: MESSAGE still comes from the ConfigMap
+    resource: deployments
+    objName: greeter
+    assert:
+      - path: '.spec.template.spec.containers[0].env[?(@.name=="MESSAGE")].valueFrom.configMapKeyRef.name'
+        equals: greeting
+  - name: every greeter Pod says hola
+    type: script
+    timeout: 120s
+    run: |
+      # Pods that are shutting down still run the old container: skip them.
+      pods=$(kubectl get pods -n "$KC_NS" -l app=greeter --field-selector=status.phase=Running \
+        -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.deletionTimestamp}{"\n"}{end}' | awk 'NF == 1')
+      [ -n "$pods" ] || { echo "no greeter Pod is running"; exit 1; }
+      for p in $pods; do
+        msg=$(kubectl exec "$p" -n "$KC_NS" -- sh -c 'echo "$MESSAGE"' 2>/dev/null || true)
+        [ "$msg" = "hola" ] || { echo "$p still says '$msg'"; exit 1; }
+      done

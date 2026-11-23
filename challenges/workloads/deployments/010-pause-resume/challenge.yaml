@@ -1,0 +1,81 @@
+id: deploy-010
+title: Several changes, one rollout
+category: workloads
+resource: deployments
+type: imperative
+difficulty: 3
+description: |
+  Deployment `catalog` in `kc-deploy-010` runs `nginx:1.27-alpine`. You need to ship three changes:
+
+  - image `nginx:1.28-alpine`
+  - CPU request `50m`
+  - environment variable `RELEASE=v2`
+
+  Every change to the Pod template normally starts its own rollout. Make all three land in **a single rollout**:
+  when you're done, `catalog` must have exactly **two** ReplicaSets (the original and one new one), and it must not
+  be left paused.
+hints:
+  - "A paused Deployment records template changes without rolling them out."
+  - "`kubectl rollout pause`, then `kubectl set image`, `kubectl set resources`, `kubectl set env`, then `kubectl rollout resume`."
+docs:
+  - title: Pausing and resuming a rollout
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#pausing-and-resuming-a-deployment
+    summary: Batch several template changes into one rollout
+    explain: deployments.spec.paused
+  - title: kubectl rollout pause
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_pause/
+    summary: Pause a Deployment, then resume it with kubectl rollout resume
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: catalog
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: catalog}
+      template:
+        metadata:
+          labels: {app: catalog}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+  waitFor: [deployment/catalog]
+solution:
+  script: |
+    kubectl rollout pause deployment/catalog -n "$KC_NS"
+    kubectl set image deployment/catalog -n "$KC_NS" web=nginx:1.28-alpine
+    kubectl set resources deployment/catalog -n "$KC_NS" --requests=cpu=50m
+    kubectl set env deployment/catalog -n "$KC_NS" RELEASE=v2
+    kubectl rollout resume deployment/catalog -n "$KC_NS"
+checks:
+  - name: the template has all three changes
+    resource: deployments
+    objName: catalog
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.28-alpine
+      - path: .spec.template.spec.containers[0].resources.requests.cpu
+        equals: 50m
+      - path: '.spec.template.spec.containers[0].env[?(@.name=="RELEASE")].value'
+        equals: v2
+  - name: catalog is not paused and is fully rolled out
+    resource: deployments
+    objName: catalog
+    timeout: 90s
+    assert:
+      - path: .spec.paused
+        notEquals: "true"
+        message: catalog is still paused
+      - path: .status.updatedReplicas
+        equals: 2
+      - path: .status.availableReplicas
+        equals: 2
+  - name: one rollout, so two ReplicaSets
+    resource: replicasets
+    selector: app=catalog
+    count:
+      equals: 2
+      message: catalog should have exactly 2 ReplicaSets; each extra one is an extra rollout
