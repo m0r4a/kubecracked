@@ -35,8 +35,10 @@ It's exactly what `kc cluster up` builds for users (`internal/cluster`), under a
 default CNI and no kube-proxy, then, via Helm:
 
 - **Cilium** (latest chart unless `cluster.ciliumVersion` / `--cilium-version` pins it) with kube-proxy replacement
-  and the ingress controller, so NetworkPolicies are enforced, L7 policies work, there's an IngressClass and LB IPAM
-  is available. Note: Cilium 1.19.x fails BPF helper probes on Linux 7.x kernels; 1.20.5 works.
+  and the ingress and Gateway API controllers, so NetworkPolicies are enforced, L7 policies work, there's an
+  IngressClass and a GatewayClass, and LB IPAM is available. Note: Cilium 1.19.x fails BPF helper probes on Linux
+  7.x kernels; 1.20.5 works.
+- The **Gateway API CRDs** (the version Cilium supports) and an LB IPAM pool that gives Gateways an address.
 - **metrics-server** (`--kubelet-insecure-tls`, needed on kind), for HPA challenges.
 - kind's built-in **local-path** default StorageClass covers `default-storage`.
 

@@ -61,11 +61,12 @@ and meta line; the TUI's terminal mode uses it under its own one-line header.
   `ShortcutExpander` (so `deploy`, `po`, `netpol` work).
 - **`Resolve(resource)`** → `Mapping{GVR, Kind, Namespaced}`. Accepts `pods`, `po`, `deployments.apps`,
   `horizontalpodautoscalers.v2.autoscaling`, `ciliumnetworkpolicies.cilium.io`. On failure it invalidates discovery
-  and retries once (new CRDs). A mutex guards the mapper because the TUI may verify while probing.
+  and retries (new CRDs), at most every 10 seconds. A mutex guards the mapper because the TUI may verify while
+  probing.
 - **`Get` / `List`**: thin wrappers that pick namespaced vs cluster scope from the mapping.
 - **`Probe(ctx)`** → `Env`: server version, node count and capabilities. `cilium.io` group → cilium,
-  `metrics.k8s.io` group → metrics, any IngressClass → ingress, a default StorageClass → default-storage, `helm` on
-  PATH → helm. `Env.Missing(reqs)` lists what a challenge needs but the cluster lacks.
+  `metrics.k8s.io` group → metrics, any IngressClass → ingress, a default StorageClass → default-storage, an
+  Accepted GatewayClass → gateway-api, `helm` on PATH → helm. `Env.Missing(reqs)` lists what a challenge needs but the cluster lacks.
 
 ### `exec.go`
 

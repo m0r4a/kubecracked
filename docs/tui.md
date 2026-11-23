@@ -243,6 +243,15 @@ enough: every reset inside the styled text clears it. The explain output has a o
 The section under the description (`docsSection`) is drawn with lipgloss, not glamour: glamour always prints a
 link's URL next to its text, while `Style.Hyperlink` keeps just the title, clickable in terminals with OSC 8.
 
+## The nodes window (`n`)
+
+`nodes.go`. `n` in the list, or `alt+n` in the shell, sets `m.nodes` and loads the nodes in a `tea.Cmd`
+(`nodesMsg`). When the API server doesn't answer (a challenge broke it) and the context is a kind one, the nodes
+come from `docker ps` with the `io.x-k8s.kind.cluster` label instead. `enter` types the node's shell command
+(`docker exec -it <node> bash` on kind, `kubectl debug node/<node> ... chroot /host bash` elsewhere) into the
+embedded shell with `emu.SendText`, opening the shell first if needed. Typing it, instead of running something
+hidden, shows the user the real command. Both windows are drawn by `withOverlay`.
+
 ## Confirmations
 
 Destructive or costly keys (`r` reset, `S` solution, `h` hint before completion) need a second press. The first

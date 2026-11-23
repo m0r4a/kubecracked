@@ -31,7 +31,7 @@ resources: [endpointslices]        # extra tags, searchable in the TUI
 type: troubleshoot                 # build|fix|troubleshoot|imperative|rbac|network|rollback|helm|cleanup
 difficulty: 3                      # 1..10
 namespace: ""                      # omit → kc-<id>; "" → none; or an explicit kc-* name (reset deletes it)
-requires: [cilium]                 # cilium|helm|metrics|ingress|default-storage
+requires: [cilium]                 # cilium|helm|metrics|ingress|default-storage|gateway-api
 prereqs: [svc-004]                 # soft lock
 description: |
   Markdown. Say what to achieve and every value the checks verify.
@@ -40,7 +40,7 @@ hints:
   - more specific
 docs:                              # 1-3 official pages (kubernetes.io, helm.sh, docs.cilium.io, gateway-api.sigs.k8s.io)
   - title: Liveness, readiness and startup probes
-    url: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+    url: https://kubernetes.io/docs/concepts/workloads/pods/probes/
     summary: When each probe runs and what happens when it fails
     explain: pods.spec.containers.livenessProbe   # optional, kc dev test checks it exists
 files:                             # starter files written to the workspace (never overwritten).
@@ -78,6 +78,13 @@ The detail pane lists the doc titles as terminal hyperlinks, and `d` (`alt+d` in
 them in the browser, copy their `kubectl explain` command or run it. In `troubleshoot` and `fix` challenges the right
 doc often names the cause, so the docs stay hidden until the first hint or until the challenge is done
 (`Challenge.DocsVisible`). Write the summary so it explains the page, not the answer.
+
+### Node challenges
+
+Challenges that break nodes go in the `operations` category with `requires: [node-access]` (kind clusters only,
+unless the config sets `nodeChallenges: true`). Scripts run commands on a node with `kc_node NODE 'command'`. Back
+up every file you change as `<file>.kc-orig`, and write the cleanup so it restores **every** node, even if the
+namespace is gone: a reset must always leave a working cluster. Test them one at a time (`-p 1`).
 
 ## Types: what each one means
 

@@ -75,12 +75,21 @@ and `kc lint` work without a cluster. In kind mode `App.Kube()` first checks tha
 1. Check `docker`, `kind`, `kubectl`, `helm` are installed and Docker is running.
 2. `kind create cluster` with a generated config (no default CNI, `kubeProxyMode: none`, 1 control plane + N
    workers), or `kind export kubeconfig` if it already exists.
-3. `helm upgrade --install cilium` from `https://helm.cilium.io` (kube-proxy replacement, ingress controller,
-   `ipam.mode=kubernetes`), wait for nodes Ready.
-4. `helm upgrade --install metrics-server` with `--kubelet-insecure-tls`.
+3. Apply the Gateway API standard CRDs at `gatewayAPIVersion` (the version the installed Cilium supports, not
+   necessarily the newest). Cilium only starts its Gateway controller if they exist before it starts.
+4. `helm upgrade --install cilium` from `https://helm.cilium.io` (kube-proxy replacement, ingress controller,
+   Gateway API, `ipam.mode=kubernetes`), restart its operator and agents so a changed config takes effect, wait
+   for nodes Ready.
+5. Create the `kubecracked-gateways` CiliumLoadBalancerIPPool, which only serves the Services of Gateways, so every
+   Gateway gets an address (reachable inside the cluster) and becomes Programmed.
+6. `helm upgrade --install metrics-server` with `--kubelet-insecure-tls`.
 
 Charts are installed with `--repo`, so no `helm repo add` touches the user's Helm config. `kc cluster down` runs
 `kind delete cluster` and removes the kubeconfig; progress in SQLite is untouched.
+
+`kc cluster repair` (`cli/cluster_cmd.go`, `repairNodes`) runs `Runner.Reset` for every challenge that requires
+`node-access`. Their cleanup scripts restore what node challenges change, on every node, so it fixes the cluster
+whichever challenge was active or abandoned. It does nothing on clusters where node challenges can't run.
 
 ## Lifecycle of a challenge
 

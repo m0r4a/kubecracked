@@ -74,8 +74,14 @@ warning before running scripts from catalogs you didn't build.
 
 ## Content
 
-- 📚 **Docs per challenge**: only 10 of 133 challenges have `docs:` (pods-001, pods-007, pods-012, deploy-004,
-  svc-001, svc-004, netpol-001, cm-002, secret-002, helm-002). Fill the rest in batches; see the quality bar.
+- 📚 **Docs links rot**: every challenge has `docs:` (236 links, checked on 2026-11-23: HTTP 200, anchors present,
+  canonical kubernetes.io URLs from the sitemap, no redirect stubs; docs.cilium.io serves JavaScript redirects
+  with HTTP 200, so a plain status check isn't enough). Nothing re-checks them yet. A `kc dev docs` command (or a CI
+  job) that does the same checks would catch moved pages.
+
+- 🖥️ **More node challenges**: kubeadm upgrade of a node, joining a node with a new token, expired certificates,
+  a crash-looping CNI agent, a full `/var` (without filling the host disk: a small tmpfs), kubelet client
+  certificate rotation.
 
 ## Features (from the roadmap)
 

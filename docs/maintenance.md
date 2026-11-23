@@ -27,7 +27,7 @@ solution and checks, then `just lint && just dev-test <id> && just dev-test-nega
    but silently disappears from the built binary.
 3. Add `{id, title, resources: [...]}` to `challenges/categories.yaml` (controls order and display name).
 
-### Add a requirement (e.g. `gateway-api`)
+### Add a requirement (e.g. `gateway-api`, already done: see `hasAcceptedGatewayClass`)
 
 1. Constant + entry in `KnownRequirements` (`internal/challenge/model.go`).
 2. Detection in `kube.Client.Probe` (`internal/kube/client.go`), e.g. check for the `gateway.networking.k8s.io` group.
