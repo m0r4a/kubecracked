@@ -2,26 +2,91 @@ id: ing-003
 title: Terminate TLS at the Ingress
 category: networking
 resource: ingresses
+resources: [secrets]
 type: build
 difficulty: 4
-prereqs: [ing-001, secret-003]
+requires: [ingress, cilium]
 description: |
-  In `kc-ing-003`, a TLS Secret `secure-tls` (for `secure.kubecracked.local`) and a Service `web` already exist.
+  In `kc-ing-003`, a TLS Secret `secure-tls` (for `secure.kubecracked.local`) and a Service `web` (port 80)
+  already exist.
 
-  Create Ingress `secure` that:
+  Create Ingress `secure` with the IngressClass `cilium` that:
 
   - serves `secure.kubecracked.local` over **TLS** using `secure-tls`
   - routes `/` (Prefix) to `web:80`
+
+  > Cilium's shared ingress is the Service `cilium-ingress` in `kube-system`; the checks send requests to it and
+  > verify the certificate against `secure-tls`.
 hints:
   - "`spec.tls[]` takes `hosts` and `secretName`; the host must also appear in a rule."
+docs:
+  - title: "Ingress: TLS"
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/#tls
+    summary: Terminate TLS at the Ingress with a TLS Secret
+    explain: ingresses.spec.tls
+  - title: TLS Secrets
+    url: https://kubernetes.io/docs/concepts/configuration/secret/#tls-secrets
+    summary: The kubernetes.io/tls Secret type
 setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, pod/client]
   script: |
     d=$(mktemp -d)
     openssl req -x509 -nodes -newkey rsa:2048 -days 30 -subj "/CN=secure.kubecracked.local" \
-      -keyout $d/tls.key -out $d/tls.crt >/dev/null 2>&1
-    kubectl create secret tls secure-tls -n "$KC_NS" --cert=$d/tls.crt --key=$d/tls.key
-    kubectl create service clusterip web -n "$KC_NS" --tcp=80:80
-    rm -rf $d
+      -addext "subjectAltName=DNS:secure.kubecracked.local" -keyout "$d/tls.key" -out "$d/tls.crt" >/dev/null 2>&1
+    kubectl create secret tls secure-tls -n "$KC_NS" --cert="$d/tls.crt" --key="$d/tls.key"
+    rm -rf "$d"
 solution:
   manifests: |
     apiVersion: networking.k8s.io/v1
@@ -29,6 +94,7 @@ solution:
     metadata:
       name: secure
     spec:
+      ingressClassName: cilium
       tls:
         - hosts: [secure.kubecracked.local]
           secretName: secure-tls
@@ -41,19 +107,20 @@ solution:
                 backend:
                   service: {name: web, port: {number: 80}}
 checks:
-  - name: TLS for secure.kubecracked.local uses secure-tls
+  - name: secure uses the cilium IngressClass
     resource: ingresses
     objName: secure
     assert:
-      - path: .spec.tls[0].secretName
-        equals: secure-tls
-      - path: .spec.tls[0].hosts
-        contains: secure.kubecracked.local
-  - name: Rule routes / to web:80
-    resource: ingresses
-    objName: secure
-    assert:
-      - path: .spec.rules[0].host
-        equals: secure.kubecracked.local
-      - path: .spec.rules[0].http.paths[0].backend.service.name
-        equals: web
+      - path: .spec.ingressClassName
+        equals: cilium
+  - name: https://secure.kubecracked.local serves web with the secure-tls certificate
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get service cilium-ingress -n kube-system -o jsonpath='{.spec.clusterIP}')
+      # Trust only the certificate in secure-tls: the request fails if the Ingress serves another one.
+      kubectl get secret secure-tls -n "$KC_NS" -o jsonpath='{.data.tls\.crt}' | base64 -d |
+        kubectl exec -i client -n "$KC_NS" -- sh -c 'cat > /tmp/secure.crt'
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --cacert /tmp/secure.crt \
+        --resolve secure.kubecracked.local:443:"$ip" https://secure.kubecracked.local/ 2>&1 || true)
+      case "$out" in web-*) ;; *) echo "https://secure.kubecracked.local answered: ${out:-nothing (TLS failed?)}"; exit 1;; esac

@@ -19,6 +19,14 @@ description: |
 hints:
   - "`spec.hard` holds the limits."
   - "Once a quota covers cpu/memory, every Pod must declare those requests/limits."
+docs:
+  - title: Resource Quotas
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+    summary: Cap the compute resources and object counts of a namespace
+    explain: resourcequotas.spec
+  - title: Configure quotas for a namespace
+    url: https://kubernetes.io/docs/tasks/administer-cluster/manage-resources/quota-memory-cpu-namespace/
+    summary: A worked example of CPU and memory quotas
 solution:
   notes: With a compute quota in place, Pods without requests/limits are rejected. Pair quotas with a LimitRange that sets defaults.
   manifests: |
@@ -56,3 +64,10 @@ checks:
         equals: "4"
       - path: '.spec.hard.limits\.memory'
         equals: 4Gi
+  - name: the quota rejects a Pod that asks for too much
+    type: script
+    run: |
+      over='{"spec":{"containers":[{"name":"big","image":"busybox:1.37","resources":{"requests":{"cpu":"3","memory":"64Mi"},"limits":{"cpu":"3","memory":"64Mi"}}}]}}'
+      if kubectl run big -n "$KC_NS" --image=busybox:1.37 --dry-run=server --overrides="$over" > /dev/null 2>&1; then
+        echo "a Pod requesting 3 CPUs was accepted"; exit 1
+      fi

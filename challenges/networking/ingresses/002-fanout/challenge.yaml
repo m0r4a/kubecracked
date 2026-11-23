@@ -4,18 +4,109 @@ category: networking
 resource: ingresses
 type: build
 difficulty: 4
-prereqs: [ing-001]
+requires: [ingress, cilium]
 description: |
-  Create Ingress `shop` in `kc-ing-002` for host `shop.kubecracked.local`:
+  Services `api` (port **8080**) and `static` (port **80**) run in `kc-ing-002`. Create Ingress `shop` with the
+  IngressClass `cilium` for host `shop.kubecracked.local`:
 
   | path | pathType | backend |
   |---|---|---|
   | `/api` | Prefix | Service `api` port `8080` |
   | `/static` | Prefix | Service `static` port `80` |
 
-  (The Services don't need to exist for this one.)
+  Other paths must not reach either Service.
+
+  > Cilium's shared ingress is the Service `cilium-ingress` in `kube-system`; the checks send requests to it.
 hints:
   - "Both paths go in the same rule's `http.paths` list."
+  - "`kubectl create ingress shop --class=cilium --rule=\"shop.kubecracked.local/api*=api:8080\" --rule=...`"
+docs:
+  - title: "Ingress: path types"
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/#path-types
+    summary: Prefix, Exact and ImplementationSpecific matching, with examples
+    explain: ingresses.spec.rules.http.paths
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports: [{port: 8080, targetPort: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: static
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: static}
+      template:
+        metadata:
+          labels: {app: static}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: static
+    spec:
+      selector: {app: static}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/api, deployment/static, pod/client]
 solution:
   manifests: |
     apiVersion: networking.k8s.io/v1
@@ -23,6 +114,7 @@ solution:
     metadata:
       name: shop
     spec:
+      ingressClassName: cilium
       rules:
         - host: shop.kubecracked.local
           http:
@@ -36,32 +128,33 @@ solution:
                 backend:
                   service: {name: static, port: {number: 80}}
 checks:
-  - name: Host shop.kubecracked.local
+  - name: shop uses the cilium IngressClass and Prefix paths
     resource: ingresses
     objName: shop
     assert:
-      - path: .spec.rules[0].host
-        equals: shop.kubecracked.local
-  - name: /api -> api:8080
-    resource: ingresses
-    objName: shop
-    assert:
-      - path: '.spec.rules[0].http.paths[?(@.path=="/api")].backend.service.name'
-        equals: api
-      - path: '.spec.rules[0].http.paths[?(@.path=="/api")].backend.service.port.number'
-        equals: 8080
-  - name: /static -> static:80
-    resource: ingresses
-    objName: shop
-    assert:
-      - path: '.spec.rules[0].http.paths[?(@.path=="/static")].backend.service.name'
-        equals: static
-      - path: '.spec.rules[0].http.paths[?(@.path=="/static")].backend.service.port.number'
-        equals: 80
-  - name: Both use pathType Prefix
-    resource: ingresses
-    objName: shop
-    assert:
-      - path: .spec.rules[0].http.paths[*].pathType
+      - path: .spec.ingressClassName
+        equals: cilium
+      - path: .spec.rules[*].http.paths[*].pathType
         each: true
         equals: Prefix
+  - name: /api/orders goes to api
+    type: exec
+    pod: client
+    timeout: 90s
+    command: [curl, -s, -m, "3", -H, "Host: shop.kubecracked.local", http://cilium-ingress.kube-system/api/orders]
+    output:
+      matches: '^api-'
+  - name: /static/logo.png goes to static
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [curl, -s, -m, "3", -H, "Host: shop.kubecracked.local", http://cilium-ingress.kube-system/static/logo.png]
+    output:
+      matches: '^static-'
+  - name: other paths reach neither Service
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [curl, -s, -m, "3", -o, /dev/null, -w, "%{http_code}", -H, "Host: shop.kubecracked.local", http://cilium-ingress.kube-system/admin]
+    output:
+      equals: "404"

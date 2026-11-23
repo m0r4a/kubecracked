@@ -15,6 +15,15 @@ description: |
 hints:
   - "`maxUnavailable` instead of `minAvailable` (you can't set both)."
   - "`unhealthyPodEvictionPolicy: AlwaysAllow`"
+docs:
+  - title: Specifying a Disruption Budget
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    summary: maxUnavailable, and how unhealthy Pods are handled
+    explain: poddisruptionbudgets.spec.unhealthyPodEvictionPolicy
+  - title: Disruptions
+    url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+    summary: Voluntary disruptions and how PodDisruptionBudgets limit them
+    explain: poddisruptionbudgets.spec
 setup:
   manifests: |
     apiVersion: apps/v1
@@ -65,3 +74,11 @@ checks:
     assert:
       - path: .spec.selector.matchLabels.app
         equals: queue
+  - name: one queue Pod can be evicted right now
+    resource: poddisruptionbudgets
+    objName: queue-pdb
+    timeout: 90s
+    assert:
+      - path: .status.disruptionsAllowed
+        equals: 1
+        message: queue-pdb doesn't allow exactly one disruption yet

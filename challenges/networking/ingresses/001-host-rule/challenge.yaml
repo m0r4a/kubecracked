@@ -4,17 +4,41 @@ category: networking
 resource: ingresses
 type: build
 difficulty: 3
-prereqs: [svc-001]
+requires: [ingress, cilium]
 description: |
   Service `web` (port 80) runs in `kc-ing-001`.
 
-  Create Ingress `web` that routes **all paths** of host `web.kubecracked.local` to Service `web` port 80.
-  Use your cluster's IngressClass (`kubectl get ingressclass`).
+  Create Ingress `web` with the IngressClass `cilium` that routes **all paths** of host `web.kubecracked.local`
+  to Service `web` port 80. Requests for other hosts must not reach `web`.
+
+  > Cilium's shared ingress is the Service `cilium-ingress` in `kube-system`; the checks send requests to it.
 hints:
   - "`pathType: Prefix` with `path: /` matches everything."
   - "`spec.ingressClassName` selects the controller."
+docs:
+  - title: Ingress
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/
+    summary: HTTP routing by host and path to Services, TLS and IngressClasses
+    explain: ingresses.spec
+  - title: Ingress controllers
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/
+    summary: The controllers that implement Ingress, and running more than one
 setup:
   manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
     apiVersion: apps/v1
     kind: Deployment
     metadata:
@@ -30,8 +54,10 @@ setup:
           containers:
             - name: web
               image: nginx:1.27-alpine
-              ports:
-                - containerPort: 80
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
     ---
     apiVersion: v1
     kind: Service
@@ -40,32 +66,38 @@ setup:
     spec:
       selector: {app: web}
       ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, pod/client]
 solution:
   script: |
-    class=$(kubectl get ingressclass -o jsonpath='{.items[0].metadata.name}')
-    kubectl create ingress web -n "$KC_NS" --class="$class" --rule="web.kubecracked.local/*=web:80"
+    kubectl create ingress web -n "$KC_NS" --class=cilium --rule="web.kubecracked.local/*=web:80"
 checks:
-  - name: Rule for web.kubecracked.local
-    resource: ingresses
-    objName: web
-    assert:
-      - path: .spec.rules[0].host
-        equals: web.kubecracked.local
-  - name: / (Prefix) goes to web:80
-    resource: ingresses
-    objName: web
-    assert:
-      - path: .spec.rules[0].http.paths[0].path
-        equals: /
-      - path: .spec.rules[0].http.paths[0].pathType
-        equals: Prefix
-      - path: .spec.rules[0].http.paths[0].backend.service.name
-        equals: web
-      - path: .spec.rules[0].http.paths[0].backend.service.port.number
-        equals: 80
-  - name: An ingressClassName is set
+  - name: web uses the cilium IngressClass
     resource: ingresses
     objName: web
     assert:
       - path: .spec.ingressClassName
-        exists: true
+        equals: cilium
+  - name: web.kubecracked.local reaches web
+    type: exec
+    pod: client
+    timeout: 90s
+    command: [curl, -s, -m, "3", -H, "Host: web.kubecracked.local", http://cilium-ingress.kube-system/any/path]
+    output:
+      matches: '^web-'
+  - name: other hosts don't reach web
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [curl, -s, -m, "3", -H, "Host: other.kubecracked.local", http://cilium-ingress.kube-system/]
+    output:
+      notContains: web-

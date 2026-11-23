@@ -14,6 +14,11 @@ description: |
   Then curl `http://<any-node-ip>:31337` from your machine (if your network allows it).
 hints:
   - "NodePorts must be in the range 30000-32767 by default."
+docs:
+  - title: "Services: type NodePort"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#type-nodeport
+    summary: Open a port on every node, and choosing it yourself
+    explain: services.spec.ports.nodePort
 setup:
   manifests: |
     apiVersion: apps/v1
@@ -33,6 +38,17 @@ setup:
               image: nginx:1.27-alpine
               ports:
                 - containerPort: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, pod/client]
 solution:
   manifests: |
     apiVersion: v1
@@ -63,3 +79,10 @@ checks:
     assert:
       - path: .endpoints[*].conditions.ready
         contains: true
+  - name: nginx answers on port 31337 of a node
+    type: script
+    timeout: 60s
+    run: |
+      node=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+      out=$(kubectl exec client -n "$KC_NS" -- wget -qO- -T 3 "http://$node:31337" 2>&1 || true)
+      echo "$out" | grep -q 'Welcome to nginx' || { echo "http://$node:31337 answered: ${out:-nothing}"; exit 1; }

@@ -11,6 +11,11 @@ description: |
   be modified. Then try `kubectl edit` on it and see what happens.
 hints:
   - "There's a top-level boolean field for this. It's not in `metadata` or `data`."
+docs:
+  - title: Immutable ConfigMaps
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-immutable
+    summary: Why and how to mark a ConfigMap as immutable
+    explain: configmaps.immutable
 solution:
   manifests: |
     apiVersion: v1
@@ -36,3 +41,10 @@ checks:
         equals: 1.4.2
       - path: .data.channel
         equals: stable
+  - name: the API refuses to change release-info
+    type: script
+    run: |
+      if out=$(kubectl patch configmap release-info -n "$KC_NS" --dry-run=server -p '{"data":{"version":"9.9.9"}}' 2>&1); then
+        echo "release-info can still be changed"; exit 1
+      fi
+      echo "$out" | grep -qi immutable || { echo "unexpected error: $out"; exit 1; }

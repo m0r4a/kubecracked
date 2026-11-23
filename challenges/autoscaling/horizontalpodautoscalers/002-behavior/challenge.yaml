@@ -16,6 +16,14 @@ description: |
 hints:
   - "`spec.metrics` takes a list; each is `type: Resource` with `resource.name` and `target.averageUtilization`."
   - "`spec.behavior.scaleDown.stabilizationWindowSeconds`; `spec.behavior.scaleUp.policies: [{type: Pods, value: 2, periodSeconds: 60}]`"
+docs:
+  - title: Horizontal Pod Autoscaling
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+    summary: Multiple metrics, scaling behavior and stabilization windows
+    explain: horizontalpodautoscalers.spec.behavior
+  - title: HPA walkthrough
+    url: https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
+    summary: A step by step example, including autoscaling/v2 manifests
 setup:
   manifests: |
     apiVersion: apps/v1
@@ -97,3 +105,11 @@ checks:
         equals: 2
       - path: '.spec.behavior.scaleUp.policies[?(@.type=="Pods")].periodSeconds'
         equals: 60
+  - name: web reads its metrics and can scale
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: web
+    timeout: 150s
+    assert:
+      - path: '.status.conditions[?(@.type=="ScalingActive")].status'
+        equals: "True"
+        message: web can't compute its metrics yet (kubectl describe hpa web; metrics can take a minute)
