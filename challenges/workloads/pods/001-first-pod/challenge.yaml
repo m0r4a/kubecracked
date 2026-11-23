@@ -16,6 +16,18 @@ description: |
 hints:
   - "Without a manifest: `kubectl run web -n kc-pods-001 --image=...`. With one: `kubectl apply -f pod.yaml -n kc-pods-001`."
   - "`kubectl run` takes `--labels=app=web` and `--port=80`. In YAML: `metadata.labels` and `spec.containers[].ports[].containerPort`."
+docs:
+  - title: Pods
+    url: https://kubernetes.io/docs/concepts/workloads/pods/
+    summary: What a Pod is, how its containers share network and storage, and its lifecycle
+    explain: pods.spec.containers
+  - title: kubectl run
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_run/
+    summary: Create a Pod from the command line, with labels and ports
+  - title: Labels and selectors
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
+    summary: Key/value tags that Services and controllers use to find Pods
+    explain: pods.metadata.labels
 solution:
   manifests: |
     apiVersion: v1

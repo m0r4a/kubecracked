@@ -18,6 +18,13 @@ description: |
 hints:
   - "Look at `kc-web/values.yaml` for the key names."
   - "`helm install shop ./kc-web -f my-values.yaml`"
+docs:
+  - title: Using Helm
+    url: https://helm.sh/docs/intro/using_helm/
+    summary: Install, upgrade and customize charts with -f and --set
+  - title: Values files
+    url: https://helm.sh/docs/chart_template_guide/values_files/
+    summary: How values from the chart, files and flags are merged
 files:
   my-values.yaml: |
     # override kc-web/values.yaml here

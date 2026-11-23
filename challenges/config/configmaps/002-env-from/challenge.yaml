@@ -12,6 +12,14 @@ description: |
   variables, without listing the keys one by one.
 hints:
   - "`envFrom` with a `configMapRef`."
+docs:
+  - title: ConfigMaps
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    summary: Non-secret configuration as key/value pairs, consumed as env vars or files
+  - title: Configure a Pod to use a ConfigMap
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+    summary: Every way to load a ConfigMap into a container
+    explain: pods.spec.containers.envFrom
 setup:
   manifests: |
     apiVersion: v1

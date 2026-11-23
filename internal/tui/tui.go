@@ -109,6 +109,8 @@ type model struct {
 
 	mdCache map[string]string
 
+	docs *docsPanel // docs window (d), nil when closed
+
 	term      *term // embedded shell (t), kept alive while hidden
 	termShown bool
 	termDescH int // description pane height in terminal mode, 0 = default
@@ -403,6 +405,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.mdCache = map[string]string{}
 		m.layout()
+		m.layoutDocs()
 		return m, nil
 
 	case spinner.TickMsg:
@@ -491,6 +494,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.showReport()
 		return m, nil
 
+	case explainMsg:
+		if m.docs != nil {
+			m.docs.ran = msg.path
+			m.docs.explain.SetContent(msg.out)
+			m.docs.explain.GotoTop()
+			m.setMsg(msgInfo, "kubectl explain %s, J/K scroll it", msg.path)
+		}
+		return m, nil
+
 	case execDoneMsg:
 		if msg.err != nil {
 			m.setMsg(msgError, "%v", msg.err)
@@ -533,6 +545,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.KeyPressMsg:
+		if m.docs != nil {
+			return m.docsKey(msg)
+		}
 		if m.termOpen() && !m.filtering {
 			return m.termKey(msg)
 		}
@@ -542,6 +557,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(msg)
 
 	case tea.MouseWheelMsg:
+		if m.docs != nil {
+			m.docs.explain, _ = m.docs.explain.Update(msg)
+			return m, nil
+		}
 		if m.termOpen() {
 			// The list isn't on screen: the wheel scrolls the pane under the pointer.
 			mouse := msg.Mouse()

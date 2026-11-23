@@ -17,6 +17,7 @@ var (
 	DeepAlt  = lipgloss.Color("#1E1B4B")
 	Muted    = lipgloss.Color("#7C7A99")
 	Faint    = lipgloss.Color("#4B4870")
+	Shade    = lipgloss.Color("#15122A") // solid background of floating windows
 	Pass     = lipgloss.Color("#4ADE80")
 	Fail     = lipgloss.Color("#F472B6")
 	Warn     = lipgloss.Color("#FBBF24")

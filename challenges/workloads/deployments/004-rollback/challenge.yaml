@@ -12,6 +12,14 @@ description: |
 hints:
   - "`kubectl rollout history deployment/payments` shows the revisions."
   - "`kubectl rollout undo deployment/payments`"
+docs:
+  - title: Rolling back a Deployment
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
+    summary: Revision history and how a rollback creates a new rollout
+    explain: deployments.spec.revisionHistoryLimit
+  - title: kubectl rollout undo
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_undo/
+    summary: Go back to the previous revision or to a specific one
 setup:
   manifests: |
     apiVersion: apps/v1

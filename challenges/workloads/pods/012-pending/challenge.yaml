@@ -16,6 +16,14 @@ description: |
 hints:
   - "The Events of `kubectl describe pod hungry` explain the scheduling failure."
   - "Export the manifest with `kubectl get pod hungry -o yaml`, fix it, delete the Pod and re-create it (or `kubectl replace --force`)."
+docs:
+  - title: Resource management for containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: How requests drive scheduling and limits drive enforcement
+    explain: pods.spec.containers.resources
+  - title: Debug Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+    summary: Why a Pod stays Pending and how events tell you
 setup:
   manifests: |
     apiVersion: v1

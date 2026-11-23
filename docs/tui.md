@@ -220,6 +220,22 @@ keys        context-dependent key help, truncated to the width
   `id/hints/solution/width`. Verification reports and logs are appended uncached (they're cheap).
 - `RenderStats` (stats.go) is a pure function, `(catalog, progress, stats, width) → string`, shared with `kc stats`.
 
+## The docs window (`d`)
+
+`docs.go`. `d` in the list, or `alt+d` in the shell, sets `m.docs` to a `docsPanel`. While it is set, every key goes
+to `docsKey`, and `View` draws the window over the screen with a lipgloss `Compositor` (`withDocs`). `enter` opens
+the URL with `xdg-open` (`open` on macOS), `c`/`u` copy with `tea.SetClipboard` (OSC 52, no external tool), and `x`
+runs `kubectl explain` in a `tea.Cmd` that answers with `explainMsg`. The output goes to a viewport sized by
+`layoutDocs`, never inside `View`.
+
+`withDocs` composes the screen on a lipgloss `Canvas`: it dims the rows behind the window (foreground set to
+`theme.Faint`), draws the window through a `Compositor` (a `Layer`'s X and Y are ignored by `Canvas.Compose`), then
+gives every window cell without a background `theme.Shade`. Setting a background on the outer lipgloss style isn't
+enough: every reset inside the styled text clears it. The explain output has a one column scrollbar (`scrollbar`).
+
+The section under the description (`docsSection`) is drawn with lipgloss, not glamour: glamour always prints a
+link's URL next to its text, while `Style.Hyperlink` keeps just the title, clickable in terminals with OSC 8.
+
 ## Confirmations
 
 Destructive or costly keys (`r` reset, `S` solution, `h` hint before completion) need a second press. The first

@@ -38,6 +38,11 @@ description: |
 hints:
   - first nudge
   - more specific
+docs:                              # 1-3 official pages (kubernetes.io, helm.sh, docs.cilium.io, gateway-api.sigs.k8s.io)
+  - title: Liveness, readiness and startup probes
+    url: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+    summary: When each probe runs and what happens when it fails
+    explain: pods.spec.containers.livenessProbe   # optional, kc dev test checks it exists
 files:                             # starter files written to the workspace (never overwritten).
                                    # Without files:, kc writes no solution.yaml (only the cluster is checked),
                                    # unless a `file` check reads solution.yaml: then it gets a # header.
@@ -66,6 +71,13 @@ cleanup:
 ```
 
 Check types and assertions are documented in [verification.md](verification.md).
+
+### Docs
+
+The detail pane lists the doc titles as terminal hyperlinks, and `d` (`alt+d` in the shell) opens a window to open
+them in the browser, copy their `kubectl explain` command or run it. In `troubleshoot` and `fix` challenges the right
+doc often names the cause, so the docs stay hidden until the first hint or until the challenge is done
+(`Challenge.DocsVisible`). Write the summary so it explains the page, not the answer.
 
 ## Types: what each one means
 
@@ -151,6 +163,7 @@ Points are difficulty × 10, so the rubric also sets the reward.
 
 - [ ] Description states every value the checks verify (names, namespace, numbers, images)
 - [ ] 1-3 hints, from a nudge to almost the answer
+- [ ] 1-3 `docs` with working URLs (check them with `curl -sIL`) and, where it helps, an `explain` path
 - [ ] `solution` present and correct
 - [ ] Checks accept every reasonable solution and test behaviour where possible
 - [ ] Anything outside the namespace is in `cleanup`

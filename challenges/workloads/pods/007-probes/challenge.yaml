@@ -14,6 +14,14 @@ description: |
 hints:
   - "`readinessProbe.httpGet` takes `path` and `port`; `periodSeconds` sets the interval."
   - "`livenessProbe.tcpSocket.port` and `initialDelaySeconds`."
+docs:
+  - title: Liveness, readiness and startup probes
+    url: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+    summary: What each probe decides and what happens when it fails
+  - title: Configure probes
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+    summary: HTTP, TCP and exec probes with their timing fields
+    explain: pods.spec.containers.readinessProbe
 solution:
   manifests: |
     apiVersion: v1

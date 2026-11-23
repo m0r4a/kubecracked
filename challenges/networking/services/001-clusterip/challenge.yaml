@@ -12,6 +12,14 @@ description: |
 hints:
   - "The Service's `selector` must match the Pod labels."
   - "Test it: `kubectl exec -n kc-svc-001 client -- wget -qO- http://web`"
+docs:
+  - title: Services
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
+    summary: A stable virtual IP and DNS name in front of a changing set of Pods
+    explain: services.spec.ports
+  - title: Labels and selectors
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
+    summary: How a Service picks its Pods
 setup:
   manifests: |
     apiVersion: apps/v1

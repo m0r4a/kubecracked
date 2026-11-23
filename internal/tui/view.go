@@ -4,6 +4,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"path/filepath"
 	"strings"
 	"time"
@@ -18,6 +19,14 @@ import (
 	"github.com/m0r4a/kubecracked/internal/theme"
 	"github.com/m0r4a/kubecracked/internal/verify"
 )
+
+// reveal says how much of ch the detail pane shows.
+func (m *model) reveal(ch *challenge.Challenge, p store.Progress) challenge.Reveal {
+	return challenge.Reveal{
+		Hints:    p.HintsUsed,
+		Solution: m.solution[ch.ID],
+	}
+}
 
 // refreshDetail re-renders the detail pane; top scrolls back to the start.
 func (m *model) refreshDetail(top bool) {
@@ -34,14 +43,16 @@ func (m *model) refreshDetail(top bool) {
 		return
 	}
 	p := m.prog[ch.ID]
-	key := fmt.Sprintf("%s/%d/%v/%d/%v", ch.ID, p.HintsUsed, m.solution[ch.ID], w, m.termOpen())
+	reveal := m.reveal(ch, p)
+	key := fmt.Sprintf("%s/%+v/%d/%v", ch.ID, reveal, w, m.termOpen())
 	md, ok := m.mdCache[key]
 	if !ok {
 		if m.termOpen() {
-			body := strings.Replace(ch.BodyMarkdown(p.HintsUsed, m.solution[ch.ID]), "Press `h`", "Press `"+termKeyHint+"`", 1)
+			body := ch.BodyMarkdown(reveal)
+			body = strings.Replace(body, "Press `h`", "Press `"+termKeyHint+"`", 1)
 			md = compact(theme.Markdown(body, w))
 		} else {
-			md = theme.Markdown(ch.Markdown(p.HintsUsed, m.solution[ch.ID]), w)
+			md = theme.Markdown(ch.Markdown(reveal), w)
 		}
 		m.mdCache[key] = md
 	}
@@ -64,6 +75,7 @@ func (m *model) refreshDetail(top bool) {
 		b.WriteString("\n" + m.guide(ch, p, w))
 		b.WriteString("\n" + md + "\n")
 	}
+	b.WriteString(m.docsSection(ch, p, w))
 
 	if rep, ok := m.reports[ch.ID]; ok {
 		b.WriteString("\n" + sectionTitle("Verification", w) + "\n")
@@ -202,8 +214,10 @@ func (m *model) View() tea.View {
 	switch m.tab {
 	case tabChallenges:
 		if m.termOpen() {
-			v.SetContent(lipgloss.JoinVertical(lipgloss.Left, m.viewTermBody(), m.viewStatus(), m.viewKeys()))
-			v.Cursor = m.termCursor()
+			v.SetContent(m.withDocs(lipgloss.JoinVertical(lipgloss.Left, m.viewTermBody(), m.viewStatus(), m.viewKeys())))
+			if m.docs == nil {
+				v.Cursor = m.termCursor()
+			}
 			return v
 		}
 		body = lipgloss.JoinHorizontal(lipgloss.Top, m.viewList(), " ", m.viewDetail())
@@ -212,7 +226,7 @@ func (m *model) View() tea.View {
 	case tabHelp:
 		body = box(m.help.View(), m.width, m.bodyHeight(), true)
 	}
-	v.SetContent(lipgloss.JoinVertical(lipgloss.Left, m.viewHeader(), m.viewTabs(), body, m.viewStatus(), m.viewKeys()))
+	v.SetContent(m.withDocs(lipgloss.JoinVertical(lipgloss.Left, m.viewHeader(), m.viewTabs(), body, m.viewStatus(), m.viewKeys())))
 	return v
 }
 
@@ -340,12 +354,11 @@ func diffColor(d int) lipgloss.Style {
 
 func (m *model) viewList() string {
 	w := m.leftWidth() - 4
-	h := m.listHeight()
 	var lines []string
 	if m.filtering || m.filter.Value() != "" {
 		lines = append(lines, m.filter.View())
 	}
-	end := min(len(m.rows), m.offset+h)
+	end := min(len(m.rows), m.offset+m.listHeight())
 	for i := m.offset; i < end; i++ {
 		r := m.rows[i]
 		if r.header != "" {
@@ -403,6 +416,23 @@ func (m *model) listRow(ch *challenge.Challenge, sel bool, w int) string {
 	return line
 }
 
+// fillBackground gives bg to every cell of s that has no background of its
+// own. A Background on an outer lipgloss style isn't enough: each reset in the
+// styled text inside it clears the background for the rest of the line.
+func fillBackground(s string, bg color.Color) string {
+	w, h := lipgloss.Width(s), lipgloss.Height(s)
+	canvas := lipgloss.NewCanvas(w, h)
+	canvas.Compose(lipgloss.NewLayer(s))
+	for y := range h {
+		for x := range w {
+			if c := canvas.CellAt(x, y); c != nil && c.Style.Bg == nil {
+				c.Style.Bg = bg
+			}
+		}
+	}
+	return canvas.Render()
+}
+
 func (m *model) viewDetail() string {
 	return box(m.detail.View(), m.rightWidth(), m.bodyHeight(), false)
 }
@@ -431,13 +461,13 @@ func (m *model) viewKeys() string {
 	case m.filtering:
 		keys = []kb{{"enter", "apply"}, {"esc", "clear"}}
 	case m.termOpen():
-		keys = []kb{{termKeyHide + "/" + termKeyHide2, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}, {"shift+pgup/pgdn", "scroll"}}
+		keys = []kb{{termKeyHide + "/" + termKeyHide2, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyDocs, "docs"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}, {"shift+pgup/pgdn", "scroll"}}
 	case m.tab == tabChallenges:
 		keys = []kb{{"s", "start"}}
 		if ch := m.selected(); ch != nil && runner.HasMainFile(ch) {
 			keys = append(keys, kb{"e", filepath.Base(m.r.MainFile(ch))})
 		}
-		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f/F", "filter"}, {"tab", "view"}, {"q", "quit"}}...)
+		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"d", "docs"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f/F", "filter"}, {"tab", "view"}, {"q", "quit"}}...)
 	default:
 		keys = []kb{{"↑↓", "scroll"}, {"tab", "view"}, {"q", "quit"}}
 	}

@@ -12,6 +12,14 @@ description: |
 hints:
   - "`kubectl get endpointslices -l kubernetes.io/service-name=orders`: are there any endpoints?"
   - "Compare `kubectl get svc orders -o yaml` with `kubectl get pods --show-labels`."
+docs:
+  - title: Debug Services
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+    summary: A step by step checklist for a Service that doesn't answer
+  - title: EndpointSlices
+    url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+    summary: The list of Pod addresses behind a Service
+    explain: services.spec.selector
 setup:
   manifests: |
     apiVersion: apps/v1

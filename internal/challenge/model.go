@@ -3,6 +3,7 @@ package challenge
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -51,6 +52,7 @@ type Challenge struct {
 	Prereqs     []string          `json:"prereqs,omitempty"`
 	Description string            `json:"description"`
 	Hints       []string          `json:"hints,omitempty"`
+	Docs        []Doc             `json:"docs,omitempty"`
 	Setup       Setup             `json:"setup,omitzero"`
 	Files       map[string]string `json:"files,omitempty"`
 	Solution    Solution          `json:"solution,omitzero"`
@@ -92,6 +94,28 @@ type Setup struct {
 // ShouldCreateNamespace reports whether kc creates the challenge namespace.
 func (s Setup) ShouldCreateNamespace() bool {
 	return s.CreateNamespace == nil || *s.CreateNamespace
+}
+
+// Doc points to official documentation that helps with a challenge.
+type Doc struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Summary string `json:"summary,omitempty"`
+	// Explain is a kubectl explain path, such as pods.spec.containers.
+	Explain string `json:"explain,omitempty"`
+}
+
+// docHosts are the sites docs may link to.
+var docHosts = []string{"kubernetes.io", "helm.sh", "docs.cilium.io", "gateway-api.sigs.k8s.io"}
+
+// DocsVisible reports whether the docs can be shown. In troubleshoot and fix
+// challenges the right doc often names the cause, so they stay hidden until
+// the first hint is revealed or the challenge is done.
+func (c *Challenge) DocsVisible(hintsUsed int, done bool) bool {
+	if c.Type != TypeTroubleshoot && c.Type != TypeFix {
+		return true
+	}
+	return hintsUsed > 0 || done
 }
 
 // Solution is the reference solution, shown by kc solution and applied by kc dev test.
@@ -275,6 +299,16 @@ func (c *Challenge) Validate() []error {
 	}
 	if strings.TrimSpace(c.Description) == "" {
 		add("missing description")
+	}
+	for _, d := range c.Docs {
+		if d.Title == "" || d.URL == "" {
+			add("doc %q: needs title and url", d.Title)
+			continue
+		}
+		u, err := url.Parse(d.URL)
+		if err != nil || u.Scheme != "https" || !slices.Contains(docHosts, u.Host) {
+			add("doc %q: url must be https on %s", d.Title, strings.Join(docHosts, ", "))
+		}
 	}
 	if len(c.Checks) == 0 {
 		add("no checks")

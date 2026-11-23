@@ -14,6 +14,11 @@ description: |
 hints:
   - "An empty `podSelector: {}` selects every Pod in the namespace."
   - "`policyTypes: [Ingress]` with no `ingress` rules = deny all ingress."
+docs:
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    summary: How policies select Pods and which traffic they allow, including default deny
+    explain: networkpolicies.spec.policyTypes
 setup:
   manifests: |
     apiVersion: apps/v1

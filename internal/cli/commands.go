@@ -159,7 +159,8 @@ func Execute() error {
 		Args:  cobra.ExactArgs(1),
 		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
 			p, _ := app.Store.Get(ch.ID)
-			lipgloss.Println(theme.Markdown(ch.Markdown(p.HintsUsed, false), termWidth()))
+			md := ch.Markdown(challenge.Reveal{Hints: p.HintsUsed}) + "\n" + ch.DocsMarkdown(ch.DocsVisible(p.HintsUsed, p.Done()))
+			lipgloss.Println(theme.Markdown(md, termWidth()))
 			lipgloss.Println("\n" + theme.Dim.Render("difficulty ") + theme.Difficulty(ch.Difficulty) + theme.Dim.Render(fmt.Sprintf("  %d pts", ch.Points())))
 			return nil
 		}),

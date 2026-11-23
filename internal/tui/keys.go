@@ -237,6 +237,8 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.cleanCheck(ch)
+	case "d":
+		m.openDocs(ch)
 	case "L":
 		m.logs[ch.ID] = nil
 		m.refreshDetail(false)

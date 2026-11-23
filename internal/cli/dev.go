@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
+	"github.com/m0r4a/kubecracked/internal/kube"
 	"github.com/m0r4a/kubecracked/internal/runner"
 	"github.com/m0r4a/kubecracked/internal/store"
 	"github.com/m0r4a/kubecracked/internal/theme"
@@ -101,6 +102,9 @@ func devCmd(app **App) *cobra.Command {
 					defer ccancel()
 					start := time.Now()
 					rep, err := r.SelfTest(cctx, ch, keep, negative, log)
+					if err == nil {
+						err = checkExplains(cctx, ch)
+					}
 					mu.Lock()
 					defer mu.Unlock()
 					dur := theme.Dim.Render(time.Since(start).Round(time.Second).String())
@@ -142,4 +146,18 @@ func devCmd(app **App) *cobra.Command {
 	test.Flags().StringVar(&skipReq, "skip", "", "skip challenges with these requirements (comma separated)")
 	dev.AddCommand(test)
 	return dev
+}
+
+// checkExplains runs the kubectl explain path of every doc, so a typo or a
+// field the cluster doesn't have fails the test.
+func checkExplains(ctx context.Context, ch *challenge.Challenge) error {
+	for _, d := range ch.Docs {
+		if d.Explain == "" {
+			continue
+		}
+		if res := kube.Kubectl(ctx, "", "explain", d.Explain); res.ExitCode != 0 {
+			return fmt.Errorf("doc %q: kubectl explain %s: %s", d.Title, d.Explain, res.Output())
+		}
+	}
+	return nil
 }
