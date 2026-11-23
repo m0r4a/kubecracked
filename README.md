@@ -46,7 +46,7 @@ kc stats
 After starting a challenge, the **How to solve** box in the detail pane tells you what to do: which file to write
 (`e`), how to apply it from a shell (`t`) and how to verify (`v`).
 
-TUI keys: `s` start · `e` open the file to write · `t` shell in workspace · `v` verify · `w` watch · `h` hint · `S` solution ·
+TUI keys: `s` start · `e` open the file to write · `t` shell in workspace (under the description; `alt+v` verify, `alt+q` back) · `v` verify · `w` watch · `h` hint · `S` solution ·
 `r` reset · `c` cleanup check · `/` search · `f` status filter · `F` toggle config filters · `tab` views.
 
 ## Configure

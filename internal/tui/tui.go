@@ -94,6 +94,10 @@ type model struct {
 	msgKind int // 0 info, 1 ok, 2 error
 
 	mdCache map[string]string
+
+	term      *term // embedded shell (t), kept alive while hidden
+	termShown bool
+	termDescH int // description pane height in terminal mode, 0 = default
 }
 
 // Messages.
@@ -120,6 +124,9 @@ type (
 func Run(r *runner.Runner, cfg config.Config) error {
 	m := newModel(r, cfg)
 	_, err := tea.NewProgram(m).Run()
+	if m.term != nil {
+		m.term.kill()
+	}
 	return err
 }
 
@@ -343,6 +350,11 @@ func (m *model) layout() {
 	rw := m.rightWidth() - 4
 	m.detail.SetWidth(rw)
 	m.detail.SetHeight(m.bodyHeight() - 2)
+	if m.termOpen() {
+		m.detail.SetWidth(m.width - 4)
+		m.detail.SetHeight(m.descHeight() - 2)
+		m.term.resize(m.termSize())
+	}
 	m.progress.SetWidth(m.width - 4)
 	m.progress.SetHeight(m.bodyHeight() - 2)
 	m.help.SetWidth(m.width - 4)
@@ -456,13 +468,43 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(next, m.verify(ch, true))
 
+	case termOutputMsg:
+		if m.term == nil || m.term.id != msg.id {
+			return m, nil
+		}
+		return m, m.term.wait()
+
+	case termExitMsg:
+		if m.term != nil && m.term.id == msg.id {
+			m.term, m.termShown = nil, false
+			m.setMsg(0, "shell exited")
+			m.layout()
+		}
+		return m, nil
+
+	case tea.PasteMsg:
+		if m.termOpen() {
+			m.term.emu.Paste(msg.Content)
+			return m, nil
+		}
+
 	case tea.KeyPressMsg:
+		if m.termOpen() && !m.filtering {
+			return m.termKey(msg)
+		}
 		if m.filtering {
 			return m.updateFilter(msg)
 		}
 		return m.handleKey(msg)
 
 	case tea.MouseWheelMsg:
+		if m.termOpen() {
+			// The list isn't on screen: the wheel only scrolls the description.
+			if msg.Mouse().Y < m.descHeight() {
+				m.detail, _ = m.detail.Update(msg)
+			}
+			return m, nil
+		}
 		if m.tab == tabChallenges {
 			if msg.Mouse().X < m.leftWidth() {
 				if msg.Button == tea.MouseWheelUp {
@@ -642,15 +684,7 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.setMsg(2, "start the challenge first (s)")
 			return m, nil
 		}
-		shell := os.Getenv("SHELL")
-		if shell == "" {
-			shell = "bash"
-		}
-		c := exec.Command(shell)
-		c.Dir = m.r.Workspace(ch)
-		c.Env = append(append(os.Environ(), kube.ToolEnv()...), m.r.Env(ch)...)
-		m.setMsg(0, "back from the shell · $KC_NS=%s", ch.NS())
-		return m, tea.ExecProcess(c, func(err error) tea.Msg { return execDoneMsg{err} })
+		return m, m.openTerm(ch)
 	case "h":
 		if len(ch.Hints) == 0 {
 			m.setMsg(0, "no hints for this one")
@@ -663,7 +697,11 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if !p.Done() && confirm != "h"+ch.ID {
 			m.confirm = "h" + ch.ID
-			m.setMsg(0, "a hint costs 15%% of the points — press h again to reveal")
+			hk := "h"
+			if m.termOpen() {
+				hk = termKeyHint
+			}
+			m.setMsg(0, "a hint costs 15%% of the points — press %s again to reveal", hk)
 			return m, nil
 		}
 		_ = m.r.Store.UseHint(ch.ID, p.HintsUsed+1)
@@ -797,6 +835,9 @@ func (m *model) cleanCheck(ch *challenge.Challenge) tea.Cmd {
 // refreshDetail re-renders the detail pane; top scrolls back to the start.
 func (m *model) refreshDetail(top bool) {
 	ch := m.selected()
+	if m.termOpen() {
+		ch, _ = m.r.Catalog.Get(m.term.id)
+	}
 	if ch == nil {
 		m.detail.SetContent(theme.Dim.Render("\n  no challenges match the current filters\n  (F toggles config filters, f cycles status, esc clears search)"))
 		return
@@ -806,23 +847,36 @@ func (m *model) refreshDetail(top bool) {
 		return
 	}
 	p := m.prog[ch.ID]
-	key := fmt.Sprintf("%s/%d/%v/%d", ch.ID, p.HintsUsed, m.solution[ch.ID], w)
+	key := fmt.Sprintf("%s/%d/%v/%d/%v", ch.ID, p.HintsUsed, m.solution[ch.ID], w, m.termOpen())
 	md, ok := m.mdCache[key]
 	if !ok {
-		md = theme.Markdown(ch.Markdown(p.HintsUsed, m.solution[ch.ID]), w)
+		if m.termOpen() {
+			body := strings.Replace(ch.BodyMarkdown(p.HintsUsed, m.solution[ch.ID]), "Press `h`", "Press `"+termKeyHint+"`", 1)
+			md = compact(theme.Markdown(body, w))
+		} else {
+			md = theme.Markdown(ch.Markdown(p.HintsUsed, m.solution[ch.ID]), w)
+		}
 		m.mdCache[key] = md
 	}
 
 	var b strings.Builder
-	b.WriteString(m.metaLine(ch, p) + "\n")
+	if m.termOpen() {
+		b.WriteString(m.termTitle(ch, p) + "\n")
+	} else {
+		b.WriteString(m.metaLine(ch, p) + "\n")
+	}
 	if miss := m.missing(ch); len(miss) > 0 {
 		b.WriteString(theme.Warning.Render("⊘ needs "+strings.Join(miss, ", ")+" — not available on this cluster") + "\n")
 	}
 	if lk := m.locked(ch); len(lk) > 0 {
 		b.WriteString(theme.Warning.Render("🔒 complete first: "+strings.Join(lk, ", ")) + "\n")
 	}
-	b.WriteString("\n" + m.guide(ch, p, w))
-	b.WriteString("\n" + md + "\n")
+	if m.termOpen() { // the shell is already open: the key bar is enough
+		b.WriteString(md + "\n")
+	} else {
+		b.WriteString("\n" + m.guide(ch, p, w))
+		b.WriteString("\n" + md + "\n")
+	}
 
 	if rep, ok := m.reports[ch.ID]; ok {
 		b.WriteString("\n" + sectionTitle("Verification", w) + "\n")
@@ -941,6 +995,11 @@ func (m *model) View() tea.View {
 	var body string
 	switch m.tab {
 	case tabChallenges:
+		if m.termOpen() {
+			v.SetContent(lipgloss.JoinVertical(lipgloss.Left, m.viewTermBody(), m.viewStatus(), m.viewKeys()))
+			v.Cursor = m.termCursor()
+			return v
+		}
 		body = lipgloss.JoinHorizontal(lipgloss.Top, m.viewList(), " ", m.viewDetail())
 	case tabProgress:
 		body = box(m.progress.View(), m.width, m.bodyHeight(), true)
@@ -1172,6 +1231,8 @@ func (m *model) viewKeys() string {
 	switch {
 	case m.filtering:
 		keys = []kb{{"enter", "apply"}, {"esc", "clear"}}
+	case m.termOpen():
+		keys = []kb{{termKeyHide + "/" + termKeyHide2, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {"alt+↑↓", "resize"}, {"shift+pgup/pgdn", "scroll"}}
 	case m.tab == tabChallenges:
 		edit := "edit"
 		if ch := m.selected(); ch != nil {
@@ -1201,7 +1262,7 @@ Every challenge lives in its own **namespace** (` + "`kc-<id>`" + `) on the clus
 You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecracked checks the **live state** of the cluster.
 
 1. Pick a challenge and press **s**: kubecracked creates the namespace, applies any broken/starting resources and writes a workspace under ` + "`~/kubecracked/workspace/<id>`" + `.
-2. Follow the **How to solve** box in the detail pane. Usually: **e** opens the file to write (` + "`solution.yaml`" + `, ` + "`answer.txt`" + ` or a provided starter file, with instructions inside), and **t** drops you into a shell in the workspace (` + "`$KC_NS`" + ` holds the namespace) to ` + "`kubectl apply`" + ` it.
+2. Follow the **How to solve** box in the detail pane. Usually: **e** opens the file to write (` + "`solution.yaml`" + `, ` + "`answer.txt`" + ` or a provided starter file, with instructions inside), and **t** opens a shell in the workspace below the description (` + "`$KC_NS`" + ` holds the namespace) to ` + "`kubectl apply`" + ` it. Inside it: **alt+v** verifies, **alt+h** reveals a hint, **alt+↑/↓** resize the description, **ctrl+.** or **alt+q** go back to the list (the shell keeps running), ` + "`exit`" + ` closes it.
 3. Apply your work with kubectl/helm, then press **v** to verify — or **w** to keep verifying every 5 seconds while you work.
 4. When it passes, clean up after yourself (delete what you created) and press **c**: a verified cleanup earns bonus points. **r** resets everything for you (no bonus).
 
@@ -1213,7 +1274,7 @@ You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecra
 | J/K, pgup/pgdn | scroll the description |
 | s / enter | start (set up) the challenge · **!** then **s** bypasses a lock |
 | e | open the main workspace file in $EDITOR |
-| t | open a shell in the workspace |
+| t | shell in the workspace, under the description (see above for its keys) |
 | v | verify now · **w** toggle watch mode |
 | h | reveal the next hint (−15% points each) |
 | S | show the reference solution (points drop to 20%) |

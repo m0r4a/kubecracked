@@ -19,6 +19,14 @@ func (c *Challenge) Markdown(hints int, solution bool) string {
 		fmt.Fprintf(&b, " · requires *%s*", strings.Join(c.Requires, ", "))
 	}
 	b.WriteString("\n\n")
+	b.WriteString(c.BodyMarkdown(hints, solution))
+	return b.String()
+}
+
+// BodyMarkdown is Markdown without the title and id line: the description,
+// hints and solution.
+func (c *Challenge) BodyMarkdown(hints int, solution bool) string {
+	var b strings.Builder
 	b.WriteString(strings.TrimSpace(c.Description))
 	b.WriteString("\n")
 	if len(c.Hints) > 0 {

@@ -1,6 +1,6 @@
 # The TUI
 
-Source: `internal/tui/tui.go` and `internal/tui/stats.go`. Built on **Bubble Tea v2** (`charm.land/bubbletea/v2`),
+Source: `internal/tui/tui.go`, `internal/tui/term.go` and `internal/tui/stats.go`. Built on **Bubble Tea v2** (`charm.land/bubbletea/v2`),
 Bubbles v2 (`viewport`, `textinput`, `spinner`), Lip Gloss v2 and Glamour v2.
 
 ## Bubble Tea in 60 seconds
@@ -110,8 +110,39 @@ The returned closure captures `m` but only reads `m.r` (the runner), which is sa
 
 ## External programs
 
-`e` (editor) and `t` (shell) use `tea.ExecProcess`, which suspends the TUI, gives the terminal to the child process,
-and sends `execDoneMsg` when it exits. The shell gets `KC_NS`, `KC_ID`, `KC_WORKSPACE` and the kubeconfig env.
+`e` (editor) uses `tea.ExecProcess`, which suspends the TUI, gives the terminal to the child process, and sends
+`execDoneMsg` when it exits.
+
+## The embedded terminal (`t`)
+
+`t` doesn't suspend the TUI: it runs `$SHELL` inside it, below the challenge description, so the text stays visible
+while you type commands (`term.go`). The pieces:
+
+```
+keys ──► tea.KeyPressMsg ──► emu.SendKey ──► emulator pipe ──io.Copy──► PTY ──► shell
+shell ──► PTY ──read loop──► emu.Write (updates the virtual screen) ──► termOutputMsg ──► View redraws
+```
+
+- **PTY** (`charmbracelet/x/xpty`): a pseudo-terminal, so the shell believes it talks to a real terminal (prompt,
+  colours, vim, ctrl+c). `term_unix.go` sets `Setsid`/`Setctty`: the shell becomes a session leader with the PTY as
+  its controlling terminal. Without it ctrl+c reaches the shell as a byte but no SIGINT is sent.
+- **Emulator** (`charmbracelet/x/vt`, `SafeEmulator`): parses the shell's escape sequences into a grid of cells.
+  `View` draws `emu.Render()` padded to the pane size and puts the real cursor where the emulator's is
+  (`tea.View.Cursor`). The emulator also *answers* terminal queries (cursor position, colours): those replies, and the
+  keys encoded by `SendKey`, come out of `emu.Read`, which a goroutine copies into the PTY.
+- **Messages**: the read loop signals new output on a 1-slot channel and the shell's exit on another; `term.wait()` is
+  a Cmd that blocks on both and is re-issued after every `termOutputMsg`. Bursts of output collapse into one redraw.
+- **Resize**: `layout()` calls `term.resize`, which resizes both the emulator and the PTY (the shell gets SIGWINCH).
+
+In terminal mode every key goes to the shell except the `termKey*` constants: `ctrl+.`/`alt+q` back to the list (the
+shell keeps running; `t` shows it again, `t` on another challenge kills it and starts a new one), `alt+v` verify,
+`alt+h` hint, `alt+↑/↓` resize the description, `shift+pgup/pgdn` scroll it. The header and tabs are hidden (their
+keys would never arrive), the description is pinned to the terminal's challenge and rendered compactly
+(`termTitle` + `BodyMarkdown` + `compact()`), and the mouse wheel only scrolls the description.
+`ctrl+.` needs the kitty keyboard protocol (Bubble Tea v2 always requests key disambiguation); `alt+q` works anywhere.
+
+The shell gets `KC_NS`, `KC_ID`, `KC_WORKSPACE`, the kubeconfig env, `TERM=xterm-256color` and `KC_EMBEDDED=1`.
+It's killed when kc exits.
 
 ## The list
 
@@ -167,4 +198,6 @@ Locks work the same way: `!` sets `confirm = "!<id>"`, and the next `s` sees it 
 2. If it's slow, write a `tea.Cmd`-returning method like `verify()` and a message type, and handle that message in
    `Update`.
 3. Add it to `viewKeys()` (bottom bar) and to `helpText` (Help tab).
-4. If it has a CLI equivalent, add a cobra command too, so the two front ends stay in sync.
+4. If it must also work while the embedded terminal has focus, add a `termKey*` const in `term.go` and a case in
+   `termKey` (every other key goes to the shell).
+5. If it has a CLI equivalent, add a cobra command too, so the two front ends stay in sync.

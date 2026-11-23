@@ -236,10 +236,11 @@ requirements are missing (or listed in `--skip`) are skipped.
 
 ## 10. `internal/tui`: the interactive app
 
-Covered in detail in [tui.md](tui.md). Two files:
+Covered in detail in [tui.md](tui.md). The files:
 
 - **`tui.go`** (~1,200 lines): the model, `Update`, key handling, async commands, all the `view*` functions and the
   help text.
+- **`term.go`** (+ `term_unix.go`/`term_other.go`): the embedded shell behind `t` (PTY + terminal emulator).
 - **`stats.go`**: `RenderStats`, the progress dashboard. It's a plain function returning a string, so `kc stats`
   reuses it outside the TUI.
 

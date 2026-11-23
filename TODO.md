@@ -100,6 +100,17 @@ like `kc solution`.
 
 ---
 
+### ✨ Embedded terminal (`t`): rough edges
+`internal/tui/term.go`.
+- Nerd Font glyphs (zsh prompts) make the pane's right border shift: `x/vt` and the outer terminal disagree on their
+  width. Possible fix: draw the cells with `emu.Draw` into a fixed-size `uv` buffer instead of padding `Render()` lines.
+- No scrollback: output that leaves the top is lost. `x/vt` keeps one (`ScrollbackLen`/`ScrollbackCellAt`); wire it
+  to the wheel over the shell pane.
+- `compact()` drops every blank line, which can glue long paragraphs together in long descriptions.
+- Keybindings are provisional (the owner uses a Corne with a Spanish layout); `alt+h`/`alt+q` shadow zsh
+  run-help/push-line.
+- Writing a key to the emulator blocks `Update` if the shell stops reading its input and the PTY buffer fills.
+
 ## P3: refactors
 
 | item | where | suggestion |
