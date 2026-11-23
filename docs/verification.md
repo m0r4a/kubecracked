@@ -13,7 +13,7 @@ Engine.Verify(ctx, ch, opts)
            res = runOne(check)          ← 30s context, recover() on panic
            stop if passed, timed out, or ctx cancelled
            sleep 2s
-         append res; call opts.Progress; stop early if StopOnFail
+         append res; stop early if StopOnFail
   → Report{Results []CheckResult{Name, Passed, Message}, Duration}
 ```
 
@@ -97,7 +97,12 @@ to create SubjectAccessReviews (cluster admins have it).
 ```
 
 The Pod is checked to be **Running first**. Otherwise a "must fail" check would pass just because the Pod isn't
-there. Connectivity tests use busybox `wget -T 3`, so a dropped connection fails in about 3 seconds.
+there. For the same reason, a `fail: true` check fails when kubectl itself fails (exit code -1, or stderr starting
+with `error:` or `Error from server`), since then no traffic test ran. Connectivity tests use busybox `wget -T 3`, so
+a dropped connection fails in about 3 seconds.
+
+A challenge with no namespace and no `cleanup:` block has nothing to clean up. `VerifyCleanup` then returns one
+passing result ("nothing to clean up") so the cleanup bonus is reachable.
 
 ### `helm`
 

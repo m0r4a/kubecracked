@@ -18,7 +18,8 @@ Defines the YAML schema as Go structs. Field names map 1:1 to YAML keys through 
 - **Constants** for challenge types (`TypeBuild`, `TypeFix`…), requirements (`ReqCilium`…) and check types
   (`CheckResource`, `CheckCanI`…), plus `Known*` slices used by validation.
 - **`Challenge`**: one challenge. `Namespace` is a `*string` so we can tell "not set" (→ `kc-<id>`) apart from
-  `""` (no namespace). `NS()` resolves it. `Dir` and `Order` are filled by the loader, not by YAML (`json:"-"`).
+  `""` (no namespace). `NS()` resolves it. `Dir` is filled by the loader, not by YAML (`json:"-"`). `Env(workspace)` builds the
+  `KC_ID`/`KC_NS`/`KC_WORKSPACE` variables for scripts.
 - **`Setup`, `Solution`, `Cleanup`, `ObjectRef`, `HelmRef`**: the optional blocks.
 - **`Check`**: a single flat struct for *all* check types. Which fields matter depends on `Type` (empty means
   `resource`). Flat is uglier than one struct per type, but it keeps the YAML simple and the strict decoder still
@@ -253,8 +254,11 @@ requirements are missing (or listed in `--skip`) are skipped.
 
 Covered in detail in [tui.md](tui.md). The files:
 
-- **`tui.go`** (~1,200 lines): the model, `Update`, key handling, async commands, all the `view*` functions and the
-  help text.
+- **`tui.go`**: the model, `newModel`, list building (`rebuild`), layout and `Update`.
+- **`keys.go`**: `handleKey`, the search box and category jumps.
+- **`ops.go`**: the async operations (start, reset, verify, cleanup check), all through `runOp`.
+- **`view.go`**: `View`, the detail pane (`refreshDetail`), the list rows, header, status and key bars.
+- **`help.go`**: the help tab text.
 - **`term.go`** (+ `term_unix.go`/`term_other.go`): the embedded shell behind `t` (PTY + terminal emulator,
   scrollback). **`term_shell.go`**: starts the user's shell so it uses kc's kubeconfig and context.
 - **`stats.go`**: `RenderStats`, the progress dashboard. It's a plain function returning a string, so `kc stats`

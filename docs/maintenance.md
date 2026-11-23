@@ -63,7 +63,7 @@ touching the cluster) and register it in `root.AddCommand(...)`. If the TUI shou
 ### Change scoring
 
 `runner.Points` / `runner.CleanupBonus`. Points are frozen at completion, so changes only affect future completions.
-Update the help text in `tui.go` and [data-and-config.md](data-and-config.md#scoring).
+Update the help text in `help.go` and [data-and-config.md](data-and-config.md#scoring).
 
 ### Changing the database schema
 

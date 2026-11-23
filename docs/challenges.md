@@ -30,7 +30,7 @@ resource: services                 # primary api-resource (plural)
 resources: [endpointslices]        # extra tags, searchable in the TUI
 type: troubleshoot                 # build|fix|troubleshoot|imperative|rbac|network|rollback|helm|cleanup
 difficulty: 3                      # 1..10
-namespace: ""                      # omit → kc-<id>; "" → none; or an explicit name
+namespace: ""                      # omit → kc-<id>; "" → none; or an explicit kc-* name (reset deletes it)
 requires: [cilium]                 # cilium|helm|metrics|ingress|default-storage
 prereqs: [svc-004]                 # soft lock
 description: |

@@ -1,6 +1,8 @@
 # The TUI
 
-Source: `internal/tui/tui.go`, `internal/tui/term.go` and `internal/tui/stats.go`. Built on **Bubble Tea v2** (`charm.land/bubbletea/v2`),
+Source: `internal/tui/`. `tui.go` holds the model and `Update`, `keys.go` the key handling, `ops.go` the async
+operations, `view.go` the rendering, `help.go` the help text, `term*.go` the embedded shell and `stats.go` the
+dashboard. Built on **Bubble Tea v2** (`charm.land/bubbletea/v2`),
 Bubbles v2 (`viewport`, `textinput`, `spinner`), Lip Gloss v2 and Glamour v2.
 
 ## Bubble Tea in 60 seconds
@@ -50,8 +52,11 @@ type model struct {
     spin                   spinner.Model
 
     busy, busyID string     // label + challenge of the running operation (one at a time)
-    watching     string     // challenge id in watch mode
     confirm      string     // pending confirmation, e.g. "r<id>" after the first "r"
+
+    watching     string     // challenge id in watch mode
+    watchGen     int        // bumped on every start/stop; ticks from an older chain are dropped
+    watchRunning bool       // a watch verification is in flight
 
     reports  map[string]verify.Report   // last verification per challenge (session only)
     tips     map[string]string          // runner.VerifyResult.Tip of that verification ("did you apply it?")
@@ -60,7 +65,7 @@ type model struct {
     logs     map[string][]string        // setup/reset log lines
 
     msg     string          // status line
-    msgKind int             // 0 info, 1 ok, 2 error
+    msgKind msgKind         // msgInfo, msgOK or msgError
 
     mdCache map[string]string   // rendered markdown, keyed by id/hints/solution/width/terminal mode
 
@@ -78,7 +83,7 @@ value-receiver style with this much state.
 | message | produced by | handling |
 |---|---|---|
 | `tea.WindowSizeMsg` | terminal | store size, clear the markdown cache, `layout()` |
-| `spinner.TickMsg` | spinner | advance the animation |
+| `spinner.TickMsg` | spinner | advance the animation while busy; stop ticking when idle |
 | `envMsg` | `probe()` at startup | store the cluster env, rebuild the list (availability may hide or flag rows) |
 | `opMsg{op, id, err, logs}` | `start()` / `reset()` | clear busy, store logs, status line, `reload()` |
 | `verifyMsg{id, res, err, silent}` | `verify()` | store the report, celebrate completion, stop watching on pass |
@@ -87,7 +92,7 @@ value-receiver style with this much state.
 | `termOutputMsg{id}` | `term.wait()`: the shell printed something | re-issue `wait()` (the next `View` draws the new screen) |
 | `termExitMsg{id, err}` | `term.wait()`: the shell exited | drop the terminal, back to the list |
 | `tea.PasteMsg` | terminal paste | forwarded to the shell when it has focus |
-| `watchTick` | `tea.Tick` every 5s while watching | silent verify unless busy, schedule the next tick |
+| `watchTick{gen}` | `tea.Tick` every 5s while watching | drop it if `gen` is stale; silent verify unless busy or one is in flight; schedule the next tick |
 | `tea.KeyPressMsg` | keyboard | `termKey` while the shell is shown, `updateFilter` while searching, else `handleKey` |
 | `tea.MouseWheelMsg` | mouse | scroll the list (left pane) or the viewport; in terminal mode the description or the shell (`term.wheel`) |
 
@@ -95,24 +100,25 @@ Messages not handled explicitly fall through to the active viewport, which gives
 
 ## Async operations
 
-Each operation follows the same shape:
+Each operation (`ops.go`) goes through `runOp`, which marks the model busy and starts the spinner:
 
 ```go
-func (m *model) verify(ch *challenge.Challenge, silent bool) tea.Cmd {
-    if !silent {
-        m.busy, m.busyID = "verifying "+ch.ID, ch.ID   // spinner + status line
-    }
-    return func() tea.Msg {                            // runs in a goroutine
-        ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+func (m *model) reset(ch *challenge.Challenge) tea.Cmd {
+    return m.runOp("resetting "+ch.ID, ch.ID, func() tea.Msg {   // runs in a goroutine
+        ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
         defer cancel()
-        res, err := m.r.Verify(ctx, ch, verify.Options{NoWait: true})
-        return verifyMsg{id: ch.ID, res: res, err: err, silent: silent}
-    }
+        var logs []string
+        err := m.r.Reset(ctx, ch, false, func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) })
+        return opMsg{op: "reset", id: ch.ID, err: err, logs: logs}
+    })
 }
 ```
 
-Only one operation runs at a time: keys that start operations do nothing while `m.busy != ""`. Watch mode skips a
-tick if something else is running.
+Only one operation runs at a time: keys that start operations do nothing while `m.busy != ""`. Watch mode
+verifications are silent: they don't set `busy`, they set `watchRunning`, and a tick is skipped while either is set.
+
+Pressing `s` on the active challenge asks for a second `s` and then resets it before running the setup again.
+Running the setup over the user's work would silently undo their fixes. `kc start` does the same with `--give-up`.
 
 The returned closure captures `m` but only reads `m.r` (the runner), which is safe to use from another goroutine.
 **Don't touch other model fields inside commands**; return them in the message instead.
