@@ -14,7 +14,7 @@ description: |
   2. ValidatingAdmissionPolicyBinding `kc-replica-limit` that enforces it (**Deny**) **only** in namespace
      `kc-vap-001`.
 
-  Test: `kubectl create deployment big --image=nginx --replicas=10 -n kc-vap-001` must fail, while 3 replicas works.
+  Test: `kubectl create deployment big --image=nginx:1.27-alpine --replicas=10 -n kc-vap-001` must fail, while 3 replicas work.
 hints:
   - "`spec.matchConstraints.resourceRules` selects what the policy sees; `spec.validations[].expression` is CEL, e.g. `object.spec.replicas <= 5`."
   - "Scope the binding with `matchResources.namespaceSelector` on the label `kubernetes.io/metadata.name`."

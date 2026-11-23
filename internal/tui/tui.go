@@ -41,10 +41,11 @@ const (
 	showAll statusFilter = iota
 	showTodo
 	showStarted
+	showAttempted
 	showDone
 )
 
-var statusNames = []string{"all", "todo", "in progress", "done"}
+var statusNames = []string{"all", "todo", "in progress", "attempted", "done"}
 
 type row struct {
 	header   string // category title when this is a header row
@@ -63,7 +64,8 @@ type model struct {
 	env       kube.Env
 	envLoaded bool
 
-	prog  map[string]store.Progress
+	prog   map[string]store.Progress
+	active string // the challenge in progress (store.Active); other started ones were given up
 	stats store.Stats
 
 	rows   []row
@@ -86,6 +88,7 @@ type model struct {
 	confirm  string
 
 	reports  map[string]verify.Report
+	tips     map[string]string // runner.VerifyResult.Tip of the last verify
 	cleanups map[string]verify.Report
 	solution map[string]bool
 	logs     map[string][]string
@@ -149,6 +152,7 @@ func newModel(r *runner.Runner, cfg config.Config) *model {
 		help:     viewport.New(),
 		spin:     spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(lipgloss.NewStyle().Foreground(theme.Violet))),
 		reports:  map[string]verify.Report{},
+		tips:     map[string]string{},
 		cleanups: map[string]verify.Report{},
 		solution: map[string]bool{},
 		logs:     map[string][]string{},
@@ -177,6 +181,9 @@ func (m *model) reload() {
 	}
 	if s, err := m.r.Store.Stats(); err == nil {
 		m.stats = s
+	}
+	if a, err := m.r.Store.Active(); err == nil {
+		m.active = a
 	}
 	m.rebuild()
 }
@@ -231,7 +238,11 @@ func (m *model) rebuild() {
 				continue
 			}
 		case showStarted:
-			if !p.Started() || p.Done() {
+			if ch.ID != m.active {
+				continue
+			}
+		case showAttempted:
+			if !p.Started() || p.Done() || ch.ID == m.active {
 				continue
 			}
 		case showDone:
@@ -351,9 +362,7 @@ func (m *model) layout() {
 	m.detail.SetWidth(rw)
 	m.detail.SetHeight(m.bodyHeight() - 2)
 	if m.termOpen() {
-		m.detail.SetWidth(m.width - 4)
-		m.detail.SetHeight(m.descHeight() - 2)
-		m.term.resize(m.termSize())
+		m.detail.SetWidth(m.width - 4) // heights are set by refreshDetail → fitTerm
 	}
 	m.progress.SetWidth(m.width - 4)
 	m.progress.SetHeight(m.bodyHeight() - 2)
@@ -397,10 +406,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			switch msg.op {
 			case "start":
-				m.setMsg(1, "ready · edit with e, open a shell with t, verify with v")
+				m.setMsg(1, "ready · follow How to solve (t opens a shell, v verifies)")
 			case "reset":
 				m.setMsg(1, "reset done · press c to confirm it's clean")
 				delete(m.reports, msg.id)
+				delete(m.tips, msg.id)
 			}
 		}
 		m.reload()
@@ -416,19 +426,21 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.reports[msg.id] = msg.res.Report
+		m.tips[msg.id] = msg.res.Tip
 		rep := msg.res.Report
 		switch {
 		case msg.res.JustCompleted:
 			m.watching = ""
-			m.setMsg(1, "★ %s complete! +%d pts — now clean up (c) for a bonus", msg.id, msg.res.Points)
+			m.setMsg(1, theme.IconComplete+" %s complete! +%d pts — clean up yourself and press c for a bonus, or r to let kc do it", msg.id, msg.res.Points)
 		case rep.Passed():
 			m.watching = ""
-			m.setMsg(1, "✓ all %d checks pass", len(rep.Results))
+			m.setMsg(1, theme.IconPass+" all %d checks pass", len(rep.Results))
 		case !msg.silent:
 			m.setMsg(2, "%d of %d checks failing", rep.Failed(), len(rep.Results))
 		}
 		m.reload()
 		m.layout()
+		m.showReport()
 		return m, nil
 
 	case cleanMsg:
@@ -441,7 +453,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case msg.awarded:
 			ch, _ := m.r.Catalog.Get(msg.id)
-			m.setMsg(1, "✦ spotless! +%d cleanup pts", runner.CleanupBonus(ch))
+			m.setMsg(1, theme.IconCleaned+" spotless! +%d cleanup pts", runner.CleanupBonus(ch))
 		case msg.rep.Passed():
 			m.setMsg(1, "clean (the bonus counts once, after completing)")
 		default:
@@ -449,6 +461,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.reload()
 		m.layout()
+		m.showReport()
 		return m, nil
 
 	case execDoneMsg:
@@ -484,6 +497,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.PasteMsg:
 		if m.termOpen() {
+			m.term.scroll = 0
 			m.term.emu.Paste(msg.Content)
 			return m, nil
 		}
@@ -499,9 +513,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.MouseWheelMsg:
 		if m.termOpen() {
-			// The list isn't on screen: the wheel only scrolls the description.
-			if msg.Mouse().Y < m.descHeight() {
+			// The list isn't on screen: the wheel scrolls the pane under the pointer.
+			mouse := msg.Mouse()
+			if mouse.Y < m.descHeight() {
 				m.detail, _ = m.detail.Update(msg)
+			} else {
+				// Inside the shell pane: left border + padding, top border.
+				m.term.wheel(msg, mouse.X-2, mouse.Y-m.descHeight()-1)
 			}
 			return m, nil
 		}
@@ -650,6 +668,19 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.setMsg(2, "locked — complete %s first (press ! then s to start anyway)", strings.Join(lk, ", "))
 			return m, nil
 		}
+		// One challenge in progress at a time: starting another means giving up
+		// on the active one, which resets it (its attempts stay in the history).
+		if active, _ := m.r.Store.Active(); active != "" && active != ch.ID {
+			if confirm != "s"+ch.ID {
+				m.confirm = "s" + ch.ID
+				m.setMsg(2, "%s is in progress — press s again to give up on it (reset) and start %s", active, ch.ID)
+				return m, nil
+			}
+			if prev, ok := m.r.Catalog.Get(active); ok {
+				return m, m.giveUpAndStart(prev, ch)
+			}
+			_ = m.r.Store.ClearActive(active)
+		}
 		return m, m.start(ch)
 	case "!":
 		if lk := m.locked(ch); len(lk) > 0 {
@@ -671,6 +702,10 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.setMsg(0, "watching %s — re-verifying every 5s (w or esc to stop)", ch.ID)
 		return m, func() tea.Msg { return watchTick{} }
 	case "e":
+		if !runner.HasMainFile(ch) {
+			m.setMsg(0, "no file to edit here: only the cluster is checked, use the shell (t)")
+			return m, nil
+		}
 		if !m.hasWorkspace(ch) {
 			m.setMsg(2, "start the challenge first (s)")
 			return m, nil
@@ -788,6 +823,22 @@ func (m *model) hasWorkspace(ch *challenge.Challenge) bool {
 	return err == nil
 }
 
+// giveUpAndStart resets prev (the active challenge) and starts ch.
+func (m *model) giveUpAndStart(prev, ch *challenge.Challenge) tea.Cmd {
+	m.busy, m.busyID = "giving up on "+prev.ID+", setting up "+ch.ID, ch.ID
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		logs := []string{"giving up on " + prev.ID + ": resetting it"}
+		log := func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+		if err := m.r.Reset(ctx, prev, false, log); err != nil {
+			return opMsg{op: "start", id: ch.ID, err: fmt.Errorf("giving up on %s: %w", prev.ID, err), logs: logs}
+		}
+		err := m.r.Start(ctx, ch, log)
+		return opMsg{op: "start", id: ch.ID, err: err, logs: logs}
+	}
+}
+
 func (m *model) start(ch *challenge.Challenge) tea.Cmd {
 	m.busy, m.busyID = "setting up "+ch.ID, ch.ID
 	return func() tea.Msg {
@@ -866,10 +917,10 @@ func (m *model) refreshDetail(top bool) {
 		b.WriteString(m.metaLine(ch, p) + "\n")
 	}
 	if miss := m.missing(ch); len(miss) > 0 {
-		b.WriteString(theme.Warning.Render("⊘ needs "+strings.Join(miss, ", ")+" — not available on this cluster") + "\n")
+		b.WriteString(theme.Warning.Render(theme.IconMissing+" needs "+strings.Join(miss, ", ")+" — not available on this cluster") + "\n")
 	}
 	if lk := m.locked(ch); len(lk) > 0 {
-		b.WriteString(theme.Warning.Render("🔒 complete first: "+strings.Join(lk, ", ")) + "\n")
+		b.WriteString(theme.Warning.Render(theme.IconLocked+" complete first: "+strings.Join(lk, ", ")) + "\n")
 	}
 	if m.termOpen() { // the shell is already open: the key bar is enough
 		b.WriteString(md + "\n")
@@ -881,6 +932,9 @@ func (m *model) refreshDetail(top bool) {
 	if rep, ok := m.reports[ch.ID]; ok {
 		b.WriteString("\n" + sectionTitle("Verification", w) + "\n")
 		b.WriteString(renderReport(rep, w))
+		if tip := m.tips[ch.ID]; tip != "" {
+			b.WriteString(theme.Warning.Render(lipgloss.NewStyle().Width(w).Render(theme.IconTip+" "+tip)) + "\n")
+		}
 	}
 	if rep, ok := m.cleanups[ch.ID]; ok {
 		b.WriteString("\n" + sectionTitle("Cleanup", w) + "\n")
@@ -889,10 +943,16 @@ func (m *model) refreshDetail(top bool) {
 	if logs := m.logs[ch.ID]; len(logs) > 0 {
 		b.WriteString("\n" + sectionTitle("Log", w) + "\n")
 		for _, l := range logs {
-			b.WriteString(theme.Dim.Render("  › "+truncate(l, w-4)) + "\n")
+			b.WriteString(theme.Dim.Render("  "+theme.IconItem+" "+truncate(l, w-4)) + "\n")
 		}
 	}
-	m.detail.SetContent(b.String())
+	if m.termOpen() {
+		// No trailing blank lines: the pane height follows the content.
+		m.detail.SetContent(strings.TrimRight(b.String(), "\n"))
+		m.fitTerm()
+	} else {
+		m.detail.SetContent(b.String())
+	}
 	if top {
 		m.detail.GotoTop()
 	}
@@ -904,7 +964,8 @@ func (m *model) guide(ch *challenge.Challenge, p store.Progress, w int) string {
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Indigo).
 		Padding(0, 1).Width(max(w-2, 20))
 	key := func(k string) string { return theme.Badge.Render(k) }
-	if !p.Started() || !m.hasWorkspace(ch) {
+	// A given-up challenge keeps its workspace but its namespace is gone: offer to start it again.
+	if (ch.ID != m.active && !p.Done()) || !m.hasWorkspace(ch) {
 		where := "your workspace"
 		if ch.NS() != "" {
 			where = "namespace " + ch.NS() + " and your workspace"
@@ -925,14 +986,16 @@ func (m *model) metaLine(ch *challenge.Challenge, p store.Progress) string {
 	switch {
 	case p.Done():
 		pts := p.Points + p.CleanupPoints
-		parts = append(parts, theme.Ok.Render(fmt.Sprintf("✓ %d pts", pts)), theme.Dim.Render("done "+p.CompletedAt.Format("2006-01-02")))
+		parts = append(parts, theme.Ok.Render(fmt.Sprintf(theme.IconPass+" %d pts", pts)), theme.Dim.Render("done "+p.CompletedAt.Format("2006-01-02")))
 		if p.CleanedAt != nil {
-			parts = append(parts, theme.Soft.Render("✦ cleaned"))
+			parts = append(parts, theme.Soft.Render(theme.IconCleaned+" cleaned"))
 		}
 	default:
 		parts = append(parts, theme.Soft.Render(fmt.Sprintf("%d pts", runner.Points(ch, p))))
-		if p.Started() {
-			parts = append(parts, theme.Accent.Render("● in progress"))
+		if ch.ID == m.active {
+			parts = append(parts, theme.Accent.Render(theme.IconStarted+" in progress"))
+		} else if p.Started() {
+			parts = append(parts, theme.Dim.Render(theme.IconAttempted+" attempted"))
 		}
 	}
 	if p.Attempts > 0 {
@@ -953,10 +1016,10 @@ func renderReport(rep verify.Report, w int) string {
 	var b strings.Builder
 	for _, r := range rep.Results {
 		if r.Passed {
-			b.WriteString(theme.Ok.Render("  ✓ ") + theme.Soft.Render(truncate(r.Name, w-4)) + "\n")
+			b.WriteString(theme.Ok.Render("  "+theme.IconPass+" ") + theme.Soft.Render(truncate(r.Name, w-4)) + "\n")
 			continue
 		}
-		b.WriteString(theme.Bad.Render("  ✗ ") + truncate(r.Name, w-4) + "\n")
+		b.WriteString(theme.Bad.Render("  "+theme.IconFail+" ") + truncate(r.Name, w-4) + "\n")
 		for _, l := range wrap(r.Message, w-6) {
 			b.WriteString(theme.Dim.Render("    "+l) + "\n")
 		}
@@ -1020,15 +1083,15 @@ func box(content string, w, h int, focused bool) string {
 }
 
 func (m *model) viewHeader() string {
-	logo := theme.Logo.Render("⎈ kubecracked")
+	logo := theme.Logo.Render(theme.IconLogo + " kubecracked")
 	cluster := theme.Dim.Render(" connecting…")
 	if m.envLoaded {
 		var feats []string
 		for _, r := range challenge.KnownRequirements {
 			if m.env.Has[r] {
-				feats = append(feats, theme.Ok.Render("✓")+theme.Dim.Render(r))
+				feats = append(feats, theme.Ok.Render(theme.IconPass+" ")+theme.Dim.Render(r))
 			} else {
-				feats = append(feats, theme.Dim.Render("✗"+r))
+				feats = append(feats, theme.Dim.Render(theme.IconFail+" "+r))
 			}
 		}
 		cluster = " " + theme.Soft.Render(m.env.Context) + theme.Dim.Render(" "+m.env.ServerVersion+fmt.Sprintf(" · %d nodes  ", m.env.Nodes)) + strings.Join(feats, " ")
@@ -1037,7 +1100,7 @@ func (m *model) viewHeader() string {
 	}
 	total := len(m.r.Catalog.Challenges)
 	right := theme.Accent.Render(fmt.Sprintf("%d pts", m.stats.Points)) + theme.Dim.Render(" · ") +
-		theme.Soft.Render(fmt.Sprintf("🔥%d", m.stats.Streak)) + theme.Dim.Render(" · ") +
+		theme.Soft.Render(fmt.Sprintf(theme.IconStreak+" %d", m.stats.Streak)) + theme.Dim.Render(" · ") +
 		theme.Soft.Render(fmt.Sprintf("%d/%d", m.stats.Completed, total))
 	gap := m.width - lipgloss.Width(logo) - lipgloss.Width(cluster) - lipgloss.Width(right)
 	if gap < 1 {
@@ -1168,21 +1231,23 @@ func boolInt(b bool) int {
 
 func (m *model) listRow(ch *challenge.Challenge, sel bool, w int) string {
 	p := m.prog[ch.ID]
-	icon := theme.Dim.Render("○")
+	icon := theme.Dim.Render(theme.IconNew)
 	switch {
 	case p.Done():
-		icon = theme.Ok.Render("✓")
+		icon = theme.Ok.Render(theme.IconPass)
 	case len(m.missing(ch)) > 0:
-		icon = theme.Dim.Render("⊘")
+		icon = theme.Dim.Render(theme.IconMissing)
 	case len(m.locked(ch)) > 0:
-		icon = theme.Dim.Render("◌")
+		icon = theme.Dim.Render(theme.IconLocked)
+	case ch.ID == m.active:
+		icon = theme.Accent.Render(theme.IconStarted)
 	case p.Started():
-		icon = theme.Accent.Render("●")
+		icon = theme.Dim.Render(theme.IconAttempted)
 	}
 	if m.busyID == ch.ID {
 		icon = m.spin.View()
 	} else if m.watching == ch.ID {
-		icon = theme.Accent.Render("◉")
+		icon = theme.Accent.Render(theme.IconWatching)
 	}
 	diff := diffColor(ch.Difficulty).Render(fmt.Sprintf("%2d", ch.Difficulty))
 	typ := theme.Dim.Render(fmt.Sprintf("%-5s", typeIcons[ch.Type]))
@@ -1232,13 +1297,13 @@ func (m *model) viewKeys() string {
 	case m.filtering:
 		keys = []kb{{"enter", "apply"}, {"esc", "clear"}}
 	case m.termOpen():
-		keys = []kb{{termKeyHide + "/" + termKeyHide2, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {"alt+↑↓", "resize"}, {"shift+pgup/pgdn", "scroll"}}
+		keys = []kb{{termKeyHide + "/" + termKeyHide2, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}, {"shift+pgup/pgdn", "scroll"}}
 	case m.tab == tabChallenges:
-		edit := "edit"
-		if ch := m.selected(); ch != nil {
-			edit = filepath.Base(m.r.MainFile(ch))
+		keys = []kb{{"s", "start"}}
+		if ch := m.selected(); ch != nil && runner.HasMainFile(ch) {
+			keys = append(keys, kb{"e", filepath.Base(m.r.MainFile(ch))})
 		}
-		keys = []kb{{"s", "start"}, {"e", edit}, {"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f/F", "filter"}, {"tab", "view"}, {"q", "quit"}}
+		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f/F", "filter"}, {"tab", "view"}, {"q", "quit"}}...)
 	default:
 		keys = []kb{{"↑↓", "scroll"}, {"tab", "view"}, {"q", "quit"}}
 	}
@@ -1262,7 +1327,7 @@ Every challenge lives in its own **namespace** (` + "`kc-<id>`" + `) on the clus
 You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecracked checks the **live state** of the cluster.
 
 1. Pick a challenge and press **s**: kubecracked creates the namespace, applies any broken/starting resources and writes a workspace under ` + "`~/kubecracked/workspace/<id>`" + `.
-2. Follow the **How to solve** box in the detail pane. Usually: **e** opens the file to write (` + "`solution.yaml`" + `, ` + "`answer.txt`" + ` or a provided starter file, with instructions inside), and **t** opens a shell in the workspace below the description (` + "`$KC_NS`" + ` holds the namespace) to ` + "`kubectl apply`" + ` it. Inside it: **alt+v** verifies, **alt+h** reveals a hint, **alt+↑/↓** resize the description, **ctrl+.** or **alt+q** go back to the list (the shell keeps running), ` + "`exit`" + ` closes it.
+2. Follow the **How to solve** box in the detail pane. Usually **t** opens a shell in the workspace below the description (` + "`$KC_NS`" + ` holds the namespace) where you create what the challenge asks with kubectl/helm: only the live cluster is checked, so whether you write manifests (and how you name them) is up to you. When the challenge gives you a file to fill in (` + "`answer.txt`" + ` or a starter file), **e** opens it. Inside the shell: **alt+v** verifies, **alt+h** reveals a hint, **alt+l** checks your cleanup, **alt+↑/↓** resize the description, **ctrl+.** or **alt+q** go back to the list (the shell keeps running), ` + "`exit`" + ` closes it.
 3. Apply your work with kubectl/helm, then press **v** to verify — or **w** to keep verifying every 5 seconds while you work.
 4. When it passes, clean up after yourself (delete what you created) and press **c**: a verified cleanup earns bonus points. **r** resets everything for you (no bonus).
 
@@ -1273,14 +1338,14 @@ You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecra
 | j/k, ↑/↓ | move · **[ ]** jump category · **g/G** top/bottom |
 | J/K, pgup/pgdn | scroll the description |
 | s / enter | start (set up) the challenge · **!** then **s** bypasses a lock |
-| e | open the main workspace file in $EDITOR |
+| e | open the challenge's file in $EDITOR (only when it has one: answer.txt or a starter file) |
 | t | shell in the workspace, under the description (see above for its keys) |
 | v | verify now · **w** toggle watch mode |
 | h | reveal the next hint (−15% points each) |
 | S | show the reference solution (points drop to 20%) |
 | r | reset: delete namespace + everything the challenge created |
 | c | check that you cleaned up (bonus once completed) |
-| / | search · **f** cycle status · **F** toggle config filters |
+| / | search · **f** cycle status (all, todo, in progress, attempted, done) · **F** toggle config filters |
 | tab, 1-3 | switch views · **q** quit |
 
 ## Scoring

@@ -10,7 +10,7 @@ description: |
   so a misbehaving client can't starve the rest.
 
   Which priority level does the built-in FlowSchema **`system-leader-election`** assign requests to?
-  Write its name into `answer.txt` (in `~/kubecracked/workspace/fs-001`).
+  Write its name into `answer.txt` in your workspace.
 hints:
   - "`kubectl get flowschemas`"
   - "`.spec.priorityLevelConfiguration.name`"

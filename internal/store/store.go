@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS progress (
 	points          INTEGER NOT NULL DEFAULT 0,
 	cleanup_points  INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS state (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 `
 
 type Store struct{ db *sql.DB }
@@ -116,6 +120,29 @@ func (s *Store) RecordAttempt(id string, passed bool, failed, total int, points 
 	return err == nil, err
 }
 
+// Active returns the challenge the user is working on ("" if none). Only one
+// is active at a time: starting another means giving up on this one.
+func (s *Store) Active() (string, error) {
+	var id string
+	err := s.db.QueryRow(`SELECT value FROM state WHERE key = 'active'`).Scan(&id)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return id, err
+}
+
+// SetActive makes id the active challenge.
+func (s *Store) SetActive(id string) error {
+	_, err := s.db.Exec(`INSERT INTO state(key, value) VALUES ('active', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, id)
+	return err
+}
+
+// ClearActive forgets the active challenge if it is id (reset, completion).
+func (s *Store) ClearActive(id string) error {
+	_, err := s.db.Exec(`DELETE FROM state WHERE key = 'active' AND value = ?`, id)
+	return err
+}
+
 // MarkCleaned records a verified cleanup; bonus is awarded once and only
 // after completion.
 func (s *Store) MarkCleaned(id string, bonus int) (bool, error) {
@@ -151,8 +178,10 @@ func (s *Store) ResetProgress(id string) error {
 	if _, err := s.db.Exec(`DELETE FROM progress WHERE challenge_id = ?`, id); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM attempts WHERE challenge_id = ?`, id)
-	return err
+	if _, err := s.db.Exec(`DELETE FROM attempts WHERE challenge_id = ?`, id); err != nil {
+		return err
+	}
+	return s.ClearActive(id)
 }
 
 func (s *Store) Get(id string) (Progress, error) {

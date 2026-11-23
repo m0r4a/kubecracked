@@ -53,7 +53,7 @@ func clusterCmd(app **App) *cobra.Command {
 			if err := cluster.Down(ctx, n, ""); err != nil {
 				return err
 			}
-			lipgloss.Println(theme.Ok.Render("✓ deleted ") + n)
+			lipgloss.Println(theme.Ok.Render(theme.IconPass+" deleted ") + n)
 			return nil
 		},
 	}
@@ -83,9 +83,9 @@ func clusterCmd(app **App) *cobra.Command {
 				return err
 			}
 			if ok {
-				lipgloss.Println(theme.Ok.Render("✓ running") + theme.Dim.Render("  (kc doctor for details)"))
+				lipgloss.Println(theme.Ok.Render(theme.IconPass+" running") + theme.Dim.Render("  (kc doctor for details)"))
 			} else {
-				lipgloss.Println(theme.Bad.Render("✗ not created") + theme.Dim.Render("  (kc cluster up)"))
+				lipgloss.Println(theme.Bad.Render(theme.IconFail+" not created") + theme.Dim.Render("  (kc cluster up)"))
 			}
 			return nil
 		},
@@ -119,7 +119,7 @@ func clusterUp(a *App, o cluster.Options) error {
 	}
 	start := time.Now()
 	o.Log = func(f string, args ...any) {
-		lipgloss.Println(theme.Dim.Render(fmt.Sprintf("  › [%s] ", time.Since(start).Round(time.Second))) + fmt.Sprintf(f, args...))
+		lipgloss.Println(theme.Dim.Render(fmt.Sprintf("  "+theme.IconItem+" [%s] ", time.Since(start).Round(time.Second))) + fmt.Sprintf(f, args...))
 	}
 	lipgloss.Println(theme.Accent.Render("Setting up kind cluster ") + o.Name + theme.Dim.Render(" (takes a few minutes)"))
 	ctx, cancel := signalCtx(20 * time.Minute)
@@ -128,7 +128,7 @@ func clusterUp(a *App, o cluster.Options) error {
 		return err
 	}
 	kcfg := first(o.Kubeconfig, cluster.KubeconfigPath(o.Name))
-	lipgloss.Println(theme.Ok.Render("✓ cluster ready") + theme.Dim.Render(fmt.Sprintf(" in %s", time.Since(start).Round(time.Second))))
+	lipgloss.Println(theme.Ok.Render(theme.IconPass+" cluster ready") + theme.Dim.Render(fmt.Sprintf(" in %s", time.Since(start).Round(time.Second))))
 	lipgloss.Println(theme.Dim.Render("  use it from your shell: ") + fmt.Sprintf("export KUBECONFIG=%s", kcfg))
 	return nil
 }

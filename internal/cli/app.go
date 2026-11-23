@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/m0r4a/kubecracked/challenges"
 	"github.com/m0r4a/kubecracked/internal/challenge"
@@ -70,6 +71,13 @@ func newApp(o options) (*App, error) {
 	} else {
 		kube.Kubeconfig = cfg.Kubeconfig
 		kube.Context = first(o.context, cfg.Context)
+	}
+	// Scripts and the TUI shell run in the workspace, where a relative path
+	// (--kubeconfig ./x) would point somewhere else.
+	if kube.Kubeconfig != "" {
+		if abs, err := filepath.Abs(kube.Kubeconfig); err == nil {
+			kube.Kubeconfig = abs
+		}
 	}
 
 	var fsys fs.FS = challenges.FS

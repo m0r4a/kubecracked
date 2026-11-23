@@ -101,6 +101,10 @@ func Execute() error {
 			if listMax > 0 {
 				f.MaxDifficulty = listMax
 			}
+			active, err := app.Store.Active()
+			if err != nil {
+				return err
+			}
 			lastCat := ""
 			shown := 0
 			for _, ch := range app.Catalog.Challenges {
@@ -130,7 +134,7 @@ func Execute() error {
 					lipgloss.Println("\n" + theme.Accent.Render(app.Catalog.CategoryTitle(ch.Category)))
 				}
 				shown++
-				lipgloss.Printf("  %s %-26s %s %s %s\n", statusIcon(p), theme.Soft.Render(ch.ID), theme.Difficulty(ch.Difficulty),
+				lipgloss.Printf("  %s %-26s %s %s %s\n", statusIcon(p, ch.ID == active), theme.Soft.Render(ch.ID), theme.Difficulty(ch.Difficulty),
 					theme.Dim.Render(fmt.Sprintf("%-12s", ch.Type)), ch.Title)
 			}
 			hidden := len(app.Catalog.Challenges) - shown
@@ -159,6 +163,7 @@ func Execute() error {
 		}),
 	}
 
+	var giveUp bool
 	start := &cobra.Command{
 		Use:   "start <id>",
 		Short: "Set up a challenge in the cluster and create its workspace",
@@ -173,10 +178,13 @@ func Execute() error {
 			if err := checkRequirements(ctx, r, ch); err != nil {
 				return err
 			}
+			if err := giveUpActive(ctx, r, ch, giveUp); err != nil {
+				return err
+			}
 			if err := r.Start(ctx, ch, stepLog); err != nil {
 				return err
 			}
-			lipgloss.Println(theme.Ok.Render("✓ ready") + "  workspace: " + theme.Soft.Render(r.Workspace(ch)))
+			lipgloss.Println(theme.Ok.Render(theme.IconPass+" ready") + "  workspace: " + theme.Soft.Render(r.Workspace(ch)))
 			lipgloss.Println(theme.Accent.Render("\nHow to solve"))
 			lipgloss.Println("  cd " + r.Workspace(ch))
 			for _, st := range r.Steps(ch) {
@@ -189,7 +197,7 @@ func Execute() error {
 				case "e":
 					text = "$EDITOR " + filepath.Base(r.MainFile(ch)) + " — " + text
 				}
-				lipgloss.Println("  " + theme.Soft.Render("• ") + text)
+				lipgloss.Println("  " + theme.Soft.Render(theme.IconItem+" ") + text)
 			}
 			return nil
 		}),
@@ -215,10 +223,13 @@ func Execute() error {
 					return err
 				}
 				printReport(res.Report)
+				if res.Tip != "" {
+					lipgloss.Println(theme.Warning.Render("\n" + theme.IconTip + " " + res.Tip))
+				}
 				if res.Report.Passed() {
 					if res.JustCompleted {
-						lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n★ challenge complete! +%d pts", res.Points)))
-						lipgloss.Println(theme.Dim.Render("  now clean up and run `kc cleaned " + ch.ID + "` for a bonus"))
+						lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n"+theme.IconComplete+" challenge complete! +%d pts", res.Points)))
+						lipgloss.Println(theme.Dim.Render("  now clean up yourself and run `kc cleaned " + ch.ID + "` for a bonus, or `kc reset " + ch.ID + "` to let kc do it"))
 					}
 					return nil
 				}
@@ -307,7 +318,7 @@ func Execute() error {
 			if err := r.Reset(ctx, ch, wipe, stepLog); err != nil {
 				return err
 			}
-			lipgloss.Println(theme.Ok.Render("✓ reset"))
+			lipgloss.Println(theme.Ok.Render(theme.IconPass + " reset"))
 			return nil
 		}),
 	}
@@ -331,7 +342,7 @@ func Execute() error {
 			}
 			printReport(rep)
 			if awarded {
-				lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n✦ spotless! +%d cleanup pts", runner.CleanupBonus(ch))))
+				lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n"+theme.IconCleaned+" spotless! +%d cleanup pts", runner.CleanupBonus(ch))))
 			} else if rep.Passed() {
 				lipgloss.Println(theme.Dim.Render("\nclean (bonus only counts once, after completing the challenge)"))
 			}
@@ -400,9 +411,9 @@ func Execute() error {
 			lipgloss.Printf("%s %s  %s\n", theme.Accent.Render("context"), env.Context, theme.Dim.Render(env.Server))
 			lipgloss.Printf("%s %s  (%d nodes)\n", theme.Accent.Render("version"), env.ServerVersion, env.Nodes)
 			for _, req := range challenge.KnownRequirements {
-				icon := theme.Bad.Render("✗")
+				icon := theme.Bad.Render(theme.IconFail)
 				if env.Has[req] {
-					icon = theme.Ok.Render("✓")
+					icon = theme.Ok.Render(theme.IconPass)
 				}
 				n := 0
 				for _, ch := range app.Catalog.Challenges {
@@ -424,7 +435,7 @@ func Execute() error {
 		RunE: func(*cobra.Command, []string) error {
 			errs := app.Catalog.Lint()
 			for _, e := range errs {
-				lipgloss.Println(theme.Bad.Render("✗ ") + e.Error())
+				lipgloss.Println(theme.Bad.Render(theme.IconFail+" ") + e.Error())
 			}
 			byType := map[string]int{}
 			for _, ch := range app.Catalog.Challenges {
@@ -441,30 +452,53 @@ func Execute() error {
 		},
 	}
 
+	start.Flags().BoolVar(&giveUp, "give-up", false, "give up on the challenge in progress (reset it) and start this one")
+
 	root.AddCommand(configCmd(&app, &o), clusterCmd(&app), list, show, start, verifyCmd, hint, solution, reset, cleaned, path, forget, stats, doctor, lint, devCmd(&app))
 	return root.Execute()
 }
 
-func statusIcon(p store.Progress) string {
+func statusIcon(p store.Progress, active bool) string {
 	switch {
 	case p.Done():
-		return theme.Ok.Render("✓")
+		return theme.Ok.Render(theme.IconPass)
+	case active:
+		return theme.Accent.Render(theme.IconStarted)
 	case p.Started():
-		return theme.Accent.Render("●")
+		return theme.Dim.Render(theme.IconAttempted)
 	}
-	return theme.Dim.Render("○")
+	return theme.Dim.Render(theme.IconNew)
+}
+
+// giveUpActive enforces one challenge in progress at a time: another active
+// challenge blocks ch unless giveUp, which resets it first (its attempts and
+// progress stay; only the cluster objects go).
+func giveUpActive(ctx context.Context, r *runner.Runner, ch *challenge.Challenge, giveUp bool) error {
+	active, err := r.Store.Active()
+	if err != nil || active == "" || active == ch.ID {
+		return err
+	}
+	if !giveUp {
+		return fmt.Errorf("%s is in progress: finish it first, or give up on it (it gets reset) with: kc start %s --give-up", active, ch.ID)
+	}
+	prev, ok := r.Catalog.Get(active)
+	if !ok { // no longer in the catalog
+		return r.Store.ClearActive(active)
+	}
+	lipgloss.Println(theme.Dim.Render("giving up on " + active + ": resetting it"))
+	return r.Reset(ctx, prev, false, stepLog)
 }
 
 func stepLog(format string, args ...any) {
-	lipgloss.Println(theme.Dim.Render("  › " + fmt.Sprintf(format, args...)))
+	lipgloss.Println(theme.Dim.Render("  " + theme.IconItem + " " + fmt.Sprintf(format, args...)))
 }
 
 func printReport(rep verify.Report) {
 	for _, r := range rep.Results {
 		if r.Passed {
-			lipgloss.Println(theme.Ok.Render("  ✓ ") + r.Name)
+			lipgloss.Println(theme.Ok.Render("  "+theme.IconPass+" ") + r.Name)
 		} else {
-			lipgloss.Println(theme.Bad.Render("  ✗ ") + r.Name)
+			lipgloss.Println(theme.Bad.Render("  "+theme.IconFail+" ") + r.Name)
 			lipgloss.Println("    " + theme.Dim.Render(r.Message))
 		}
 	}

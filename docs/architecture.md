@@ -25,6 +25,8 @@ around that core. Adding the 500th challenge means writing YAML, not Go.
      internal/challenge  ◄── used by almost everyone (the data model)
 
      internal/theme  ◄── colours/markdown, used by cli and tui
+
+     internal/tui also uses charmbracelet/x/xpty (PTY) + x/vt (terminal emulator) for the embedded shell (t)
 ```
 
 Rules that keep this tidy:

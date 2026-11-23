@@ -89,6 +89,7 @@ Always check what's actually the latest:
 
 ```bash
 for m in charm.land/bubbletea/v2 charm.land/bubbles/v2 charm.land/lipgloss/v2 charm.land/glamour/v2 \
+         github.com/charmbracelet/x/vt github.com/charmbracelet/x/xpty \
          github.com/spf13/cobra modernc.org/sqlite k8s.io/client-go k8s.io/apimachinery k8s.io/api sigs.k8s.io/yaml; do
   printf '%-28s ' $m; curl -s https://proxy.golang.org/$m/@latest | sed 's/.*"Version":"\([^"]*\)".*/\1/'; echo
 done
@@ -99,7 +100,8 @@ Things to watch:
 
 - **client-go / apimachinery / api** move together. Keep them on the same minor version.
 - **Charm** libraries: read release notes for breaking changes. The TUI depends on the `View`, key message and
-  Bubbles setter APIs.
+  Bubbles setter APIs. `x/vt` and `x/xpty` are pre-1.0 (embedded shell, `tui/term.go`): after upgrading them, open
+  `t` and try the prompt, nvim, ctrl+c and a window resize.
 - **Kubernetes APIs in challenges** get deprecated: `kubectl api-resources` on a new cluster version, then run the
   full `just dev-test` on a kind cluster with the new `kindest/node` image.
 - **Cilium / metrics-server** install the latest chart by default. After a new release: `just kind-down && just kind-up`

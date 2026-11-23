@@ -131,7 +131,7 @@ func RenderStats(cat *challenge.Catalog, prog map[string]store.Progress, st stor
 			extra += " solution"
 		}
 		if p.CleanedAt != nil {
-			extra += " ✦cleaned"
+			extra += " " + theme.IconCleaned + " cleaned"
 		}
 		pts := fmt.Sprintf("+%d", p.Points+p.CleanupPoints)
 		line := fmt.Sprintf("  %s  %-24s %-6s %s", theme.Soft.Render(p.CompletedAt.Format("2006-01-02 15:04")),

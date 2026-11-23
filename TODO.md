@@ -104,11 +104,10 @@ like `kc solution`.
 `internal/tui/term.go`.
 - Nerd Font glyphs (zsh prompts) make the pane's right border shift: `x/vt` and the outer terminal disagree on their
   width. Possible fix: draw the cells with `emu.Draw` into a fixed-size `uv` buffer instead of padding `Render()` lines.
-- No scrollback: output that leaves the top is lost. `x/vt` keeps one (`ScrollbackLen`/`ScrollbackCellAt`); wire it
-  to the wheel over the shell pane.
+- `kc-shell-*` temp dirs leak if kc is killed by a signal (e.g. closing the window) instead of exiting normally.
 - `compact()` drops every blank line, which can glue long paragraphs together in long descriptions.
-- Keybindings are provisional (the owner uses a Corne with a Spanish layout); `alt+h`/`alt+q` shadow zsh
-  run-help/push-line.
+- Keybindings are provisional (the owner uses a Corne with a Spanish layout); `alt+h`/`alt+q`/`alt+l` shadow zsh
+  run-help/push-line/down-case-word (`alt+c` was avoided: fzf's cd widget).
 - Writing a key to the emulator blocks `Update` if the shell stops reading its input and the PTY buffer fills.
 
 ## P3: refactors

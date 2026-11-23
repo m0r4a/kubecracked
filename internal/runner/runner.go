@@ -94,7 +94,10 @@ func (r *Runner) Start(ctx context.Context, ch *challenge.Challenge, log Log) er
 			return fmt.Errorf("setup script: %s", res.Output())
 		}
 	}
-	return r.Store.MarkStarted(ch.ID)
+	if err := r.Store.MarkStarted(ch.ID); err != nil {
+		return err
+	}
+	return r.Store.SetActive(ch.ID)
 }
 
 func (r *Runner) apply(ctx context.Context, ns, manifests string) error {
@@ -138,7 +141,7 @@ func (r *Runner) writeWorkspace(ch *challenge.Challenge, log Log) error {
 			return err
 		}
 	}
-	if len(ch.Files) == 0 {
+	if _, ok := ch.Files["solution.yaml"]; !ok && checksSolutionFile(ch) {
 		if err := write("solution.yaml", []byte(solutionHeader(ch))); err != nil {
 			return err
 		}
@@ -182,28 +185,45 @@ func commandDriven(ch *challenge.Challenge) bool {
 	return false
 }
 
-func applyCmd(ch *challenge.Challenge) string {
-	if ch.NS() == "" {
-		return "kubectl apply -f solution.yaml"
+// checksSolutionFile reports whether a file check reads solution.yaml, which
+// makes writing the manifest part of the challenge.
+func checksSolutionFile(ch *challenge.Challenge) bool {
+	for _, ck := range ch.Checks {
+		if ck.Type == challenge.CheckFile && filepath.Clean(ck.Path) == "solution.yaml" {
+			return true
+		}
 	}
-	return "kubectl apply -f solution.yaml -n " + ch.NS()
+	return false
 }
 
-// solutionHeader is the starter solution.yaml for challenges without files.
+func applyCmd(ch *challenge.Challenge, file string) string {
+	if ch.NS() == "" {
+		return "kubectl apply -f " + file
+	}
+	return "kubectl apply -f " + file + " -n " + ch.NS()
+}
+
+// solutionHeader is the starter solution.yaml of a challenge whose checks read
+// it (checksSolutionFile). Other challenges get no generated file: only the
+// cluster is checked, so the user creates whatever files they want.
 func solutionHeader(ch *challenge.Challenge) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s · %s\n#\n", ch.ID, ch.Title)
-	if commandDriven(ch) {
-		b.WriteString("# This challenge is meant to be solved with commands (kubectl/helm), not by writing YAML.\n")
-		b.WriteString("# Press t in kc to open a shell here ($KC_NS holds the namespace). Use this file for notes\n")
-		b.WriteString("# or for any manifest you want to keep.\n")
-	} else {
-		b.WriteString("# Write the manifest(s) for this challenge below (separate several with ---), then apply them:\n")
-		fmt.Fprintf(&b, "#   %s\n", applyCmd(ch))
-		b.WriteString("# Tip: `kubectl create <kind> ... --dry-run=client -o yaml` prints a skeleton to start from.\n")
-	}
+	b.WriteString("# Write the manifest(s) for this challenge below (separate several with ---): this file is\n")
+	b.WriteString("# checked too. Then apply them:\n")
+	fmt.Fprintf(&b, "#   %s\n", applyCmd(ch, "solution.yaml"))
+	b.WriteString("# Tip: print a skeleton to start from (append it here with >> solution.yaml):\n")
+	b.WriteString("#   kubectl run <name> --image=<image> --dry-run=client -o yaml              (Pods)\n")
+	b.WriteString("#   kubectl create <kind> <name> ... --dry-run=client -o yaml                (Deployments, Services, …)\n")
 	fmt.Fprintf(&b, "# Verify with v in kc (w keeps verifying while you work), or: kc verify %s\n\n", ch.ID)
 	return b.String()
+}
+
+// HasMainFile reports whether the challenge has a file that is part of the
+// solution: a starter file (answer.txt included) or a checked solution.yaml.
+// Without one, the editor key and step are hidden.
+func HasMainFile(ch *challenge.Challenge) bool {
+	return len(ch.Files) > 0 || checksSolutionFile(ch)
 }
 
 // MainFile is the file opened by the editor: a well-known starter file, else
@@ -229,36 +249,46 @@ func (r *Runner) MainFile(ch *challenge.Challenge) string {
 // Step is one line of the "how to solve" guide.
 type Step struct{ Key, Text string }
 
-// Steps tells the user what to do once a challenge is started.
+// Steps tells the user what to do once a challenge is started. The editor
+// step comes first only when the challenge provides a file that is part of
+// the solution (answer.txt or a starter file) or a file check reads
+// solution.yaml; otherwise the checks only look at the cluster, so the guide
+// is just the shell and verify.
 func (r *Runner) Steps(ch *challenge.Challenge) []Step {
 	file := filepath.Base(r.MainFile(ch))
+	ns := " ($KC_NS = " + orNone(ch.NS()) + ")"
+	verify := Step{"v", "verify (w re-verifies every 5s while you work)"}
 	_, answer := ch.Files["answer.txt"]
 	switch {
 	case answer:
 		return []Step{
-			{"t", "open a shell in the workspace and investigate with kubectl ($KC_NS = " + orNone(ch.NS()) + ")"},
+			{"t", "open a shell in the workspace and investigate with kubectl" + ns},
 			{"e", "write your answer in " + file},
 			{"v", "verify"},
 		}
+	case len(ch.Files) > 0:
+		use := "use it with kubectl/helm" + ns
+		if file == "solution.yaml" {
+			use = "run: " + applyCmd(ch, file)
+		}
+		return []Step{
+			{"e", "open " + file + " (provided starter file)"},
+			{"t", "open a shell in the workspace and " + use},
+			verify,
+		}
+	case checksSolutionFile(ch):
+		return []Step{
+			{"e", "write your manifest(s) in solution.yaml (it is checked too)"},
+			{"t", "open a shell in the workspace and run: " + applyCmd(ch, "solution.yaml")},
+			verify,
+		}
 	case commandDriven(ch):
-		return []Step{
-			{"t", "open a shell in the workspace and solve it with kubectl/helm ($KC_NS = " + orNone(ch.NS()) + ")"},
-			{"v", "verify (w re-verifies every 5s while you work)"},
-			{"e", "optional: " + file + " for notes or manifests"},
-		}
+		return []Step{{"t", "open a shell in the workspace and solve it with kubectl/helm" + ns}, verify}
 	default:
-		apply := "kubectl apply -f " + file
-		if ch.NS() != "" {
-			apply += " -n " + ch.NS()
-		}
-		edit := "write your manifest(s) in " + file
-		if _, starter := ch.Files[file]; starter {
-			edit = "open " + file + " (provided starter file)"
-		}
 		return []Step{
-			{"e", edit},
-			{"t", "open a shell in the workspace and run: " + apply},
-			{"v", "verify (w re-verifies every 5s while you work)"},
+			{"t", "open a shell in the workspace and create the objects with kubectl" + ns +
+				". To start from a manifest: kubectl run/create ... --dry-run=client -o yaml > x.yaml, edit it, kubectl apply -f x.yaml"},
+			verify,
 		}
 	}
 }
@@ -321,6 +351,9 @@ func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspa
 			errs = append(errs, err)
 		}
 	}
+	if err := r.Store.ClearActive(ch.ID); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
@@ -357,6 +390,7 @@ type VerifyResult struct {
 	Report        verify.Report
 	JustCompleted bool
 	Points        int
+	Tip           string // extra advice for a failed report, e.g. "did you apply pod.yaml?"
 }
 
 // Verify runs checks and records the attempt.
@@ -367,7 +401,68 @@ func (r *Runner) Verify(ctx context.Context, ch *challenge.Challenge, opts verif
 		pts = Points(ch, p)
 		return pts
 	})
-	return VerifyResult{Report: rep, JustCompleted: done, Points: pts}, err
+	if err == nil && rep.Passed() {
+		// Solved: the next challenge can start without giving this one up.
+		// Its objects stay in the cluster: cleaning up is the user's job (c / r).
+		err = r.Store.ClearActive(ch.ID)
+	}
+	return VerifyResult{Report: rep, JustCompleted: done, Points: pts, Tip: r.applyTip(ch, rep)}, err
+}
+
+// applyTip catches a common beginner mistake: objects are missing from the
+// cluster while a YAML file in the workspace holds a manifest, so it was
+// probably written but never applied.
+func (r *Runner) applyTip(ch *challenge.Challenge, rep verify.Report) string {
+	if rep.Passed() || commandDriven(ch) {
+		return ""
+	}
+	missing := false
+	for _, res := range rep.Results {
+		m := res.Message
+		if !res.Passed && (strings.HasSuffix(m, " not found") || strings.HasPrefix(m, "no ") && strings.HasSuffix(m, " found")) {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return ""
+	}
+	files := manifestFiles(r.Workspace(ch))
+	switch len(files) {
+	case 0:
+		return ""
+	case 1:
+		return files[0] + " has a manifest but some objects aren't in the cluster: did you apply it? " + applyCmd(ch, files[0])
+	default:
+		return strings.Join(files, ", ") + " have manifests but some objects aren't in the cluster: did you apply them? " + applyCmd(ch, "<file>")
+	}
+}
+
+// manifestFiles lists the top-level .yaml/.yml files in dir that contain a
+// `kind:` line outside comments.
+func manifestFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		ext := filepath.Ext(e.Name())
+		if e.IsDir() || (ext != ".yaml" && ext != ".yml") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "kind:") {
+				out = append(out, e.Name())
+				break
+			}
+		}
+	}
+	return out
 }
 
 // VerifyCleanup checks that the challenge's resources are gone and awards the

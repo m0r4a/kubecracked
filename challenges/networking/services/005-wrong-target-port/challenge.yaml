@@ -12,7 +12,7 @@ description: |
   Fix it so `wget -qO- http://billing` returns the nginx page. Don't touch the Deployment.
 hints:
   - "Endpoints exist, so the selector is fine. Look at the ports."
-  - "What port does the container listen on? `kubectl get svc billing -o yaml`"
+  - "What port does the container listen on (`kubectl get deploy billing -o yaml`)? Compare it with the Service's `targetPort`."
 setup:
   manifests: |
     apiVersion: apps/v1

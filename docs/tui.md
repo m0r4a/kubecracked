@@ -33,7 +33,8 @@ type model struct {
     env       kube.Env      // cluster probe result (requirements, version)
     envLoaded bool
 
-    prog  map[string]store.Progress   // per-challenge progress, reloaded after every operation
+    prog   map[string]store.Progress  // per-challenge progress, reloaded after every operation
+    active string                     // store.Active(): the challenge in progress
     stats store.Stats
 
     rows   []row            // the visible list: category headers + challenges
@@ -42,7 +43,7 @@ type model struct {
 
     filter       textinput.Model  // "/" search
     filtering    bool
-    status       statusFilter     // f: all / todo / in progress / done
+    status       statusFilter     // f: all / todo / in progress (the active one) / attempted / done
     ignoreConfig bool             // F: ignore config filters
 
     detail, progress, help viewport.Model
@@ -53,6 +54,7 @@ type model struct {
     confirm      string     // pending confirmation, e.g. "r<id>" after the first "r"
 
     reports  map[string]verify.Report   // last verification per challenge (session only)
+    tips     map[string]string          // runner.VerifyResult.Tip of that verification ("did you apply it?")
     cleanups map[string]verify.Report
     solution map[string]bool            // solution revealed in this session
     logs     map[string][]string        // setup/reset log lines
@@ -60,7 +62,11 @@ type model struct {
     msg     string          // status line
     msgKind int             // 0 info, 1 ok, 2 error
 
-    mdCache map[string]string   // rendered markdown, keyed by id/hints/solution/width
+    mdCache map[string]string   // rendered markdown, keyed by id/hints/solution/width/terminal mode
+
+    term      *term   // embedded shell (t), kept alive while hidden; see "The embedded terminal"
+    termShown bool    // the shell is on screen (false after ctrl+./alt+q)
+    termDescH int     // description height set with alt+up/down; 0 = fit the content
 }
 ```
 
@@ -77,10 +83,13 @@ value-receiver style with this much state.
 | `opMsg{op, id, err, logs}` | `start()` / `reset()` | clear busy, store logs, status line, `reload()` |
 | `verifyMsg{id, res, err, silent}` | `verify()` | store the report, celebrate completion, stop watching on pass |
 | `cleanMsg` | `cleanCheck()` | store the cleanup report, announce the bonus |
-| `execDoneMsg` | returning from `$EDITOR` / `$SHELL` | show errors if any |
+| `execDoneMsg` | returning from `$EDITOR` | show errors if any |
+| `termOutputMsg{id}` | `term.wait()`: the shell printed something | re-issue `wait()` (the next `View` draws the new screen) |
+| `termExitMsg{id, err}` | `term.wait()`: the shell exited | drop the terminal, back to the list |
+| `tea.PasteMsg` | terminal paste | forwarded to the shell when it has focus |
 | `watchTick` | `tea.Tick` every 5s while watching | silent verify unless busy, schedule the next tick |
-| `tea.KeyPressMsg` | keyboard | `updateFilter` while searching, else `handleKey` |
-| `tea.MouseWheelMsg` | mouse | scroll the list (left pane) or the viewport |
+| `tea.KeyPressMsg` | keyboard | `termKey` while the shell is shown, `updateFilter` while searching, else `handleKey` |
+| `tea.MouseWheelMsg` | mouse | scroll the list (left pane) or the viewport; in terminal mode the description or the shell (`term.wheel`) |
 
 Messages not handled explicitly fall through to the active viewport, which gives scrolling for free.
 
@@ -136,13 +145,32 @@ shell ──► PTY ──read loop──► emu.Write (updates the virtual scre
 
 In terminal mode every key goes to the shell except the `termKey*` constants: `ctrl+.`/`alt+q` back to the list (the
 shell keeps running; `t` shows it again, `t` on another challenge kills it and starts a new one), `alt+v` verify,
-`alt+h` hint, `alt+↑/↓` resize the description, `shift+pgup/pgdn` scroll it. The header and tabs are hidden (their
+`alt+h` hint, `alt+l` cleanup check (not `alt+c`: fzf's zsh widget uses it), `alt+↑/↓` resize the description (by default it fits its content, up to 2/5 of the screen:
+`descHeight`/`fitTerm`, re-run on every `refreshDetail`; a manual size sticks until kc exits; after a verify or cleanup check, `showReport` scrolls it to
+the report), `shift+pgup/pgdn` scroll it. The header and tabs are hidden (their
 keys would never arrive), the description is pinned to the terminal's challenge and rendered compactly
-(`termTitle` + `BodyMarkdown` + `compact()`), and the mouse wheel only scrolls the description.
+(`termTitle` + `BodyMarkdown` + `compact()`), and the mouse wheel scrolls the pane under the pointer (description or shell scrollback).
 `ctrl+.` needs the kitty keyboard protocol (Bubble Tea v2 always requests key disambiguation); `alt+q` works anywhere.
 
 The shell gets `KC_NS`, `KC_ID`, `KC_WORKSPACE`, the kubeconfig env, `TERM=xterm-256color` and `KC_EMBEDDED=1`.
 It's killed when kc exits.
+
+**Same cluster as kc** (`term_shell.go`). Setting `KUBECONFIG` in the environment isn't enough: the user's rc files
+run after it and may export their own. So `shellCommand` starts zsh with `ZDOTDIR` pointing at a temp dir whose
+`.zshenv`/`.zshrc` restore `ZDOTDIR`, source the user's files and *then* export `KUBECONFIG`; bash gets
+`--rcfile` with the same idea, fish gets `-C`. The context and the challenge namespace are pinned without copying
+credentials: `kube.WriteContextOverride` writes a tiny `context.yaml` with `current-context:` plus a copy of that
+context (cluster and user *names* only) whose `namespace:` is the challenge's, and it goes first in the `KUBECONFIG`
+list (kubectl and helm take each value from the first file that sets it). So `kubectl run web …` without `-n`
+lands in `kc-<id>`. The temp dir is removed when the shell exits. The status line
+shows `kubectl → <context> (ns <namespace>)` when the shell opens.
+
+**Scrollback.** The mouse wheel over the shell pane moves `term.scroll` lines into `x/vt`'s scrollback; `view` then
+builds the top rows cell by cell from `ScrollbackCellAt` and the rest from the screen. Any key or paste jumps back to
+the live screen, and the cursor is hidden while scrolled. In full-screen programs (alt screen) the wheel goes to the
+program: as a mouse report if it enabled mouse tracking (nvim with `mouse=a`, k9s), otherwise as 3 arrow keys per
+step ("alternate scroll", like real terminals), so less and man scroll too. `x/vt` doesn't expose its mode state, so
+`term.trackMouseMode` follows the mouse DEC modes through the emulator's `EnableMode`/`DisableMode` callbacks.
 
 ## The list
 
@@ -158,8 +186,9 @@ filters, search, cluster env):
 `move()` skips header rows; `clampScroll()` keeps the cursor visible and shows the category header when scrolling up
 to the first item.
 
-Row icons: `✓` done, `●` started, `○` new, `◌` locked (prereqs), `⊘` unavailable on this cluster, spinner while
-busy, `◉` watching.
+Row icons (Nerd Font glyphs from `theme/icons.go`): `IconPass` done, `IconStarted` in progress (only the active challenge), `IconAttempted` started before
+and given up, `IconNew` new,
+`IconLocked` locked (prereqs), `IconMissing` unavailable on this cluster, the spinner while busy, `IconWatching` watching.
 
 ## Layout and rendering
 
@@ -178,8 +207,9 @@ keys        context-dependent key help, truncated to the width
 - `bodyHeight() = height - 5` (header, tabs, status, keys, plus one line of margin).
 - `box()` draws the rounded borders; the left box uses violet, the right one a faint colour.
 - `guide()` draws the **How to solve** box at the top of the detail pane: "press s" before starting, then the
-  `runner.Steps` list (edit / shell + apply / verify) and the workspace path. The `e` label in the key bar is the
-  actual file name (`viewKeys` uses `runner.MainFile`).
+  `runner.Steps` list (shell / verify, plus edit when the challenge has a file: `runner.HasMainFile`) and the
+  workspace path. The `e` label in the key bar is the
+  actual file name (`viewKeys` uses `runner.MainFile`), and it's hidden when there's no file.
 - `refreshDetail(top)` re-renders the detail pane. Markdown rendering is the expensive part, so it's cached per
   `id/hints/solution/width`. Verification reports and logs are appended uncached (they're cheap).
 - `RenderStats` (stats.go) is a pure function, `(catalog, progress, stats, width) → string`, shared with `kc stats`.

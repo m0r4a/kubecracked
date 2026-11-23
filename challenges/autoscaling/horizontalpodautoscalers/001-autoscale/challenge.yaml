@@ -6,7 +6,7 @@ type: imperative
 difficulty: 3
 requires: [metrics]
 description: |
-  Deployment `web` in `kc-hpa-001` declares CPU requests. Autoscale it with **`kubectl autoscale`**:
+  Deployment `web` in `kc-hpa-001` declares CPU requests. Autoscale it with **`kubectl autoscale`** (the HPA must be named `web`, which is the default):
 
   - target average CPU utilization **50%**
   - between **2** and **6** replicas

@@ -10,7 +10,7 @@ description: |
   every node renews a Lease in `kube-node-lease` as its heartbeat.
 
   Find the current **holder identity** of the `kube-scheduler` Lease in `kube-system` and write it into
-  `answer.txt` (in `~/kubecracked/workspace/lease-001`).
+  `answer.txt` in your workspace.
 
   > Managed clusters (EKS, GKE, AKS) may hide control-plane Leases.
 hints:

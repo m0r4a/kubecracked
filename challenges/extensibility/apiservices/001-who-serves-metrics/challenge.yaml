@@ -11,7 +11,7 @@ description: |
   **APIService** and served by another Service in the cluster (the aggregation layer).
 
   Find which **Service name** backs the APIService `v1beta1.metrics.k8s.io` and write it into `answer.txt`
-  (in `~/kubecracked/workspace/apisvc-001`).
+  in your workspace.
 hints:
   - "`kubectl get apiservices | grep metrics`"
   - "`kubectl get apiservice v1beta1.metrics.k8s.io -o yaml` and look at `spec.service`."

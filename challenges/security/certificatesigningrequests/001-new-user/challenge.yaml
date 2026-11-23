@@ -7,7 +7,7 @@ difficulty: 7
 prereqs: [role-002]
 description: |
   Create a client certificate for a new user **`kc-dev`** (group `kc-devs`) signed by the cluster CA.
-  Work in the workspace (`~/kubecracked/workspace/csr-001`):
+  Work in your workspace (`kc path csr-001` prints it):
 
   1. Generate a private key `kc-dev.key` and a CSR for `CN=kc-dev, O=kc-devs` (openssl).
   2. Submit it as a `CertificateSigningRequest` named **`kc-dev`** with signer

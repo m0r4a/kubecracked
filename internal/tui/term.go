@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -32,17 +33,42 @@ const (
 	termKeyShrink = "alt+up"
 	termKeyVerify = "alt+v"
 	termKeyHint   = "alt+h"
+	termKeyClean  = "alt+l" // not alt+c: fzf's zsh widget uses it
 	termKeyUp     = "shift+pgup"
 	termKeyDown   = "shift+pgdown"
 )
 
 type term struct {
-	id     string
-	emu    *vt.SafeEmulator
-	pty    xpty.Pty
-	cmd    *exec.Cmd
-	output chan struct{} // signals new output (buffered, size 1)
-	done   chan error    // the shell exited
+	id        string
+	context   string // kube context the shell's kubectl uses ("" = the file's current-context)
+	namespace string // its default namespace (the challenge's)
+	emu       *vt.SafeEmulator
+	pty       xpty.Pty
+	cmd       *exec.Cmd
+	tmp       string        // rc files and the context kubeconfig, removed on exit
+	output    chan struct{} // signals new output (buffered, size 1)
+	done      chan error    // the shell exited
+	scroll    int           // lines scrolled back into the scrollback (0 = live screen)
+	mouse     atomic.Uint32 // mouse tracking modes the program enabled (bit i = mouseModes[i])
+}
+
+// mouseModes are the DEC modes a program sets to receive mouse events.
+var mouseModes = []ansi.DECMode{
+	ansi.ModeMouseX10, ansi.ModeMouseNormal, ansi.ModeMouseHighlight, ansi.ModeMouseButtonEvent, ansi.ModeMouseAnyEvent,
+}
+
+// trackMouseMode runs in the emulator's write path (EnableMode/DisableMode
+// callbacks); x/vt doesn't expose its mode state otherwise.
+func (t *term) trackMouseMode(m ansi.Mode, on bool) {
+	for i, mm := range mouseModes {
+		if m == mm {
+			if on {
+				t.mouse.Or(1 << i)
+			} else {
+				t.mouse.And(^uint32(1 << i))
+			}
+		}
+	}
 }
 
 type (
@@ -53,31 +79,48 @@ type (
 	}
 )
 
-func startTerm(ch *challenge.Challenge, dir string, env []string, w, h int) (*term, error) {
+func startTerm(ch *challenge.Challenge, dir string, env []string, sk shellKube, w, h int) (*term, error) {
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "bash"
 	}
-	p, err := xpty.NewPty(w, h)
+	tmp, err := os.MkdirTemp("", "kc-shell-")
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(shell)
+	cmd, shellEnv, kctx, err := shellCommand(shell, tmp, sk)
+	if err != nil {
+		os.RemoveAll(tmp)
+		return nil, err
+	}
+	p, err := xpty.NewPty(w, h)
+	if err != nil {
+		os.RemoveAll(tmp)
+		return nil, err
+	}
 	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), env...), "TERM=xterm-256color", "KC_EMBEDDED=1")
+	cmd.Env = append(append(append(os.Environ(), env...), shellEnv...), "TERM=xterm-256color", "KC_EMBEDDED=1")
 	setCtty(cmd)
 	if err := p.Start(cmd); err != nil {
 		p.Close()
+		os.RemoveAll(tmp)
 		return nil, err
 	}
 	t := &term{
-		id:     ch.ID,
-		emu:    vt.NewSafeEmulator(w, h),
-		pty:    p,
-		cmd:    cmd,
-		output: make(chan struct{}, 1),
-		done:   make(chan error, 1),
+		id:        ch.ID,
+		context:   kctx,
+		namespace: sk.namespace,
+		emu:       vt.NewSafeEmulator(w, h),
+		pty:       p,
+		cmd:       cmd,
+		tmp:       tmp,
+		output:    make(chan struct{}, 1),
+		done:      make(chan error, 1),
 	}
+	t.emu.SetCallbacks(vt.Callbacks{
+		EnableMode:  func(m ansi.Mode) { t.trackMouseMode(m, true) },
+		DisableMode: func(m ansi.Mode) { t.trackMouseMode(m, false) },
+	})
 	// shell -> emulator
 	go func() {
 		buf := make([]byte, 32*1024)
@@ -101,6 +144,7 @@ func startTerm(ch *challenge.Challenge, dir string, env []string, w, h int) (*te
 		err := xpty.WaitProcess(context.Background(), cmd)
 		t.emu.Close()
 		p.Close()
+		os.RemoveAll(tmp)
 		t.done <- err
 	}()
 	return t, nil
@@ -130,25 +174,77 @@ func (t *term) kill() {
 	if t.cmd.Process != nil {
 		_ = t.cmd.Process.Kill()
 	}
+	os.RemoveAll(t.tmp) // kc may exit before the wait goroutine gets to it
 }
 
 func (t *term) sendKey(msg tea.KeyPressMsg) {
+	t.scroll = 0 // typing jumps back to the live screen, like a real terminal
 	t.emu.SendKey(vt.KeyPressEvent(uv.Key(msg)))
 }
 
-// view renders the emulator screen padded to exactly w×h cells.
+// wheel scrolls the shell pane. In full-screen programs (alt screen: vim,
+// less, man, k9s) it goes to the program: as a mouse report if it asked for
+// mouse input, else as arrow keys ("alternate scroll", what real terminals
+// do). On the normal screen it moves through the scrollback.
+func (t *term) wheel(msg tea.MouseWheelMsg, x, y int) {
+	if t.emu.IsAltScreen() {
+		if t.mouse.Load() != 0 {
+			t.emu.SendMouse(vt.MouseWheel{X: x, Y: y, Button: uv.MouseButton(msg.Button)})
+			return
+		}
+		key := vt.KeyPressEvent{Code: vt.KeyUp}
+		if msg.Button == tea.MouseWheelDown {
+			key.Code = vt.KeyDown
+		}
+		for range 3 {
+			t.emu.SendKey(key)
+		}
+		return
+	}
+	switch msg.Button {
+	case tea.MouseWheelUp:
+		t.scroll = min(t.scroll+3, t.emu.ScrollbackLen())
+	case tea.MouseWheelDown:
+		t.scroll = max(t.scroll-3, 0)
+	}
+}
+
+// view renders the emulator screen padded to exactly w×h cells. When scrolled
+// back, the top rows come from the scrollback.
 func (t *term) view(w, h int) string {
-	lines := strings.Split(t.emu.Render(), "\n")
 	out := make([]string, h)
-	for i := range out {
-		l := ""
-		if i < len(lines) {
-			l = lines[i]
+	if t.scroll == 0 {
+		lines := strings.Split(t.emu.Render(), "\n")
+		for i := range out {
+			if i < len(lines) {
+				out[i] = lines[i]
+			}
 		}
+	} else {
+		sb := t.emu.ScrollbackLen()
+		top := sb - min(t.scroll, sb) // row index across scrollback + screen
+		for i := range out {
+			row, line := top+i, make(uv.Line, w)
+			for x := range line {
+				var c *uv.Cell
+				if row < sb {
+					c = t.emu.ScrollbackCellAt(x, row)
+				} else {
+					c = t.emu.CellAt(x, row-sb)
+				}
+				if c != nil {
+					line[x] = *c
+				} else {
+					line[x] = uv.EmptyCell
+				}
+			}
+			out[i] = line.Render()
+		}
+	}
+	for i, l := range out {
 		if pad := w - lipgloss.Width(l); pad > 0 {
-			l += strings.Repeat(" ", pad)
+			out[i] = l + strings.Repeat(" ", pad)
 		}
-		out[i] = l
 	}
 	return strings.Join(out, "\n")
 }
@@ -163,13 +259,21 @@ func (m *model) termOpen() bool { return m.term != nil && m.termShown && m.tab =
 func (m *model) termBodyHeight() int { return max(m.height-2, 12) }
 
 // descHeight is the height (with border) of the description pane in terminal
-// mode: 2/5 of the screen unless resized with alt+up/down.
+// mode. By default it fits the content, up to 2/5 of the screen, so a short
+// description leaves more room for the shell; alt+up/down fixes it by hand.
 func (m *model) descHeight() int {
 	h := m.termDescH
 	if h == 0 {
-		h = m.termBodyHeight() * 2 / 5
+		h = min(m.termBodyHeight()*2/5, m.detail.TotalLineCount()+2)
 	}
 	return min(max(h, 4), m.termBodyHeight()-5)
+}
+
+// fitTerm sizes the description pane and the shell after the description
+// content changed (opening, a verify report, a revealed hint, a resize).
+func (m *model) fitTerm() {
+	m.detail.SetHeight(m.descHeight() - 2)
+	m.term.resize(m.termSize())
 }
 
 // termTitle is the one-line header of the description in terminal mode.
@@ -209,7 +313,9 @@ func (m *model) openTerm(ch *challenge.Challenge) tea.Cmd {
 		m.term = nil
 	}
 	w, h := m.termSize()
-	t, err := startTerm(ch, m.r.Workspace(ch), append(kube.ToolEnv(), m.r.Env(ch)...), w, h)
+	resolved := m.env.Context // what kc is connected to, when no context was configured
+	sk := currentShellKube(resolved, ch.NS())
+	t, err := startTerm(ch, m.r.Workspace(ch), append(kube.ToolEnv(), m.r.Env(ch)...), sk, w, h)
 	if err != nil {
 		m.setMsg(2, "terminal: %v", err)
 		return nil
@@ -221,7 +327,15 @@ func (m *model) openTerm(ch *challenge.Challenge) tea.Cmd {
 }
 
 func (m *model) termHelp() {
-	m.setMsg(0, "%s or %s goes back to the list (the shell keeps running) · exit closes it", termKeyHide, termKeyHide2)
+	ctx := ""
+	if m.term.context != "" {
+		ctx = "kubectl → " + m.term.context
+		if m.term.namespace != "" {
+			ctx += " (ns " + m.term.namespace + ")"
+		}
+		ctx += " · "
+	}
+	m.setMsg(0, "%s%s or %s goes back to the list (the shell keeps running) · exit closes it", ctx, termKeyHide, termKeyHide2)
 }
 
 func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -247,6 +361,8 @@ func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case termKeyHint:
 		return m.handleKey(tea.KeyPressMsg{Code: 'h', Text: "h"})
+	case termKeyClean:
+		return m.handleKey(tea.KeyPressMsg{Code: 'c', Text: "c"})
 	case termKeyUp:
 		m.detail.HalfPageUp()
 		return m, nil
@@ -266,9 +382,17 @@ func (m *model) viewTermBody() string {
 	return lipgloss.JoinVertical(lipgloss.Left, desc, pane)
 }
 
+// showReport scrolls the description to the verification/cleanup report that
+// was just appended, so it's visible in the small terminal-mode pane.
+func (m *model) showReport() {
+	if m.termOpen() {
+		m.detail.GotoBottom()
+	}
+}
+
 // termCursor places the real cursor where the shell's cursor is.
 func (m *model) termCursor() *tea.Cursor {
-	if m.term.emu.CursorHidden() {
+	if m.term.emu.CursorHidden() || m.term.scroll > 0 {
 		return nil
 	}
 	pos := m.term.emu.CursorPosition()

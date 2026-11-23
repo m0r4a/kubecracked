@@ -11,7 +11,7 @@ import (
 
 func main() {
 	if err := cli.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, theme.Bad.Render("✗ ")+err.Error())
+		fmt.Fprintln(os.Stderr, theme.Bad.Render(theme.IconFail+" ")+err.Error())
 		os.Exit(1)
 	}
 }

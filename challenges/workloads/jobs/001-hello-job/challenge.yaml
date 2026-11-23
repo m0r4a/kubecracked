@@ -11,7 +11,7 @@ description: |
   The Job must complete. Afterwards, read its logs with `kubectl logs job/hello`.
 hints:
   - "Jobs need `restartPolicy: Never` or `OnFailure` in the Pod template."
-  - "`kubectl create job hello --image=busybox:1.37 -- echo hello` also works."
+  - "`kubectl create job hello --image=busybox:1.37 -- echo 'hello from a job'` also works."
 solution:
   script: |
     kubectl create job hello -n "$KC_NS" --image=busybox:1.37 -- sh -c 'echo "hello from a job"'

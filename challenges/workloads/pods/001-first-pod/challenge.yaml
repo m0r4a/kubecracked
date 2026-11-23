@@ -5,7 +5,7 @@ resource: pods
 type: build
 difficulty: 1
 description: |
-  Write a manifest and create a Pod in namespace `kc-pods-001`:
+  Create a Pod in namespace `kc-pods-001`, with a manifest or with `kubectl run`:
 
   - name: `web`
   - image: `nginx:1.27-alpine`
@@ -14,8 +14,8 @@ description: |
 
   The Pod must reach the **Running** phase.
 hints:
-  - "`kubectl apply -f solution.yaml -n kc-pods-001` (or put `namespace:` in the metadata)."
-  - "Labels go under `metadata.labels`, ports under `spec.containers[].ports[].containerPort`."
+  - "Without a manifest: `kubectl run web -n kc-pods-001 --image=...`. With one: `kubectl apply -f pod.yaml -n kc-pods-001`."
+  - "`kubectl run` takes `--labels=app=web` and `--port=80`. In YAML: `metadata.labels` and `spec.containers[].ports[].containerPort`."
 solution:
   manifests: |
     apiVersion: v1

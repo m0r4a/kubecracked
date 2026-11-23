@@ -43,7 +43,8 @@ Defines the YAML schema as Go structs. Field names map 1:1 to YAML keys through 
 ### `markdown.go`
 
 `Challenge.Markdown(hints, solution)` builds the markdown shown in the TUI detail pane and by `kc show`: title,
-meta line, description, the first N hints, and optionally the solution.
+meta line, description, the first N hints, and optionally the solution. `BodyMarkdown` is the same without the title
+and meta line; the TUI's terminal mode uses it under its own one-line header.
 
 ---
 
@@ -114,12 +115,16 @@ The heart of the project, and the piece most worth reading carefully. Full detai
 - Uses `modernc.org/sqlite`, a pure-Go SQLite driver, so the binary needs no CGO. The DB opens with WAL and a busy
   timeout.
 - **Schema** (created with `CREATE TABLE IF NOT EXISTS` on every open): `attempts` (one row per verification) and
-  `progress` (one row per challenge with started/completed/cleaned timestamps, hints, solution flag, points).
+  `progress` (one row per challenge with started/completed/cleaned timestamps, hints, solution flag, points) and
+  `state` (key/value; `active` = the challenge in progress).
   Details in [data-and-config.md](data-and-config.md).
 - **`RecordAttempt(id, passed, failed, total, points)`** inserts the attempt. If it passed and the challenge wasn't
   done, it sets `completed_at` and stores the result of the `points` callback, which receives the current
   `Progress` (hints, solution flag). It returns `true` exactly once: when this attempt completed the challenge.
 - **`MarkCleaned`** awards the cleanup bonus once, and only after completion.
+- **`Active` / `SetActive` / `ClearActive`**: the one challenge in progress (`state` table). The runner sets it in
+  `Start` and clears it in `Reset` and on a passing `Verify`; the TUI's `s` and `kc start` (`giveUpActive`, with
+  `--give-up`) refuse to start another one until the user gives up on it, which resets it.
 - **`Stats()`** aggregates totals, per-day completion counts (for the heatmap) and streaks. `streaks()` counts the
   current streak (ending today or yesterday) and the best one.
 
@@ -136,16 +141,24 @@ Glues catalog + kube + store + engine. Read this right after the engine.
   created with `kubectl apply` (idempotent, so starting twice is fine) and labelled `kubecracked.dev/challenge=<id>`.
 - **`writeWorkspace`** always rewrites `README.md`, but **never overwrites** existing starter files, so the user's
   work survives a restart.
-- **`MainFile`** picks what the TUI's `e` key opens: `solution.yaml`, `answer.txt` or `values.yaml` if declared,
-  else the first starter file (sorted by name), else `solution.yaml`.
+- **`HasMainFile`** / **`MainFile`**: whether the challenge has a file that is part of the solution (any `files:`
+  entry, or a `file` check on `solution.yaml`), and which one the TUI's `e` key opens (`solution.yaml`,
+  `answer.txt` or `values.yaml` if declared, else the first starter file by name, else `solution.yaml`). Without
+  one, `e` is hidden from the key bar and the guide.
 - **`solutionHeader`** / **`answerHeader`**: the instructions written at the top of a generated `solution.yaml` or an
-  empty `answer.txt`. `commandDriven(ch)` (imperative, helm, rollback, cleanup) switches the wording to "solve it
-  with commands".
-- **`Steps(ch)`** returns the "How to solve" guide (key + text) shown in the TUI detail pane and by `kc start`.
+  empty `answer.txt`. `solution.yaml` is only generated when a `file` check reads it (`checksSolutionFile`).
+  Cluster-only challenges get no generated file: the user names their own (`kubectl run ... -o yaml > pod.yaml`).
+- **`Steps(ch)`** returns the "How to solve" guide (key + text) shown in the TUI detail pane and by `kc start`. It's
+  derived, not configured: with a main file, `e` is part of it (first for starter files and a checked
+  `solution.yaml`, second for `answer.txt`); otherwise the guide is just `t` (shell, with a `--dry-run -o yaml`
+  tip for building) and `v`. To make a manifest mandatory, add a `file` check on `solution.yaml`, never a flag: it
+  changes the guide and is actually verified.
 - **`Reset`** follows the documented order and collects errors with `errors.Join` instead of stopping at the first.
 - **`ApplySolution`** applies `solution.manifests` and runs `solution.script` (self-tests only).
 - **`Points` / `CleanupBonus`** hold the scoring rules (see [data-and-config.md](data-and-config.md#scoring)).
-- **`Verify`** = engine verify + `store.RecordAttempt`. **`VerifyCleanup`** = engine cleanup verify + `MarkCleaned`.
+- **`Verify`** = engine verify + `store.RecordAttempt`. On failure, `applyTip` adds `VerifyResult.Tip` when objects
+  are "not found" but a top-level `.yaml`/`.yml` in the workspace has a `kind:` line (written, never applied); the
+  CLI and the TUI print it. **`VerifyCleanup`** = engine cleanup verify + `MarkCleaned`.
 - **`SelfTest`**: reset → start → apply solution → verify with long timeouts → reset → check the cleanup really
   cleaned. In `negative` mode it skips the solution and verifies once with `NoWait`.
 
@@ -192,6 +205,8 @@ Glues catalog + kube + store + engine. Read this right after the engine.
 
 - **`theme.go`**: the palette (violet/indigo/lavender, green and pink for pass/fail) and reusable styles. `Difficulty(d)`
   draws the 10-cell bar, `Bar` a progress bar, `Heat(n)` one cell of the activity heatmap.
+- **`icons.go`**: every icon kc prints, as Nerd Font glyphs (`IconPass`, `IconFail`, `IconLocked`, `IconLogo`…). Use
+  these constants instead of literal symbols or emoji; add new ones here, written as `\uXXXX` escapes.
 - **`markdown.go`**: a glamour style derived from Dracula with the accents moved to violet/indigo, and
   `Markdown(md, width)` to render.
 
@@ -240,7 +255,8 @@ Covered in detail in [tui.md](tui.md). The files:
 
 - **`tui.go`** (~1,200 lines): the model, `Update`, key handling, async commands, all the `view*` functions and the
   help text.
-- **`term.go`** (+ `term_unix.go`/`term_other.go`): the embedded shell behind `t` (PTY + terminal emulator).
+- **`term.go`** (+ `term_unix.go`/`term_other.go`): the embedded shell behind `t` (PTY + terminal emulator,
+  scrollback). **`term_shell.go`**: starts the user's shell so it uses kc's kubeconfig and context.
 - **`stats.go`**: `RenderStats`, the progress dashboard. It's a plain function returning a string, so `kc stats`
   reuses it outside the TUI.
 

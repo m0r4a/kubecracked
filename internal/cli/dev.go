@@ -113,18 +113,18 @@ func devCmd(app **App) *cobra.Command {
 					switch {
 					case err != nil:
 						failed = append(failed, ch.ID)
-						lipgloss.Printf("%s %-28s %s %s\n", theme.Bad.Render("✗"), ch.ID, dur, err)
+						lipgloss.Printf("%s %-28s %s %s\n", theme.Bad.Render(theme.IconFail), ch.ID, dur, err)
 					case negative && rep.Passed():
 						failed = append(failed, ch.ID)
-						lipgloss.Printf("%s %-28s %s %s\n", theme.Bad.Render("✗"), ch.ID, dur, "passes without doing anything!")
+						lipgloss.Printf("%s %-28s %s %s\n", theme.Bad.Render(theme.IconFail), ch.ID, dur, "passes without doing anything!")
 					case negative:
-						lipgloss.Printf("%s %-28s %s %s\n", theme.Ok.Render("✓"), ch.ID, dur, theme.Dim.Render(fmt.Sprintf("%d/%d checks fail unsolved", rep.Failed(), len(rep.Results))))
+						lipgloss.Printf("%s %-28s %s %s\n", theme.Ok.Render(theme.IconPass), ch.ID, dur, theme.Dim.Render(fmt.Sprintf("%d/%d checks fail unsolved", rep.Failed(), len(rep.Results))))
 					case !rep.Passed():
 						failed = append(failed, ch.ID)
-						lipgloss.Printf("%s %-28s %s\n", theme.Bad.Render("✗"), ch.ID, dur)
+						lipgloss.Printf("%s %-28s %s\n", theme.Bad.Render(theme.IconFail), ch.ID, dur)
 						printReport(rep)
 					default:
-						lipgloss.Printf("%s %-28s %s\n", theme.Ok.Render("✓"), ch.ID, dur)
+						lipgloss.Printf("%s %-28s %s\n", theme.Ok.Render(theme.IconPass), ch.ID, dur)
 					}
 					for _, l := range logs {
 						if strings.HasPrefix(l, "cleanup incomplete") || strings.HasPrefix(l, "post-reset") {

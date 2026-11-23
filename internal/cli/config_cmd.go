@@ -53,7 +53,7 @@ func configCmd(app **App, o *options) *cobra.Command {
 			if err := os.WriteFile(p, []byte(config.Template), 0o644); err != nil {
 				return err
 			}
-			lipgloss.Println(theme.Ok.Render("✓ wrote ") + p)
+			lipgloss.Println(theme.Ok.Render(theme.IconPass+" wrote ") + p)
 			return nil
 		},
 	}
@@ -118,7 +118,7 @@ func configCmd(app **App, o *options) *cobra.Command {
 			if err := config.Set(p, args[0], args[1]); err != nil {
 				return err
 			}
-			lipgloss.Println(theme.Ok.Render("✓ ") + args[0] + " = " + strconv.Quote(args[1]) + theme.Dim.Render("  ("+p+")"))
+			lipgloss.Println(theme.Ok.Render(theme.IconPass+" ") + args[0] + " = " + strconv.Quote(args[1]) + theme.Dim.Render("  ("+p+")"))
 			return nil
 		},
 	}

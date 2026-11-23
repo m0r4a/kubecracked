@@ -13,7 +13,7 @@ description: |
   - runs `sleep 3600`
   - carries the label `tier=debug`
 
-  Bonus learning: look at what `kubectl run probe --image=busybox:1.37 --dry-run=client -o yaml -- sleep 3600` prints.
+  Bonus: look at what `kubectl run probe --image=busybox:1.37 --dry-run=client -o yaml -- sleep 3600` prints.
 hints:
   - "Everything after `--` becomes the container command/args."
   - "`kubectl run` accepts `--labels=key=value`."

@@ -9,7 +9,7 @@ description: |
   Behind `kubectl auth whoami` there's a `SelfSubjectReview` sent to the API server.
 
   Find out **which user** your kubeconfig authenticates as and write the username into `answer.txt`
-  (in `~/kubecracked/workspace/ssr-001`). Also look at your groups. Are you `system:masters`?
+  in your workspace. Also look at your groups. Are you `system:masters`?
 hints:
   - "`kubectl auth whoami`"
   - "`kubectl auth whoami -o jsonpath='{.status.userInfo.username}'`"

@@ -41,9 +41,20 @@ CREATE TABLE progress (
   points          INTEGER NOT NULL DEFAULT 0,   -- frozen at completion
   cleanup_points  INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE state (                   -- small key/value store
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+-- key 'active': the challenge in progress. Set by start; cleared by reset, by a passing
+-- verify and by `kc forget`. Only one at a time: starting another one asks to give up
+-- on it (TUI: press s twice; CLI: `kc start <id> --give-up`), which resets it.
 ```
 
 - Timestamps are stored in UTC and converted to local time when read (`tp()`), so dates in the dashboard are local.
+- `started_at` is never cleared, so "started and not completed" includes challenges the user gave up on; the
+  `state.active` row is what says which one is in progress right now. The UI shows the active one as *in progress*
+  and the other started, unfinished ones as *attempted* (TUI list and filter, `kc list`).
 - Rows in `progress` are created lazily (`ensure`) by the first start, hint, solution view or passing attempt.
 - Every verification adds an `attempts` row, passing or not. `Progress.Attempts` counts them.
 - The schema is applied with `CREATE ... IF NOT EXISTS` on open. There's no migration framework yet; see
@@ -140,5 +151,6 @@ When `context:` (or `--context`) is set:
 - client-go uses it through `ConfigOverrides`.
 - `kube.Kubectl` / `kube.Helm` add `--context` / `--kube-context`.
 - Scripts get `KC_CONTEXT`, and the bash prelude wraps `kubectl`/`helm` to pass it.
-- The TUI's shell (`t`) gets `KUBECONFIG` but **not** the context, so the user's own kubectl uses their current
-  context. This is documented as a known limitation.
+- The TUI's shell (`t`) uses the same kubeconfig **and** context as kc, with the challenge namespace as default (see "The embedded terminal" in
+  [tui.md](tui.md)), even if the user's shell startup files export another `KUBECONFIG`. kc makes kubeconfig paths
+  absolute at startup, because scripts and the shell run in the workspace directory.

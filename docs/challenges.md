@@ -39,7 +39,8 @@ hints:
   - first nudge
   - more specific
 files:                             # starter files written to the workspace (never overwritten).
-                                   # Without files:, kc writes solution.yaml with instructions in a # header.
+                                   # Without files:, kc writes no solution.yaml (only the cluster is checked),
+                                   # unless a `file` check reads solution.yaml: then it gets a # header.
                                    # An empty answer.txt gets a # header; answer checks ignore # lines
   solution.yaml: |
     # broken manifest to fix...

@@ -15,7 +15,7 @@ description: |
   | limits.cpu | 4 |
   | limits.memory | 4Gi |
 
-  Then try `kubectl run x --image=nginx` in that namespace. Why is it rejected?
+  Then try `kubectl run x --image=nginx:1.27-alpine` in that namespace. Why is it rejected?
 hints:
   - "`spec.hard` holds the limits."
   - "Once a quota covers cpu/memory, every Pod must declare those requests/limits."
