@@ -1,0 +1,41 @@
+package tui
+
+const helpText = `# How it works
+
+Every challenge lives in its own **namespace** (` + "`kc-<id>`" + `) on the cluster your kubeconfig points to.
+You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecracked checks the **live state** of the cluster.
+
+1. Pick a challenge and press **s**: kubecracked creates the namespace, applies any broken/starting resources and writes a workspace under ` + "`~/kubecracked/workspace/<id>`" + `.
+2. Follow the **How to solve** box in the detail pane. Usually **t** opens a shell in the workspace below the description (` + "`$KC_NS`" + ` holds the namespace) where you create what the challenge asks with kubectl/helm: only the live cluster is checked, so whether you write manifests (and how you name them) is up to you. When the challenge gives you a file to fill in (` + "`answer.txt`" + ` or a starter file), **e** opens it. Inside the shell: **alt+v** verifies, **alt+h** reveals a hint, **alt+l** checks your cleanup, **alt+↑/↓** resize the description, **ctrl+.** or **alt+q** go back to the list (the shell keeps running), ` + "`exit`" + ` closes it.
+3. Apply your work with kubectl/helm, then press **v** to verify. **w** keeps verifying every 5 seconds while you work.
+4. When it passes, clean up after yourself (delete what you created) and press **c**: a verified cleanup earns bonus points. **r** resets everything for you (no bonus).
+
+## Keys
+
+| key | action |
+|---|---|
+| j/k, ↑/↓ | move · **[ ]** jump category · **g/G** top/bottom |
+| J/K, pgup/pgdn | scroll the description |
+| s / enter | start (set up) the challenge · **!** then **s** bypasses a lock |
+| e | open the challenge's file in $EDITOR (only when it has one: answer.txt or a starter file) |
+| t | shell in the workspace, under the description (see above for its keys) |
+| v | verify now · **w** toggle watch mode |
+| h | reveal the next hint (−15% points each) |
+| S | show the reference solution (points drop to 20%) |
+| r | reset: delete namespace + everything the challenge created |
+| c | check that you cleaned up (bonus once completed) |
+| / | search · **f** cycle status (all, todo, in progress, attempted, done) · **F** toggle config filters |
+| tab, 1-3 | switch views · **q** quit |
+
+## Scoring
+
+Points = difficulty × 10, minus 15% per hint (min 40%), or 20% if you looked at the solution. A verified cleanup adds difficulty × 2.
+
+## Configuration
+
+` + "`kc config init`" + ` writes ` + "`~/.config/kubecracked/config.yaml`" + ` where you can set the kubeconfig/context, workspace, editor and **filters**: difficulty range, challenge types, categories, hide completed or hide challenges your cluster can't run.
+
+## CLI
+
+` + "`kc list`, `kc start <id>`, `kc verify <id> --watch`, `kc hint <id>`, `kc reset <id>`, `kc cleaned <id>`, `kc stats`, `kc doctor`" + `
+`

@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/m0r4a/kubecracked/challenges"
@@ -22,14 +22,14 @@ import (
 // App bundles everything a command needs. The Kubernetes client is created
 // lazily so offline commands (list, show, stats, lint) work without a cluster.
 type App struct {
-	Config  config.Config
+	Config config.Config
 	// KindName is the managed kind cluster's name; empty in "existing" mode.
 	KindName string
-	Catalog *challenge.Catalog
-	Store   *store.Store
-	WSRoot  string
-	kube    *kube.Client
-	runner  *runner.Runner
+	Catalog  *challenge.Catalog
+	Store    *store.Store
+	WSRoot   string
+	kube     *kube.Client
+	runner   *runner.Runner
 }
 
 type options struct {
@@ -99,6 +99,7 @@ func newApp(o options) (*App, error) {
 // ErrNoCluster means kc is in kind mode but the managed cluster doesn't exist.
 var ErrNoCluster = errors.New("the kubecracked kind cluster doesn't exist yet")
 
+// Kube returns the cluster client, creating it on first use.
 func (a *App) Kube() (*kube.Client, error) {
 	if a.kube == nil {
 		if a.KindName != "" {
@@ -130,6 +131,7 @@ func (a *App) checkKind() error {
 	return nil
 }
 
+// Runner returns the challenge runner, creating it on first use.
 func (a *App) Runner() (*runner.Runner, error) {
 	if a.runner == nil {
 		k, err := a.Kube()
@@ -141,6 +143,8 @@ func (a *App) Runner() (*runner.Runner, error) {
 	return a.runner, nil
 }
 
+// Challenge returns the challenge with the given id, or an error that
+// suggests kc list.
 func (a *App) Challenge(id string) (*challenge.Challenge, error) {
 	ch, ok := a.Catalog.Get(id)
 	if !ok {

@@ -32,8 +32,8 @@ func RenderStats(cat *challenge.Catalog, prog map[string]store.Progress, st stor
 	cards := lipgloss.JoinHorizontal(lipgloss.Top,
 		card("completed", fmt.Sprintf("%d/%d  %d%%", st.Completed, total, pct)), " ",
 		card("points", fmt.Sprintf("%d / %d", st.Points, maxPts)), " ",
-		card("streak", fmt.Sprintf("%d days", st.Streak)), " ",
-		card("best streak", fmt.Sprintf("%d days", st.BestStreak)), " ",
+		card("streak", plural(st.Streak, "day")), " ",
+		card("best streak", plural(st.BestStreak, "day")), " ",
 		card("attempts", fmt.Sprint(st.Attempts)),
 	)
 
@@ -77,8 +77,8 @@ func RenderStats(cat *challenge.Catalog, prog map[string]store.Progress, st stor
 	var top, bottom strings.Builder
 	for d := 1; d <= 10; d++ {
 		a := byDiff[d]
-		top.WriteString(fmt.Sprintf("%7s", fmt.Sprintf("%d/%d", a.done, a.total)))
-		bottom.WriteString(fmt.Sprintf("%7s", fmt.Sprintf("lv%d", d)))
+		fmt.Fprintf(&top, "%7s", fmt.Sprintf("%d/%d", a.done, a.total))
+		fmt.Fprintf(&bottom, "%7s", fmt.Sprintf("lv%d", d))
 	}
 	b.WriteString(theme.Soft.Render(top.String()) + "\n" + theme.Dim.Render(bottom.String()) + "\n\n")
 
@@ -115,7 +115,7 @@ func RenderStats(cat *challenge.Catalog, prog map[string]store.Progress, st stor
 	// Completion history.
 	section("Completed")
 	if len(st.Recent) == 0 {
-		b.WriteString(theme.Dim.Render("  nothing yet — pick a challenge and press s to start") + "\n")
+		b.WriteString(theme.Dim.Render("  nothing yet, pick a challenge and press s to start") + "\n")
 	}
 	for _, p := range st.Recent {
 		ch, ok := cat.Get(p.ChallengeID)
@@ -125,7 +125,7 @@ func RenderStats(cat *challenge.Catalog, prog map[string]store.Progress, st stor
 		}
 		extra := ""
 		if p.HintsUsed > 0 {
-			extra += fmt.Sprintf(" %d hint(s)", p.HintsUsed)
+			extra += " " + plural(p.HintsUsed, "hint")
 		}
 		if p.SolutionViewed {
 			extra += " solution"
@@ -136,7 +136,7 @@ func RenderStats(cat *challenge.Catalog, prog map[string]store.Progress, st stor
 		pts := fmt.Sprintf("+%d", p.Points+p.CleanupPoints)
 		line := fmt.Sprintf("  %s  %-24s %-6s %s", theme.Soft.Render(p.CompletedAt.Format("2006-01-02 15:04")),
 			p.ChallengeID, theme.Ok.Render(pts), truncate(title, max(10, width-60)))
-		b.WriteString(line + theme.Dim.Render(fmt.Sprintf("  %d attempts%s", p.Attempts, extra)) + "\n")
+		b.WriteString(line + theme.Dim.Render("  "+plural(p.Attempts, "attempt")+extra) + "\n")
 	}
 	return b.String()
 }

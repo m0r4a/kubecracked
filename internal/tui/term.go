@@ -266,6 +266,12 @@ func (m *model) descHeight() int {
 	if h == 0 {
 		h = min(m.termBodyHeight()*2/5, m.detail.TotalLineCount()+2)
 	}
+	return m.clampDescHeight(h)
+}
+
+// clampDescHeight keeps the description pane between 4 rows and the screen
+// height minus room for the shell.
+func (m *model) clampDescHeight(h int) int {
 	return min(max(h, 4), m.termBodyHeight()-5)
 }
 
@@ -317,7 +323,7 @@ func (m *model) openTerm(ch *challenge.Challenge) tea.Cmd {
 	sk := currentShellKube(resolved, ch.NS())
 	t, err := startTerm(ch, m.r.Workspace(ch), append(kube.ToolEnv(), m.r.Env(ch)...), sk, w, h)
 	if err != nil {
-		m.setMsg(2, "terminal: %v", err)
+		m.setMsg(msgError, "terminal: %v", err)
 		return nil
 	}
 	m.term, m.termShown = t, true
@@ -335,7 +341,7 @@ func (m *model) termHelp() {
 		}
 		ctx += " · "
 	}
-	m.setMsg(0, "%s%s or %s goes back to the list (the shell keeps running) · exit closes it", ctx, termKeyHide, termKeyHide2)
+	m.setMsg(msgInfo, "%s%s or %s goes back to the list (the shell keeps running) · exit closes it", ctx, termKeyHide, termKeyHide2)
 }
 
 func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -345,13 +351,12 @@ func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if msg.String() == termKeyShrink {
 			d = -2
 		}
-		m.termDescH = m.descHeight() + d
-		m.termDescH = m.descHeight() // clamp
+		m.termDescH = m.clampDescHeight(m.descHeight() + d)
 		m.layout()
 		return m, nil
 	case termKeyHide, termKeyHide2:
 		m.termShown = false
-		m.setMsg(0, "terminal hidden · t brings it back")
+		m.setMsg(msgInfo, "terminal hidden · t brings it back")
 		m.layout()
 		return m, nil
 	case termKeyVerify:

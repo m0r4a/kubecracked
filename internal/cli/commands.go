@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
@@ -25,6 +26,7 @@ import (
 
 var version = "dev"
 
+// Execute runs the kc command line.
 func Execute() error {
 	var o options
 	var app *App
@@ -35,12 +37,12 @@ func Execute() error {
 	}
 
 	root := &cobra.Command{
-		Use:           "kc",
-		Short:         "kubecracked — learn Kubernetes by doing",
-		Long:          "kubecracked: hands-on Kubernetes challenges verified against your real cluster.\nRun without arguments to open the TUI.",
-		Version:       version,
-		SilenceUsage:  true,
-		SilenceErrors: true,
+		Use:               "kc",
+		Short:             "Learn Kubernetes by doing",
+		Long:              "kubecracked, hands-on Kubernetes challenges verified against your real cluster.\nRun without arguments to open the TUI.",
+		Version:           version,
+		SilenceUsage:      true,
+		SilenceErrors:     true,
 		PersistentPreRunE: load,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r, err := app.Runner()
@@ -195,7 +197,7 @@ func Execute() error {
 				case "v":
 					text = "kc verify " + ch.ID + "   (--watch to keep verifying)"
 				case "e":
-					text = "$EDITOR " + filepath.Base(r.MainFile(ch)) + " — " + text
+					text = "$EDITOR " + filepath.Base(r.MainFile(ch)) + ", " + text
 				}
 				lipgloss.Println("  " + theme.Soft.Render(theme.IconItem+" ") + text)
 			}
@@ -452,7 +454,7 @@ func Execute() error {
 		},
 	}
 
-	start.Flags().BoolVar(&giveUp, "give-up", false, "give up on the challenge in progress (reset it) and start this one")
+	start.Flags().BoolVar(&giveUp, "give-up", false, "reset the challenge in progress (even this one) before starting")
 
 	root.AddCommand(configCmd(&app, &o), clusterCmd(&app), list, show, start, verifyCmd, hint, solution, reset, cleaned, path, forget, stats, doctor, lint, devCmd(&app))
 	return root.Execute()
@@ -470,16 +472,21 @@ func statusIcon(p store.Progress, active bool) string {
 	return theme.Dim.Render(theme.IconNew)
 }
 
-// giveUpActive enforces one challenge in progress at a time: another active
-// challenge blocks ch unless giveUp, which resets it first (its attempts and
-// progress stay; only the cluster objects go).
+// giveUpActive enforces one challenge in progress at a time. If a challenge
+// is active, starting ch needs giveUp, which resets the active one first.
+// That includes ch itself: running its setup again over the user's work
+// would silently undo their fixes. Attempts and progress are kept; only the
+// cluster objects go.
 func giveUpActive(ctx context.Context, r *runner.Runner, ch *challenge.Challenge, giveUp bool) error {
 	active, err := r.Store.Active()
-	if err != nil || active == "" || active == ch.ID {
+	if err != nil || active == "" {
 		return err
 	}
 	if !giveUp {
-		return fmt.Errorf("%s is in progress: finish it first, or give up on it (it gets reset) with: kc start %s --give-up", active, ch.ID)
+		if active == ch.ID {
+			return fmt.Errorf("%s is already in progress. To start over (reset and set it up again), run: kc start %s --give-up", ch.ID, ch.ID)
+		}
+		return fmt.Errorf("%s is in progress. Finish it, or give up on it (it gets reset) with: kc start %s --give-up", active, ch.ID)
 	}
 	prev, ok := r.Catalog.Get(active)
 	if !ok { // no longer in the catalog
@@ -527,8 +534,9 @@ func signalCtx(timeout time.Duration) (context.Context, context.CancelFunc) {
 	return tctx, func() { cancel(); stop() }
 }
 
+// termWidth is the width for rendered markdown: the terminal's, up to 110.
 func termWidth() int {
-	if w, err := lipglossWidth(); err == nil && w > 0 {
+	if w, _, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 0 {
 		return min(w, 110)
 	}
 	return 100

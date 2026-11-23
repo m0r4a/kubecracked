@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
@@ -19,11 +18,6 @@ import (
 	"github.com/m0r4a/kubecracked/internal/store"
 	"github.com/m0r4a/kubecracked/internal/theme"
 )
-
-func lipglossWidth() (int, error) {
-	w, _, err := term.GetSize(os.Stdout.Fd())
-	return w, err
-}
 
 // devCmd holds authoring tools. `kc dev test` applies each reference solution
 // to the cluster and runs the checks, using a throwaway workspace and DB so

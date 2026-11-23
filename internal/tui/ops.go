@@ -1,0 +1,79 @@
+package tui
+
+// Long cluster operations, run in the background as tea.Cmds.
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/m0r4a/kubecracked/internal/challenge"
+	"github.com/m0r4a/kubecracked/internal/verify"
+)
+
+// runOp marks the model busy and runs op in the background. The spinner
+// only ticks while an operation runs.
+func (m *model) runOp(label, id string, op func() tea.Msg) tea.Cmd {
+	m.busy, m.busyID = label, id
+	return tea.Batch(m.spin.Tick, op)
+}
+
+// start sets up ch. If prev is not nil, it resets prev first. prev is the
+// active challenge, which may be ch itself.
+func (m *model) start(ch, prev *challenge.Challenge) tea.Cmd {
+	label := "setting up " + ch.ID
+	if prev != nil {
+		label = "resetting " + prev.ID + ", then setting up " + ch.ID
+	}
+	return m.runOp(label, ch.ID, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		var logs []string
+		log := func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+		if prev != nil {
+			log("resetting %s", prev.ID)
+			if err := m.r.Reset(ctx, prev, false, log); err != nil {
+				return opMsg{op: "start", id: ch.ID, err: fmt.Errorf("resetting %s: %w", prev.ID, err), logs: logs}
+			}
+		}
+		err := m.r.Start(ctx, ch, log)
+		return opMsg{op: "start", id: ch.ID, err: err, logs: logs}
+	})
+}
+
+func (m *model) reset(ch *challenge.Challenge) tea.Cmd {
+	return m.runOp("resetting "+ch.ID, ch.ID, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		var logs []string
+		err := m.r.Reset(ctx, ch, false, func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) })
+		return opMsg{op: "reset", id: ch.ID, err: err, logs: logs}
+	})
+}
+
+// verify checks ch. A silent verification comes from watch mode: it doesn't
+// mark the model busy, and it only reports a pass.
+func (m *model) verify(ch *challenge.Challenge, silent bool) tea.Cmd {
+	op := func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		res, err := m.r.Verify(ctx, ch, verify.Options{NoWait: true})
+		return verifyMsg{id: ch.ID, res: res, err: err, silent: silent}
+	}
+	if silent {
+		m.watchRunning = true
+		return op
+	}
+	return m.runOp("verifying "+ch.ID, ch.ID, op)
+}
+
+func (m *model) cleanCheck(ch *challenge.Challenge) tea.Cmd {
+	return m.runOp("checking cleanup of "+ch.ID, ch.ID, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		rep, awarded, err := m.r.VerifyCleanup(ctx, ch)
+		return cleanMsg{id: ch.ID, rep: rep, awarded: awarded, err: err}
+	})
+}
