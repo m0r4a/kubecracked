@@ -1,0 +1,68 @@
+id: ops-001
+title: The runtime is gone
+category: operations
+resource: nodes
+type: troubleshoot
+difficulty: 4
+requires: [node-access]
+description: |
+  One of your **worker nodes** went `NotReady`, and Pods scheduled on it never start. Nobody touched Kubernetes.
+
+  Find the node, find out why, and get it `Ready` again. The fix must also survive a reboot of the node.
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "`kubectl describe node <node>`: read the message of the `Ready` condition."
+  - "On the node: `systemctl status containerd` and `journalctl -u kubelet -n 50`."
+docs:
+  - title: Troubleshooting clusters
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/
+    summary: Node status, component logs and common failure modes
+  - title: Debugging nodes with crictl
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/
+    summary: Inspect containers, Pods and logs on a node, without the API server
+  - title: Container runtimes
+    url: https://kubernetes.io/docs/setup/production-environment/container-runtimes/
+    summary: What the container runtime does for the kubelet, and the CRI
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$node"
+
+    kc_node "$node" 'systemctl stop containerd'
+
+    for _ in $(seq 1 90); do
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || break
+      sleep 2
+    done
+    [ "$ready" != "True" ] || { echo "$node is still Ready after 3 minutes"; exit 1; }
+solution:
+  notes: |
+    The kubelet reports `container runtime is down`: containerd is stopped. Starting it is enough; it was still
+    enabled, so it also comes back after a reboot.
+  script: |
+    node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+    kc_node "$node" 'systemctl enable --now containerd'
+    kubectl wait --for=condition=Ready node/"$node" --timeout=180s
+checks:
+  - name: the node is Ready
+    type: script
+    timeout: 240s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || { echo "$node is not Ready yet"; exit 1; }
+  - name: containerd runs and starts on boot
+    type: script
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      kc_node "$node" 'systemctl is-active containerd && systemctl is-enabled containerd' > /dev/null ||
+        { echo "containerd is not active and enabled on $node"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'systemctl enable --now containerd'
+    done

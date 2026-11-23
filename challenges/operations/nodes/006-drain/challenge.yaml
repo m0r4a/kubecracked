@@ -1,0 +1,107 @@
+id: ops-007
+title: Maintenance window
+category: operations
+resource: nodes
+resources: [poddisruptionbudgets, deployments]
+type: imperative
+difficulty: 4
+requires: [node-access]
+description: |
+  The worker labeled `kubecracked.dev/maintenance=ops-007` needs a kernel update. Prepare it:
+
+  - no new Pods may be scheduled on it
+  - every Pod running on it must be moved elsewhere, **except** the ones managed by DaemonSets
+  - Deployment `web` in `kc-ops-007` (3 replicas, protected by a PodDisruptionBudget) must stay available
+
+  Leave the node in that state: the "kernel team" takes over from there.
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "`kubectl drain` cordons the node and evicts its Pods, respecting PodDisruptionBudgets."
+  - "`kubectl drain <node> --ignore-daemonsets --delete-emptydir-data`. Find the node with `kubectl get nodes -l kubecracked.dev/maintenance`."
+docs:
+  - title: Safely drain a node
+    url: https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
+    summary: Cordon, drain and how PodDisruptionBudgets are respected
+    explain: nodes.spec.unschedulable
+  - title: kubectl drain
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/
+    summary: Flags for DaemonSets, emptyDir data and timeouts
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$node"
+
+    kubectl label node "$node" kubecracked.dev/maintenance=ops-007 --overwrite
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels: {app: web}
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: web-pdb
+    spec:
+      minAvailable: 2
+      selector:
+        matchLabels: {app: web}
+    YAML
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=180s
+solution:
+  script: |
+    node=$(kubectl get nodes -l kubecracked.dev/maintenance=ops-007 -o jsonpath='{.items[0].metadata.name}')
+    kubectl drain "$node" --ignore-daemonsets --delete-emptydir-data --timeout=240s
+checks:
+  - name: the node is cordoned
+    resource: nodes
+    selector: kubecracked.dev/maintenance=ops-007
+    namespace: ""
+    count:
+      equals: 1
+    assert:
+      - path: .spec.unschedulable
+        equals: true
+        message: the node still accepts new Pods
+  - name: only DaemonSet Pods are left on the node
+    type: script
+    timeout: 120s
+    run: |
+      node=$(kubectl get nodes -l kubecracked.dev/maintenance=ops-007 -o jsonpath='{.items[0].metadata.name}')
+      left=$(kubectl get pods -A --field-selector spec.nodeName="$node" \
+        -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.metadata.ownerReferences[0].kind}{"\n"}{end}' |
+        grep -v ' DaemonSet$' || true)
+      [ -z "$left" ] || { echo "still on $node: $(echo $left | cut -c1-120)"; exit 1; }
+  - name: web stays available
+    resource: deployments
+    objName: web
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 3
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -l kubecracked.dev/maintenance=ops-007 -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl uncordon "$n"
+      kubectl label node "$n" kubecracked.dev/maintenance-
+    done

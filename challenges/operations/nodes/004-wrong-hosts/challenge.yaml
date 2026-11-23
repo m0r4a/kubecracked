@@ -1,0 +1,66 @@
+id: ops-004
+title: The kubelet can't find the API server
+category: operations
+resource: nodes
+type: troubleshoot
+difficulty: 5
+requires: [node-access]
+description: |
+  One worker went `NotReady` after someone edited "a network file" on it. The kubelet is running, but its log is
+  full of connection errors.
+
+  Find out where the kubelet is trying to connect, why it gets the wrong address, and fix the node so it's
+  `Ready` again.
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "The kubelet's API server address is in `/etc/kubernetes/kubelet.conf`. Does that name resolve to the right IP on the node (`getent hosts <name>`)?"
+  - "`/etc/hosts` wins over DNS. On kind it's a bind mount, so `sed -i` fails: edit it in place, e.g. `grep -v ... /etc/hosts > /tmp/h && cat /tmp/h > /etc/hosts`."
+docs:
+  - title: Troubleshooting clusters
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/
+    summary: Node status, component logs and common failure modes
+  - title: Kubelet authentication and kubeconfig
+    url: https://kubernetes.io/docs/reference/access-authn-authz/kubelet-tls-bootstrapping/
+    summary: How the kubelet gets its kubeconfig and talks to the API server
+  - title: Troubleshooting kubeadm
+    url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/troubleshooting-kubeadm/
+    summary: Typical failures of kubeadm clusters and where to look
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$node"
+
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+
+    kc_node "$node" "printf '10.255.255.1 %s\n' $cp >> /etc/hosts && systemctl restart kubelet"
+
+    for _ in $(seq 1 90); do
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || break
+      sleep 2
+    done
+    [ "$ready" != "True" ] || { echo "$node is still Ready after 3 minutes"; exit 1; }
+solution:
+  notes: |
+    `/etc/kubernetes/kubelet.conf` points at `https://<control plane>:6443`, and a line in `/etc/hosts` maps that
+    name to `10.255.255.1`. Remove it; the kubelet reconnects on its own.
+  script: |
+    node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+    kc_node "$node" "grep -v '^10.255.255.1 ' /etc/hosts > /tmp/hosts.kc && cat /tmp/hosts.kc > /etc/hosts"
+    kubectl wait --for=condition=Ready node/"$node" --timeout=180s
+checks:
+  - name: the node is Ready
+    type: script
+    timeout: 240s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || { echo "$node is not Ready yet"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" "if grep -q '^10.255.255.1 ' /etc/hosts; then grep -v '^10.255.255.1 ' /etc/hosts > /tmp/hosts.kc && cat /tmp/hosts.kc > /etc/hosts && systemctl restart kubelet; fi"
+    done

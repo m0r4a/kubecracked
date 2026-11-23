@@ -1,0 +1,75 @@
+id: ops-003
+title: The kubelet can't find its config
+category: operations
+resource: nodes
+type: troubleshoot
+difficulty: 5
+requires: [node-access]
+description: |
+  Someone "cleaned up" the kubelet settings on one worker. Since then the node is `NotReady` and the kubelet
+  restarts every second.
+
+  Find out what the kubelet complains about and fix the node so it's `Ready` again. The kubelet must keep using
+  its usual configuration file, `/var/lib/kubelet/config.yaml`.
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "`journalctl -u kubelet -n 30` on the node shows why it exits."
+  - "`systemctl cat kubelet` lists every file that adds flags, including an environment file under `/etc/default`."
+docs:
+  - title: Set kubelet parameters via a configuration file
+    url: https://kubernetes.io/docs/tasks/administer-cluster/kubelet-config-file/
+    summary: Where the kubelet reads its configuration, and how drop-ins and flags combine
+  - title: kubelet
+    url: https://kubernetes.io/docs/reference/command-line-tools-reference/kubelet/
+    summary: Every kubelet flag, including --config
+  - title: Troubleshooting kubeadm
+    url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/troubleshooting-kubeadm/
+    summary: Typical failures of kubeadm clusters and where to look
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$node"
+
+    kc_node "$node" '
+      [ -f /etc/default/kubelet.kc-orig ] || cp /etc/default/kubelet /etc/default/kubelet.kc-orig
+      echo "KUBELET_EXTRA_ARGS=--runtime-cgroups=/system.slice/containerd.service --config=/var/lib/kubelet/kubelet-config.yaml" > /etc/default/kubelet
+      systemctl restart kubelet'
+
+    for _ in $(seq 1 90); do
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || break
+      sleep 2
+    done
+    [ "$ready" != "True" ] || { echo "$node is still Ready after 3 minutes"; exit 1; }
+solution:
+  notes: |
+    `journalctl -u kubelet` says `failed to load kubelet config file ... /var/lib/kubelet/kubelet-config.yaml`.
+    `/etc/default/kubelet` adds a second `--config` flag that wins over the one from the kubeadm drop-in. Remove it.
+  script: |
+    node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+    kc_node "$node" 'sed -i "s# --config=[^ ]*##" /etc/default/kubelet && systemctl restart kubelet'
+    kubectl wait --for=condition=Ready node/"$node" --timeout=180s
+checks:
+  - name: the node is Ready
+    type: script
+    timeout: 240s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || { echo "$node is not Ready yet"; exit 1; }
+  - name: the kubelet uses /var/lib/kubelet/config.yaml
+    type: script
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      kc_node "$node" 'systemctl is-active kubelet' > /dev/null || { echo "the kubelet is not running on $node"; exit 1; }
+      # When a flag is repeated, the last one wins.
+      last=$(kc_node "$node" 'tr "\0" "\n" < /proc/$(systemctl show -p MainPID --value kubelet)/cmdline' | grep '^--config=' | tail -1)
+      [ "$last" = "--config=/var/lib/kubelet/config.yaml" ] || { echo "the kubelet on $node runs with ${last:-no --config}"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'if [ -f /etc/default/kubelet.kc-orig ]; then cat /etc/default/kubelet.kc-orig > /etc/default/kubelet && rm -f /etc/default/kubelet.kc-orig && systemctl restart kubelet; fi'
+    done

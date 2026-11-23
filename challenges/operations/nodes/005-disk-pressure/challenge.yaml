@@ -1,0 +1,70 @@
+id: ops-006
+title: Disk pressure on an empty disk
+category: operations
+resource: nodes
+resources: [pods]
+type: troubleshoot
+difficulty: 5
+requires: [node-access]
+description: |
+  One worker reports `DiskPressure`, is tainted, and its Pods get evicted. Yet `df -h` on the node shows plenty of
+  free space.
+
+  Someone tuned the kubelet on that node. Fix it so the node no longer reports `DiskPressure`. **Don't delete
+  anything** to free space: the disk isn't the problem.
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "`kubectl describe node`: which eviction signal does the DiskPressure message mention?"
+  - "Eviction thresholds live under `evictionHard` in `/var/lib/kubelet/config.yaml`. Compare that node with a healthy one, fix it and restart the kubelet."
+docs:
+  - title: Node-pressure eviction
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+    summary: Eviction signals, thresholds and the conditions they set
+  - title: Set kubelet parameters via a configuration file
+    url: https://kubernetes.io/docs/tasks/administer-cluster/kubelet-config-file/
+    summary: Where the kubelet reads its configuration, and how drop-ins and flags combine
+  - title: "Nodes: node status"
+    url: https://kubernetes.io/docs/concepts/architecture/nodes/#node-status
+    summary: Conditions such as Ready and DiskPressure, and what sets them
+    explain: nodes.status.conditions
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$node"
+
+    kc_node "$node" '
+      c=/var/lib/kubelet/config.yaml
+      [ -f $c.kc-orig ] || cp $c $c.kc-orig
+      sed -i "s#imagefs.available: .*#imagefs.available: 99%#" $c
+      systemctl restart kubelet'
+    kubectl wait --for=condition=DiskPressure node/"$node" --timeout=180s
+solution:
+  notes: |
+    `evictionHard.imagefs.available: 99%` means "evict when less than 99% of the image filesystem is free": always.
+    kind ships with every disk threshold at `0%` (the disk is your laptop's); restore that and restart the kubelet.
+  script: |
+    node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+    kc_node "$node" 'sed -i "s#imagefs.available: .*#imagefs.available: 0%#" /var/lib/kubelet/config.yaml && systemctl restart kubelet'
+checks:
+  - name: the node no longer reports DiskPressure
+    type: script
+    timeout: 180s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      p=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="DiskPressure")].status}')
+      [ "$p" = "False" ] || { echo "$node still reports DiskPressure"; exit 1; }
+  - name: the node is Ready
+    type: script
+    timeout: 240s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || { echo "$node is not Ready yet"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'if [ -f /var/lib/kubelet/config.yaml.kc-orig ]; then cat /var/lib/kubelet/config.yaml.kc-orig > /var/lib/kubelet/config.yaml && rm -f /var/lib/kubelet/config.yaml.kc-orig && systemctl restart kubelet; fi'
+    done

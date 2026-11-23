@@ -1,0 +1,88 @@
+id: ops-005
+title: Pending, with no events at all
+category: operations
+resource: pods
+resources: [nodes]
+type: troubleshoot
+difficulty: 6
+requires: [node-access]
+description: |
+  Deployment `web` in `kc-ops-005` has 2 replicas, and both Pods have been `Pending` since they were created.
+  `kubectl describe pod` shows **no events**: not even a scheduling failure.
+
+  Find the cause and fix it so `web` becomes **available**. Don't change the Deployment.
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "No scheduling events means nobody is scheduling. Look at the control plane Pods in `kube-system`."
+  - "The control plane runs as static Pods: their manifests are in `/etc/kubernetes/manifests` on the control plane node, and the kubelet restarts them when a file changes."
+docs:
+  - title: Create static Pods
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/
+    summary: Pods the kubelet runs from manifest files, like the control plane
+  - title: kube-scheduler
+    url: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-scheduler/
+    summary: The scheduler's flags, including --kubeconfig
+  - title: Debugging nodes with crictl
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/
+    summary: Inspect containers, Pods and logs on a node, without the API server
+setup:
+  script: |
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+
+    kc_node "$cp" '
+      m=/etc/kubernetes/manifests/kube-scheduler.yaml
+      [ -f /etc/kubernetes/kube-scheduler.yaml.kc-orig ] || cp $m /etc/kubernetes/kube-scheduler.yaml.kc-orig
+      sed -i "s#--kubeconfig=/etc/kubernetes/scheduler.conf\$#--kubeconfig=/etc/kubernetes/scheduler.conff#" $m'
+    # Give the kubelet time to restart the scheduler with the broken flag.
+    sleep 30
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    YAML
+solution:
+  notes: |
+    The kube-scheduler Pod crash loops: its manifest points `--kubeconfig` at `/etc/kubernetes/scheduler.conff`, a
+    file that doesn't exist (`crictl logs` or `kubectl logs -n kube-system kube-scheduler-...` say so). Fix the
+    path in the manifest; the kubelet recreates the Pod, and the scheduler places the waiting Pods.
+  script: |
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    kc_node "$cp" 'sed -i "s#scheduler.conff#scheduler.conf#" /etc/kubernetes/manifests/kube-scheduler.yaml'
+checks:
+  - name: web is available
+    resource: deployments
+    objName: web
+    timeout: 240s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+        message: web doesn't have 2 available replicas yet
+  - name: the scheduler is Ready
+    resource: pods
+    namespace: kube-system
+    selector: component=kube-scheduler
+    timeout: 120s
+    assert:
+      - path: '.status.conditions[?(@.type=="Ready")].status'
+        equals: "True"
+        message: the kube-scheduler Pod is not Ready
+cleanup:
+  script: |
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    kc_node "$cp" 'if [ -f /etc/kubernetes/kube-scheduler.yaml.kc-orig ]; then cat /etc/kubernetes/kube-scheduler.yaml.kc-orig > /etc/kubernetes/manifests/kube-scheduler.yaml && rm -f /etc/kubernetes/kube-scheduler.yaml.kc-orig; fi'
+    kubectl wait pod -n kube-system -l component=kube-scheduler --for=condition=Ready --timeout=180s

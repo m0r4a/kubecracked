@@ -1,0 +1,70 @@
+id: ops-002
+title: It never came back after the reboot
+category: operations
+resource: nodes
+type: troubleshoot
+difficulty: 3
+requires: [node-access]
+description: |
+  A worker was rebooted for patching last night and has been `NotReady` since. The node itself is up and you
+  can log in to it.
+
+  Get it `Ready` again, in a way that also survives the **next** reboot.
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "`kubectl describe node <node>`: `Kubelet stopped posting node status`. Is the kubelet running on the node?"
+  - "`systemctl status kubelet`. A service that is `disabled` doesn't start on boot: `systemctl enable --now kubelet`."
+docs:
+  - title: Troubleshooting clusters
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/
+    summary: Node status, component logs and common failure modes
+  - title: "Nodes: node status"
+    url: https://kubernetes.io/docs/concepts/architecture/nodes/#node-status
+    summary: Conditions such as Ready and DiskPressure, and what sets them
+    explain: nodes.status.conditions
+  - title: Troubleshooting kubeadm
+    url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/troubleshooting-kubeadm/
+    summary: Typical failures of kubeadm clusters and where to look
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$node"
+
+    kc_node "$node" 'systemctl disable --now kubelet'
+
+    for _ in $(seq 1 90); do
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || break
+      sleep 2
+    done
+    [ "$ready" != "True" ] || { echo "$node is still Ready after 3 minutes"; exit 1; }
+solution:
+  notes: |
+    The kubelet is stopped and disabled, so it didn't start on boot. `systemctl enable --now` starts it and makes it
+    start on every boot.
+  script: |
+    node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+    kc_node "$node" 'systemctl enable --now kubelet'
+    kubectl wait --for=condition=Ready node/"$node" --timeout=180s
+checks:
+  - name: the node is Ready
+    type: script
+    timeout: 240s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || { echo "$node is not Ready yet"; exit 1; }
+  - name: the kubelet runs and starts on boot
+    type: script
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      kc_node "$node" 'systemctl is-enabled kubelet' > /dev/null || { echo "the kubelet won't start on the next boot of $node"; exit 1; }
+      kc_node "$node" 'systemctl is-active kubelet' > /dev/null || { echo "the kubelet is not running on $node"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'systemctl enable --now kubelet'
+    done
