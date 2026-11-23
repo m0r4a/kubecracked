@@ -34,6 +34,7 @@ type Report struct {
 	Duration    time.Duration
 }
 
+// Passed reports whether every check passed. An empty report never passes.
 func (r Report) Passed() bool {
 	if len(r.Results) == 0 {
 		return false
@@ -46,6 +47,7 @@ func (r Report) Passed() bool {
 	return true
 }
 
+// Failed returns the number of failed checks.
 func (r Report) Failed() int {
 	n := 0
 	for _, c := range r.Results {
@@ -56,6 +58,7 @@ func (r Report) Failed() int {
 	return n
 }
 
+// Options tune how Verify runs the checks.
 type Options struct {
 	// MinTimeout raises every check's timeout to at least this value; checks
 	// are retried until they pass or time out.
@@ -65,10 +68,10 @@ type Options struct {
 	NoWait bool
 	// StopOnFail skips the remaining checks after the first failure.
 	StopOnFail bool
-	// Progress, if set, is called after each check.
-	Progress func(CheckResult)
 }
 
+// Engine runs checks against the cluster K. Workspace returns the directory
+// of a challenge's workspace, where file, answer and script checks run.
 type Engine struct {
 	K         *kube.Client
 	Workspace func(ch *challenge.Challenge) string
@@ -101,6 +104,11 @@ func (e *Engine) VerifyCleanup(ctx context.Context, ch *challenge.Challenge, opt
 		checks = append(checks, challenge.Check{Name: "helm release " + h.Release + " uninstalled", Type: challenge.CheckHelm, Release: h.Release, Namespace: &ns, Absent: true})
 	}
 	checks = append(checks, ch.Cleanup.Checks...)
+	if len(checks) == 0 {
+		// No namespace and no cleanup block: the challenge leaves nothing
+		// behind. Report a pass, since an empty report counts as a failure.
+		return Report{ChallengeID: ch.ID, Results: []CheckResult{{Name: "nothing to clean up", Passed: true}}}
+	}
 	return e.run(ctx, ch, checks, opts)
 }
 
@@ -125,9 +133,6 @@ func (e *Engine) run(ctx context.Context, ch *challenge.Challenge, checks []chal
 			}
 		}
 		rep.Results = append(rep.Results, res)
-		if opts.Progress != nil {
-			opts.Progress(res)
-		}
 		if !res.Passed && opts.StopOnFail {
 			break
 		}
@@ -167,14 +172,6 @@ func (e *Engine) runOne(ctx context.Context, ch *challenge.Challenge, ck challen
 	res.Passed = msg == ""
 	res.Message = msg
 	return res
-}
-
-func (e *Engine) env(ch *challenge.Challenge) []string {
-	return []string{
-		"KC_ID=" + ch.ID,
-		"KC_NS=" + ch.NS(),
-		"KC_WORKSPACE=" + e.Workspace(ch),
-	}
 }
 
 func (e *Engine) checkResource(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
@@ -255,7 +252,7 @@ func (e *Engine) checkResource(ctx context.Context, ch *challenge.Challenge, ck 
 		}
 	}
 	if matchAny {
-		return "none matched — " + firstFail
+		return "none matched: " + firstFail
 	}
 	return ""
 }
@@ -355,6 +352,12 @@ func (e *Engine) checkExec(ctx context.Context, ch *challenge.Challenge, ck chal
 	args = append(args, ck.Command...)
 	r := kube.Kubectl(ctx, "", args...)
 	if ck.Fail {
+		// A "must fail" check only means something if the command ran. If
+		// kubectl itself failed (missing binary, wrong container, API error),
+		// the traffic test never happened.
+		if kubectlFailed(r) {
+			return "could not run the test: " + short(lastLine(r.Output()))
+		}
 		if r.ExitCode == 0 {
 			return fmt.Sprintf("`%s` from %s succeeded, but it should fail", strings.Join(ck.Command, " "), pod)
 		}
@@ -367,6 +370,14 @@ func (e *Engine) checkExec(ctx context.Context, ch *challenge.Challenge, ck chal
 		}
 	}
 	return ""
+}
+
+// kubectlFailed reports whether kubectl exec failed before or instead of
+// running the command. Errors from the command itself (busybox wget writes
+// "wget: ...") come through as "command terminated with exit code N".
+func kubectlFailed(r kube.Result) bool {
+	stderr := strings.TrimSpace(r.Stderr)
+	return r.ExitCode == -1 || strings.HasPrefix(stderr, "error:") || strings.HasPrefix(stderr, "Error from server")
 }
 
 func lastLine(s string) string {
@@ -423,7 +434,7 @@ func (e *Engine) checkHelm(ctx context.Context, ch *challenge.Challenge, ck chal
 }
 
 func (e *Engine) checkScript(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
-	r := kube.Bash(ctx, ck.Run, e.env(ch), e.Workspace(ch))
+	r := kube.Bash(ctx, ck.Run, ch.Env(e.Workspace(ch)), e.Workspace(ch))
 	if r.ExitCode != 0 {
 		out := lastLine(r.Output())
 		if out == "" {

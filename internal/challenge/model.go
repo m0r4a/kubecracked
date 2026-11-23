@@ -22,6 +22,7 @@ const (
 	TypeCleanup      = "cleanup"
 )
 
+// KnownTypes lists every valid challenge type, in display order.
 var KnownTypes = []string{TypeBuild, TypeFix, TypeTroubleshoot, TypeImperative, TypeRBAC, TypeNetwork, TypeRollback, TypeHelm, TypeCleanup}
 
 // Requirements a cluster/host can satisfy.
@@ -33,8 +34,10 @@ const (
 	ReqDefaultStorage = "default-storage"
 )
 
+// KnownRequirements lists every valid value of a challenge's requires field.
 var KnownRequirements = []string{ReqCilium, ReqHelm, ReqMetrics, ReqIngress, ReqDefaultStorage}
 
+// Challenge is one challenge.yaml file.
 type Challenge struct {
 	ID          string            `json:"id"`
 	Title       string            `json:"title"`
@@ -56,8 +59,6 @@ type Challenge struct {
 
 	// Dir is the challenge directory inside the challenges FS.
 	Dir string `json:"-"`
-	// Order is the position of the challenge after sorting.
-	Order int `json:"-"`
 }
 
 // NS returns the challenge namespace ("" when the challenge has none).
@@ -68,8 +69,16 @@ func (c *Challenge) NS() string {
 	return "kc-" + c.ID
 }
 
+// Points is the score for completing the challenge without help.
 func (c *Challenge) Points() int { return c.Difficulty * 10 }
 
+// Env is the environment of the challenge's scripts (setup, solution,
+// cleanup and script checks), which run in workspace.
+func (c *Challenge) Env(workspace string) []string {
+	return []string{"KC_ID=" + c.ID, "KC_NS=" + c.NS(), "KC_WORKSPACE=" + workspace}
+}
+
+// Setup prepares the cluster when a challenge starts.
 type Setup struct {
 	// CreateNamespace defaults to true when the challenge has a namespace.
 	CreateNamespace *bool  `json:"createNamespace,omitempty"`
@@ -80,30 +89,36 @@ type Setup struct {
 	WaitFor []string `json:"waitFor,omitempty"`
 }
 
+// ShouldCreateNamespace reports whether kc creates the challenge namespace.
 func (s Setup) ShouldCreateNamespace() bool {
 	return s.CreateNamespace == nil || *s.CreateNamespace
 }
 
+// Solution is the reference solution, shown by kc solution and applied by kc dev test.
 type Solution struct {
 	Notes     string `json:"notes,omitempty"`
 	Manifests string `json:"manifests,omitempty"`
 	Script    string `json:"script,omitempty"`
 }
 
+// Cleanup lists what a reset deletes besides the challenge namespace, and
+// what kc cleaned checks.
 type Cleanup struct {
-	Namespaces []string     `json:"namespaces,omitempty"`
-	Resources  []ObjectRef  `json:"resources,omitempty"`
-	Helm       []HelmRef    `json:"helm,omitempty"`
-	Script     string       `json:"script,omitempty"`
-	Checks     []Check      `json:"checks,omitempty"`
+	Namespaces []string    `json:"namespaces,omitempty"`
+	Resources  []ObjectRef `json:"resources,omitempty"`
+	Helm       []HelmRef   `json:"helm,omitempty"`
+	Script     string      `json:"script,omitempty"`
+	Checks     []Check     `json:"checks,omitempty"`
 }
 
+// ObjectRef names a Kubernetes object.
 type ObjectRef struct {
 	Resource  string `json:"resource"`
 	Name      string `json:"name"`
 	Namespace string `json:"namespace,omitempty"`
 }
 
+// HelmRef names a Helm release. An empty Namespace means the challenge namespace.
 type HelmRef struct {
 	Release   string `json:"release"`
 	Namespace string `json:"namespace,omitempty"`
@@ -120,6 +135,7 @@ const (
 	CheckAnswer   = "answer"
 )
 
+// KnownChecks lists every valid check type.
 var KnownChecks = []string{CheckResource, CheckCanI, CheckExec, CheckHelm, CheckScript, CheckFile, CheckAnswer}
 
 // Check is a single verification step. Which fields apply depends on Type.
@@ -155,15 +171,15 @@ type Check struct {
 	Output    *Assertion `json:"output,omitempty"`
 
 	// helm
-	Release   string `json:"release,omitempty"`
-	Query     string `json:"query,omitempty"` // status (default) | history | values | allValues
+	Release string `json:"release,omitempty"`
+	Query   string `json:"query,omitempty"` // status (default) | history | values | allValues
 	// script
 	Run string `json:"run,omitempty"`
 
 	// file / answer
-	Path   string            `json:"path,omitempty"`
-	Select map[string]string `json:"select,omitempty"` // file: pick the doc whose top-level fields match (kind, metadata.name)
-	FromResource *ValueRef   `json:"fromResource,omitempty"`
+	Path         string            `json:"path,omitempty"`
+	Select       map[string]string `json:"select,omitempty"` // file: pick the doc whose top-level fields match (kind, metadata.name)
+	FromResource *ValueRef         `json:"fromResource,omitempty"`
 }
 
 // ValueRef points at a single value inside a live object.
@@ -195,6 +211,7 @@ type Assertion struct {
 	Message string `json:"message,omitempty"`
 }
 
+// Kind returns the check type, which defaults to resource.
 func (c Check) Kind() string {
 	if c.Type == "" {
 		return CheckResource
@@ -202,6 +219,7 @@ func (c Check) Kind() string {
 	return c.Type
 }
 
+// TimeoutDuration parses Timeout. It returns 0 when Timeout is empty or invalid.
 func (c Check) TimeoutDuration() time.Duration {
 	if c.Timeout == "" {
 		return 0
@@ -222,6 +240,7 @@ func NamespaceFor(override *string, ch *Challenge) string {
 	return ch.NS()
 }
 
+// Validate returns every problem found in the challenge definition.
 func (c *Challenge) Validate() []error {
 	var errs []error
 	add := func(f string, a ...any) { errs = append(errs, fmt.Errorf("%s: "+f, append([]any{c.ID}, a...)...)) }
@@ -237,12 +256,21 @@ func (c *Challenge) Validate() []error {
 	if c.Difficulty < 1 || c.Difficulty > 10 {
 		add("difficulty %d out of range 1..10", c.Difficulty)
 	}
-	if !contains(KnownTypes, c.Type) {
+	if !slices.Contains(KnownTypes, c.Type) {
 		add("unknown type %q", c.Type)
 	}
 	for _, r := range c.Requires {
-		if !contains(KnownRequirements, r) {
+		if !slices.Contains(KnownRequirements, r) {
 			add("unknown requirement %q", r)
+		}
+	}
+	// Reset deletes these namespaces, so they must belong to kc.
+	if ns := c.NS(); ns != "" && !strings.HasPrefix(ns, "kc-") {
+		add("namespace %q must start with kc-", ns)
+	}
+	for _, ns := range c.Cleanup.Namespaces {
+		if !strings.HasPrefix(ns, "kc-") {
+			add("cleanup namespace %q must start with kc-", ns)
 		}
 	}
 	if strings.TrimSpace(c.Description) == "" {
@@ -258,7 +286,7 @@ func (c *Challenge) Validate() []error {
 		if ck.Name == "" {
 			add("check %d has no name", i)
 		}
-		if !contains(KnownChecks, ck.Kind()) {
+		if !slices.Contains(KnownChecks, ck.Kind()) {
 			add("check %q: unknown type %q", ck.Name, ck.Type)
 		}
 		switch ck.Kind() {
@@ -295,5 +323,3 @@ func (c *Challenge) Validate() []error {
 	}
 	return errs
 }
-
-func contains(list []string, s string) bool { return slices.Contains(list, s) }

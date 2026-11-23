@@ -19,6 +19,7 @@ type Index struct {
 	Categories []Category `json:"categories"`
 }
 
+// Category is one entry of categories.yaml.
 type Category struct {
 	ID        string   `json:"id"`
 	Title     string   `json:"title"`
@@ -33,11 +34,14 @@ type Catalog struct {
 	byID       map[string]*Challenge
 }
 
+// Get returns the challenge with the given id.
 func (c *Catalog) Get(id string) (*Challenge, bool) {
 	ch, ok := c.byID[id]
 	return ch, ok
 }
 
+// CategoryTitle returns the display name of a category, or its id if it
+// isn't in categories.yaml.
 func (c *Catalog) CategoryTitle(id string) string {
 	for _, cat := range c.Index.Categories {
 		if cat.ID == id {
@@ -120,9 +124,6 @@ func (c *Catalog) sort() {
 		}
 		return a.ID < b.ID
 	})
-	for i, ch := range c.Challenges {
-		ch.Order = i
-	}
 }
 
 // Lint validates every challenge plus cross references.

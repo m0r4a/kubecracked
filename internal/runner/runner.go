@@ -19,8 +19,10 @@ import (
 	"github.com/m0r4a/kubecracked/internal/verify"
 )
 
+// ChallengeLabel marks the namespaces kc creates, with the challenge id as value.
 const ChallengeLabel = "kubecracked.dev/challenge"
 
+// Runner starts, verifies and resets challenges.
 type Runner struct {
 	Catalog *challenge.Catalog
 	Kube    *kube.Client
@@ -29,24 +31,27 @@ type Runner struct {
 	WSRoot  string
 }
 
+// DefaultWorkspaceRoot is ~/kubecracked/workspace.
 func DefaultWorkspaceRoot() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "kubecracked", "workspace")
 }
 
+// New returns a Runner that keeps workspaces under wsRoot.
 func New(cat *challenge.Catalog, k *kube.Client, st *store.Store, wsRoot string) *Runner {
 	r := &Runner{Catalog: cat, Kube: k, Store: st, WSRoot: wsRoot}
 	r.Engine = &verify.Engine{K: k, Workspace: r.Workspace}
 	return r
 }
 
+// Workspace returns the directory of ch's workspace.
 func (r *Runner) Workspace(ch *challenge.Challenge) string {
 	return filepath.Join(r.WSRoot, ch.ID)
 }
 
-// Env is passed to setup/solution/cleanup scripts.
+// Env is the environment of ch's scripts and of the TUI shell.
 func (r *Runner) Env(ch *challenge.Challenge) []string {
-	return []string{"KC_ID=" + ch.ID, "KC_NS=" + ch.NS(), "KC_WORKSPACE=" + r.Workspace(ch)}
+	return ch.Env(r.Workspace(ch))
 }
 
 // Log receives progress lines.
@@ -383,6 +388,7 @@ func Points(ch *challenge.Challenge, p store.Progress) int {
 	return max(1, int(math.Round(float64(ch.Points())*factor)))
 }
 
+// CleanupBonus is the extra score for a verified cleanup.
 func CleanupBonus(ch *challenge.Challenge) int { return ch.Difficulty * 2 }
 
 // VerifyResult bundles a report with what it changed in the store.

@@ -12,7 +12,7 @@ func (c *Challenge) Markdown(hints int, solution bool) string {
 	fmt.Fprintf(&b, "# %s\n\n", c.Title)
 	ns := c.NS()
 	if ns == "" {
-		ns = "—"
+		ns = "none"
 	}
 	fmt.Fprintf(&b, "`%s` · **%s** · namespace `%s`", c.ID, c.Type, ns)
 	if len(c.Requires) > 0 {

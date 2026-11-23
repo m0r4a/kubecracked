@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS state (
 );
 `
 
+// Store is the progress database.
 type Store struct{ db *sql.DB }
 
 // Progress is the state of a single challenge.
@@ -53,9 +54,13 @@ type Progress struct {
 	Attempts       int
 }
 
-func (p Progress) Done() bool    { return p.CompletedAt != nil }
+// Done reports whether the challenge was completed.
+func (p Progress) Done() bool { return p.CompletedAt != nil }
+
+// Started reports whether the challenge was ever started.
 func (p Progress) Started() bool { return p.StartedAt != nil }
 
+// DefaultPath is the database location under $XDG_DATA_HOME.
 func DefaultPath() string {
 	base := os.Getenv("XDG_DATA_HOME")
 	if base == "" {
@@ -65,6 +70,7 @@ func DefaultPath() string {
 	return filepath.Join(base, "kubecracked", "progress.db")
 }
 
+// Open opens the database at path, creating it and its tables if needed.
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
@@ -80,6 +86,7 @@ func Open(path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
+// Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Second) }
@@ -89,6 +96,7 @@ func (s *Store) ensure(id string) error {
 	return err
 }
 
+// MarkStarted records when a challenge was first started.
 func (s *Store) MarkStarted(id string) error {
 	if err := s.ensure(id); err != nil {
 		return err
@@ -101,6 +109,11 @@ func (s *Store) MarkStarted(id string) error {
 // time the challenge is marked completed with the given points; it returns
 // whether this attempt completed the challenge.
 func (s *Store) RecordAttempt(id string, passed bool, failed, total int, points func(Progress) int) (bool, error) {
+	// Progress rows carry the attempt count, so every attempt needs one,
+	// even on a challenge that was never started.
+	if err := s.ensure(id); err != nil {
+		return false, err
+	}
 	if _, err := s.db.Exec(`INSERT INTO attempts(challenge_id, passed, failed_checks, total_checks, at) VALUES (?,?,?,?,?)`,
 		id, passed, failed, total, now()); err != nil {
 		return false, err
@@ -108,16 +121,24 @@ func (s *Store) RecordAttempt(id string, passed bool, failed, total int, points 
 	if !passed {
 		return false, nil
 	}
-	if err := s.ensure(id); err != nil {
-		return false, err
-	}
 	p, err := s.Get(id)
 	if err != nil || p.Done() {
 		return false, err
 	}
-	_, err = s.db.Exec(`UPDATE progress SET completed_at = ?, started_at = COALESCE(started_at, ?), points = ? WHERE challenge_id = ?`,
-		now(), now(), points(p), id)
-	return err == nil, err
+	// "completed_at IS NULL" makes completion happen once even when two
+	// verifications pass at the same time.
+	res, err := s.db.Exec(`UPDATE progress SET completed_at = ?, started_at = COALESCE(started_at, ?), points = ?
+		WHERE challenge_id = ? AND completed_at IS NULL`, now(), now(), points(p), id)
+	return updatedOne(res, err)
+}
+
+// updatedOne reports whether an UPDATE changed exactly one row.
+func updatedOne(res sql.Result, err error) (bool, error) {
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // Active returns the challenge the user is working on ("" if none). Only one
@@ -143,20 +164,15 @@ func (s *Store) ClearActive(id string) error {
 	return err
 }
 
-// MarkCleaned records a verified cleanup; bonus is awarded once and only
-// after completion.
+// MarkCleaned records a verified cleanup. The bonus is awarded once, and
+// only after completion. It reports whether the bonus was awarded now.
 func (s *Store) MarkCleaned(id string, bonus int) (bool, error) {
-	p, err := s.Get(id)
-	if err != nil {
-		return false, err
-	}
-	if !p.Done() || p.CleanedAt != nil {
-		return false, nil
-	}
-	_, err = s.db.Exec(`UPDATE progress SET cleaned_at = ?, cleanup_points = ? WHERE challenge_id = ?`, now(), bonus, id)
-	return err == nil, err
+	res, err := s.db.Exec(`UPDATE progress SET cleaned_at = ?, cleanup_points = ?
+		WHERE challenge_id = ? AND completed_at IS NOT NULL AND cleaned_at IS NULL`, now(), bonus, id)
+	return updatedOne(res, err)
 }
 
+// UseHint records that the first n hints were revealed.
 func (s *Store) UseHint(id string, n int) error {
 	if err := s.ensure(id); err != nil {
 		return err
@@ -165,6 +181,7 @@ func (s *Store) UseHint(id string, n int) error {
 	return err
 }
 
+// ViewSolution records that the solution was revealed.
 func (s *Store) ViewSolution(id string) error {
 	if err := s.ensure(id); err != nil {
 		return err
@@ -184,41 +201,52 @@ func (s *Store) ResetProgress(id string) error {
 	return s.ClearActive(id)
 }
 
-func (s *Store) Get(id string) (Progress, error) {
-	all, err := s.All()
-	if err != nil {
-		return Progress{}, err
-	}
-	if p, ok := all[id]; ok {
-		return p, nil
-	}
-	return Progress{ChallengeID: id}, nil
+const selectProgress = `
+	SELECT p.challenge_id, p.started_at, p.completed_at, p.cleaned_at, p.hints_used, p.solution_viewed,
+	       p.points, p.cleanup_points, (SELECT COUNT(*) FROM attempts a WHERE a.challenge_id = p.challenge_id)
+	FROM progress p`
+
+// scanner is a *sql.Row or *sql.Rows.
+type scanner interface{ Scan(dest ...any) error }
+
+func scanProgress(sc scanner) (Progress, error) {
+	var p Progress
+	var started, completed, cleaned sql.NullTime
+	err := sc.Scan(&p.ChallengeID, &started, &completed, &cleaned, &p.HintsUsed, &p.SolutionViewed,
+		&p.Points, &p.CleanupPoints, &p.Attempts)
+	p.StartedAt, p.CompletedAt, p.CleanedAt = localTime(started), localTime(completed), localTime(cleaned)
+	return p, err
 }
 
+// Get returns the progress of one challenge. A challenge that was never
+// started has an empty Progress.
+func (s *Store) Get(id string) (Progress, error) {
+	p, err := scanProgress(s.db.QueryRow(selectProgress+` WHERE p.challenge_id = ?`, id))
+	if err == sql.ErrNoRows {
+		return Progress{ChallengeID: id}, nil
+	}
+	return p, err
+}
+
+// All returns the progress of every challenge that has any, by id.
 func (s *Store) All() (map[string]Progress, error) {
-	rows, err := s.db.Query(`
-		SELECT p.challenge_id, p.started_at, p.completed_at, p.cleaned_at, p.hints_used, p.solution_viewed,
-		       p.points, p.cleanup_points, (SELECT COUNT(*) FROM attempts a WHERE a.challenge_id = p.challenge_id)
-		FROM progress p`)
+	rows, err := s.db.Query(selectProgress)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]Progress{}
 	for rows.Next() {
-		var p Progress
-		var started, completed, cleaned sql.NullTime
-		if err := rows.Scan(&p.ChallengeID, &started, &completed, &cleaned, &p.HintsUsed, &p.SolutionViewed,
-			&p.Points, &p.CleanupPoints, &p.Attempts); err != nil {
+		p, err := scanProgress(rows)
+		if err != nil {
 			return nil, err
 		}
-		p.StartedAt, p.CompletedAt, p.CleanedAt = tp(started), tp(completed), tp(cleaned)
 		out[p.ChallengeID] = p
 	}
 	return out, rows.Err()
 }
 
-func tp(t sql.NullTime) *time.Time {
+func localTime(t sql.NullTime) *time.Time {
 	if !t.Valid {
 		return nil
 	}
@@ -228,15 +256,16 @@ func tp(t sql.NullTime) *time.Time {
 
 // Stats aggregates progress for the dashboard.
 type Stats struct {
-	Completed     int
-	Points        int
-	Attempts      int
-	Streak        int
-	BestStreak    int
-	PerDay        map[string]int // YYYY-MM-DD -> completions
-	Recent        []Progress     // completed, newest first
+	Completed  int
+	Points     int
+	Attempts   int
+	Streak     int
+	BestStreak int
+	PerDay     map[string]int // YYYY-MM-DD -> completions
+	Recent     []Progress     // completed, newest first
 }
 
+// Stats aggregates the progress of every challenge.
 func (s *Store) Stats() (Stats, error) {
 	all, err := s.All()
 	if err != nil {

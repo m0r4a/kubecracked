@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
+// Client talks to the cluster kc is configured for.
 type Client struct {
 	Config    *rest.Config
 	Context   string
@@ -30,9 +32,10 @@ type Client struct {
 	Typed     kubernetes.Interface
 	Discovery discovery.CachedDiscoveryInterface
 
-	mu     sync.Mutex
-	mapper meta.ResettableRESTMapper
-	short  meta.RESTMapper
+	mu             sync.Mutex
+	mapper         meta.ResettableRESTMapper
+	short          meta.RESTMapper
+	lastInvalidate time.Time
 }
 
 // Kubeconfig and Context, when set, are also exported as KUBECONFIG and
@@ -66,6 +69,8 @@ func New() (*Client, error) {
 		return nil, fmt.Errorf("building client config: %w", err)
 	}
 	cfg.QPS, cfg.Burst = 50, 100
+	// Without a timeout, a dead API server hangs the TUI header and kc doctor.
+	cfg.Timeout = 30 * time.Second
 	cfg.WarningHandler = rest.NoWarnings{}
 	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
@@ -124,18 +129,29 @@ type Mapping struct {
 }
 
 // Resolve turns "pods", "po", "deploy", "deployments.apps" or
-// "ciliumnetworkpolicies.cilium.io" into a GVR. Discovery is refreshed once
-// on a miss so freshly created CRDs are found.
+// "ciliumnetworkpolicies.cilium.io" into a GVR. On a miss it refreshes
+// discovery, at most every 10 seconds, so freshly created CRDs are found
+// without a full discovery on every watch tick.
 func (c *Client) Resolve(resource string) (Mapping, error) {
 	m, err := c.resolve(resource)
-	if err != nil {
-		c.mu.Lock()
-		c.Discovery.Invalidate()
-		c.mapper.Reset()
-		c.mu.Unlock()
-		m, err = c.resolve(resource)
+	if err == nil || !c.refreshDiscovery() {
+		return m, err
 	}
-	return m, err
+	return c.resolve(resource)
+}
+
+// refreshDiscovery drops the cached API discovery, unless it was dropped less
+// than 10 seconds ago. It reports whether it did.
+func (c *Client) refreshDiscovery() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Since(c.lastInvalidate) < 10*time.Second {
+		return false
+	}
+	c.Discovery.Invalidate()
+	c.mapper.Reset()
+	c.lastInvalidate = time.Now()
+	return true
 }
 
 func (c *Client) resolve(resource string) (Mapping, error) {
@@ -176,10 +192,13 @@ func (c *Client) ri(m Mapping, ns string) dynamic.ResourceInterface {
 	return c.Dynamic.Resource(m.GVR)
 }
 
+// Get returns one object. ns is ignored for cluster-scoped resources.
 func (c *Client) Get(ctx context.Context, m Mapping, ns, name string) (*unstructured.Unstructured, error) {
 	return c.ri(m, ns).Get(ctx, name, metav1.GetOptions{})
 }
 
+// List returns the objects matching the label and field selectors. ns is
+// ignored for cluster-scoped resources.
 func (c *Client) List(ctx context.Context, m Mapping, ns, labelSel, fieldSel string) ([]unstructured.Unstructured, error) {
 	l, err := c.ri(m, ns).List(ctx, metav1.ListOptions{LabelSelector: labelSel, FieldSelector: fieldSel})
 	if err != nil {
@@ -226,7 +245,8 @@ func (c *Client) Probe(ctx context.Context) Env {
 	}
 	if scs, err := c.Typed.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{}); err == nil {
 		for _, sc := range scs.Items {
-			if sc.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" {
+			if sc.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" ||
+				sc.Annotations["storageclass.beta.kubernetes.io/is-default-class"] == "true" {
 				env.Has["default-storage"] = true
 			}
 		}

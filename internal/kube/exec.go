@@ -17,9 +17,14 @@ type Result struct {
 	Err      error
 }
 
-// Output returns stdout and stderr combined and trimmed.
+// Output returns stdout and stderr combined and trimmed. When both are empty
+// it returns the error, so a missing binary isn't reported as "".
 func (r Result) Output() string {
-	return strings.TrimSpace(strings.TrimSpace(r.Stdout) + "\n" + strings.TrimSpace(r.Stderr))
+	out := strings.TrimSpace(strings.TrimSpace(r.Stdout) + "\n" + strings.TrimSpace(r.Stderr))
+	if out == "" && r.Err != nil {
+		return r.Err.Error()
+	}
+	return out
 }
 
 // Run executes name with args, feeding stdin and extra env vars.
@@ -67,10 +72,12 @@ func ctxArgs(flag string, args []string) []string {
 	return append([]string{flag, Context}, args...)
 }
 
+// Kubectl runs kubectl against the configured context, feeding stdin.
 func Kubectl(ctx context.Context, stdin string, args ...string) Result {
 	return Run(ctx, stdin, nil, "", "kubectl", ctxArgs("--context", args)...)
 }
 
+// Helm runs helm against the configured context.
 func Helm(ctx context.Context, args ...string) Result {
 	return Run(ctx, "", nil, "", "helm", ctxArgs("--kube-context", args)...)
 }

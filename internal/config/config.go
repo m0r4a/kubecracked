@@ -13,6 +13,7 @@ import (
 	"github.com/m0r4a/kubecracked/internal/challenge"
 )
 
+// Config is the content of config.yaml. Every field is optional.
 type Config struct {
 	// Cluster selects where challenges run: a kind cluster managed by kc
 	// (default) or an existing cluster.
@@ -41,6 +42,7 @@ const (
 	ModeExisting = "existing"
 )
 
+// Cluster selects and describes the cluster challenges run on.
 type Cluster struct {
 	// Mode is "kind" (default) or "existing".
 	Mode string `json:"mode,omitempty"`
@@ -57,6 +59,7 @@ type Cluster struct {
 // KindMode reports whether kc manages a kind cluster.
 func (c Config) KindMode() bool { return c.Cluster.Mode == "" || c.Cluster.Mode == ModeKind }
 
+// Filters decide which challenges the TUI and kc list show.
 type Filters struct {
 	MinDifficulty     int      `json:"minDifficulty,omitempty"`
 	MaxDifficulty     int      `json:"maxDifficulty,omitempty"`
@@ -69,6 +72,7 @@ type Filters struct {
 	HideUnavailable bool `json:"hideUnavailable,omitempty"`
 }
 
+// LocksEnabled reports whether prereqs lock challenges. It defaults to true.
 func (c Config) LocksEnabled() bool { return c.Locks == nil || *c.Locks }
 
 // Allows reports whether ch passes the static filters (difficulty, type,
@@ -98,6 +102,7 @@ func (f Filters) Active() bool {
 		len(f.Categories) > 0 || len(f.ExcludeCategories) > 0 || f.HideCompleted || f.HideUnavailable
 }
 
+// Path is the config file location: $KC_CONFIG, else under $XDG_CONFIG_HOME.
 func Path() string {
 	if p := os.Getenv("KC_CONFIG"); p != "" {
 		return p
@@ -213,7 +218,10 @@ func (f Filters) Visible(ch *challenge.Challenge, done bool, missing []string) b
 	if f.HideCompleted && done {
 		return false
 	}
-	return !(f.HideUnavailable && len(missing) > 0)
+	if f.HideUnavailable && len(missing) > 0 {
+		return false
+	}
+	return true
 }
 
 // EditorCmd resolves the editor: config, $VISUAL, $EDITOR, vi. It may carry
