@@ -32,6 +32,9 @@ type Config struct {
 	Editor string `json:"editor,omitempty"`
 	// Locks hides challenges behind their prereqs until those are completed.
 	Locks *bool `json:"locks,omitempty"`
+	// NodeChallenges allows challenges that break nodes on clusters that
+	// aren't kind clusters. Off by default: those challenges run on kind only.
+	NodeChallenges bool `json:"nodeChallenges,omitempty"`
 	// Filters decides which challenges show up.
 	Filters Filters `json:"filters,omitzero"`
 }
@@ -190,6 +193,13 @@ workspace: ~/kubecracked/workspace
 
 # Lock challenges until their prerequisites are completed.
 locks: true
+
+# Node challenges break kubelet, containerd and the control plane on purpose (then
+# you fix them). They only run on kind clusters (kc's own or any other kind cluster)
+# and stay hidden on every other cluster. Uncomment to force them on a cluster that
+# isn't kind. They run commands as root on its nodes through privileged Pods.
+# NEVER on a cluster you care about.
+# nodeChallenges: true
 
 # Which challenges show up in the TUI and in "kc list".
 filters:

@@ -65,6 +65,11 @@ func (m *model) refreshDetail(top bool) {
 	}
 	if miss := m.missing(ch); len(miss) > 0 {
 		b.WriteString(theme.Warning.Render(theme.IconMissing+" needs "+strings.Join(miss, ", ")+", not available on this cluster") + "\n")
+		for _, r := range miss {
+			if hint := challenge.RequirementHints[r]; hint != "" {
+				b.WriteString(theme.Dim.Render(lipgloss.NewStyle().Width(w).Render(hint)) + "\n")
+			}
+		}
 	}
 	if lk := m.locked(ch); len(lk) > 0 {
 		b.WriteString(theme.Warning.Render(theme.IconLocked+" complete first: "+strings.Join(lk, ", ")) + "\n")
@@ -214,8 +219,8 @@ func (m *model) View() tea.View {
 	switch m.tab {
 	case tabChallenges:
 		if m.termOpen() {
-			v.SetContent(m.withDocs(lipgloss.JoinVertical(lipgloss.Left, m.viewTermBody(), m.viewStatus(), m.viewKeys())))
-			if m.docs == nil {
+			v.SetContent(m.withOverlay(lipgloss.JoinVertical(lipgloss.Left, m.viewTermBody(), m.viewStatus(), m.viewKeys())))
+			if m.docs == nil && m.nodes == nil {
 				v.Cursor = m.termCursor()
 			}
 			return v
@@ -226,7 +231,7 @@ func (m *model) View() tea.View {
 	case tabHelp:
 		body = box(m.help.View(), m.width, m.bodyHeight(), true)
 	}
-	v.SetContent(m.withDocs(lipgloss.JoinVertical(lipgloss.Left, m.viewHeader(), m.viewTabs(), body, m.viewStatus(), m.viewKeys())))
+	v.SetContent(m.withOverlay(lipgloss.JoinVertical(lipgloss.Left, m.viewHeader(), m.viewTabs(), body, m.viewStatus(), m.viewKeys())))
 	return v
 }
 
@@ -472,13 +477,13 @@ func (m *model) viewKeys() string {
 	case m.filtering:
 		keys = []kb{{"enter", "apply"}, {"esc", "clear"}}
 	case m.termOpen():
-		keys = []kb{{termKeyHide + "/" + termKeyHide2, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyDocs, "docs"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}, {"shift+pgup/pgdn", "scroll"}}
+		keys = []kb{{termKeyHide + "/" + termKeyHide2, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyDocs, "docs"}, {termKeyNodes, "nodes"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}, {"shift+pgup/pgdn", "scroll"}}
 	case m.tab == tabChallenges:
 		keys = []kb{{"s", "start"}}
 		if ch := m.selected(); ch != nil && runner.HasMainFile(ch) {
 			keys = append(keys, kb{"e", filepath.Base(m.r.MainFile(ch))})
 		}
-		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"d", "docs"}, {"a", "random"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f/F", "filter"}, {"tab", "view"}, {"q", "quit"}}...)
+		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"d", "docs"}, {"n", "nodes"}, {"a", "random"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f/F", "filter"}, {"tab", "view"}, {"q", "quit"}}...)
 	default:
 		keys = []kb{{"↑↓", "scroll"}, {"tab", "view"}, {"q", "quit"}}
 	}

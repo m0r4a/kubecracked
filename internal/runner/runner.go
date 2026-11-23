@@ -488,26 +488,32 @@ func (r *Runner) SelfTest(ctx context.Context, ch *challenge.Challenge, keep, ne
 	if err := r.Reset(ctx, ch, true, nil); err != nil {
 		log("pre-reset: %v", err)
 	}
+	// A failed setup or solution can leave the cluster broken (node challenges
+	// stop kubelets): reset anyway, so the next challenge starts clean.
+	cleanUp := func() {
+		if keep {
+			return
+		}
+		if err := r.Reset(ctx, ch, true, nil); err != nil {
+			log("post-reset: %v", err)
+		}
+	}
 	if err := r.Start(ctx, ch, log); err != nil {
+		cleanUp()
 		return verify.Report{}, err
 	}
 	if negative {
 		rep := r.Engine.Verify(ctx, ch, verify.Options{NoWait: true})
-		if !keep {
-			if err := r.Reset(ctx, ch, true, nil); err != nil {
-				log("post-reset: %v", err)
-			}
-		}
+		cleanUp()
 		return rep, nil
 	}
 	if err := r.ApplySolution(ctx, ch); err != nil {
+		cleanUp()
 		return verify.Report{}, err
 	}
 	rep := r.Engine.Verify(ctx, ch, verify.Options{MinTimeout: 120 * time.Second, StopOnFail: true})
+	cleanUp()
 	if !keep {
-		if err := r.Reset(ctx, ch, true, nil); err != nil {
-			log("post-reset: %v", err)
-		}
 		if rep.Passed() && (len(ch.Cleanup.Resources) > 0 || len(ch.Cleanup.Helm) > 0 || len(ch.Cleanup.Checks) > 0) {
 			if cr := r.Engine.VerifyCleanup(ctx, ch, verify.Options{MinTimeout: 30 * time.Second}); !cr.Passed() {
 				for _, res := range cr.Results {

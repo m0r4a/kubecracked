@@ -9,7 +9,7 @@ categories:
     resources: [configmaps, secrets]
   - id: networking
     title: Networking
-    resources: [services, endpoints, endpointslices, ingresses, ingressclasses, networkpolicies]
+    resources: [services, endpoints, endpointslices, ingresses, ingressclasses, gateways, httproutes, networkpolicies]
   - id: storage
     title: Storage
     resources: [persistentvolumeclaims, persistentvolumes, storageclasses, csidrivers, volumeattributesclasses]
@@ -34,6 +34,9 @@ categories:
   - id: extensibility
     title: Extensibility
     resources: [customresourcedefinitions, apiservices]
+  - id: operations
+    title: Nodes & Control Plane
+    resources: [nodes, pods]
   - id: cluster
     title: Cluster
     resources: [namespaces, events, leases, flowschemas, componentstatuses]

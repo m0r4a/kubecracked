@@ -32,6 +32,10 @@ type Client struct {
 	Typed     kubernetes.Interface
 	Discovery discovery.CachedDiscoveryInterface
 
+	// AllowNodeAccess reports node-access even when the nodes aren't kind
+	// nodes (config nodeChallenges).
+	AllowNodeAccess bool
+
 	mu             sync.Mutex
 	mapper         meta.ResettableRESTMapper
 	short          meta.RESTMapper
@@ -239,6 +243,16 @@ func (c *Client) Probe(ctx context.Context) Env {
 	}
 	if nodes, err := c.Typed.CoreV1().Nodes().List(ctx, metav1.ListOptions{}); err == nil {
 		env.Nodes = len(nodes.Items)
+		// Node challenges break nodes on purpose: only on disposable kind
+		// clusters, whose nodes are Docker containers, unless forced.
+		kind := len(nodes.Items) > 0
+		for _, n := range nodes.Items {
+			if !strings.HasPrefix(n.Spec.ProviderID, "kind://") {
+				kind = false
+			}
+		}
+		_, dockerErr := exec.LookPath("docker")
+		env.Has["node-access"] = c.AllowNodeAccess || (kind && dockerErr == nil)
 	}
 	if ics, err := c.Typed.NetworkingV1().IngressClasses().List(ctx, metav1.ListOptions{}); err == nil && len(ics.Items) > 0 {
 		env.Has["ingress"] = true
@@ -254,7 +268,28 @@ func (c *Client) Probe(ctx context.Context) Env {
 	if _, err := exec.LookPath("helm"); err == nil {
 		env.Has["helm"] = true
 	}
+	env.Has["gateway-api"] = c.hasAcceptedGatewayClass(ctx)
 	return env
+}
+
+// hasAcceptedGatewayClass reports whether the Gateway API is installed and a
+// controller accepted at least one GatewayClass, so Gateways can work.
+func (c *Client) hasAcceptedGatewayClass(ctx context.Context) bool {
+	gvr := schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gatewayclasses"}
+	list, err := c.Dynamic.Resource(gvr).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return false
+	}
+	for _, gc := range list.Items {
+		conditions, _, _ := unstructured.NestedSlice(gc.Object, "status", "conditions")
+		for _, cond := range conditions {
+			m, _ := cond.(map[string]any)
+			if m["type"] == "Accepted" && m["status"] == "True" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Missing returns the requirements not satisfied by env.

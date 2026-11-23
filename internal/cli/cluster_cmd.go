@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
+	"github.com/m0r4a/kubecracked/internal/challenge"
 	"github.com/m0r4a/kubecracked/internal/cluster"
 	"github.com/m0r4a/kubecracked/internal/theme"
 )
@@ -104,8 +106,60 @@ func clusterCmd(app **App) *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(up, down, status, env)
+	repair := &cobra.Command{
+		Use:   "repair",
+		Short: "Undo whatever the node challenges broke (kubelet, containerd, static Pods, node files)",
+		Long: "Runs the reset of every node challenge: it restores the files they changed on every node, restarts\n" +
+			"the services they stopped and deletes their namespaces. Your progress is kept. If the cluster is still\n" +
+			"broken after this, recreate it with kc cluster down and kc cluster up.",
+		RunE: func(*cobra.Command, []string) error {
+			return repairNodes(*app)
+		},
+	}
+
+	cmd.AddCommand(up, down, status, env, repair)
 	return cmd
+}
+
+// repairNodes resets every challenge that breaks nodes. Their cleanup scripts
+// repair all nodes, whatever was broken and whichever challenge was active.
+func repairNodes(a *App) error {
+	r, err := a.Runner()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signalCtx(20 * time.Minute)
+	defer cancel()
+	if env := r.Kube.Probe(ctx); env.Err == nil && !env.Has[challenge.ReqNodeAccess] {
+		lipgloss.Println(theme.Dim.Render("node challenges can't run on this cluster, so they broke nothing: nothing to repair"))
+		return nil
+	}
+	var failed []string
+	for _, ch := range a.Catalog.Challenges {
+		if !slices.Contains(ch.Requires, challenge.ReqNodeAccess) {
+			continue
+		}
+		lipgloss.Println(theme.Accent.Render("repairing what " + ch.ID + " breaks"))
+		if err := r.Reset(ctx, ch, false, stepLog); err != nil {
+			lipgloss.Println(theme.Bad.Render("  " + theme.IconFail + " " + oneLine(err.Error())))
+			failed = append(failed, ch.ID)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("could not fully reset %s; if the cluster is still broken, run kc cluster down and kc cluster up",
+			strings.Join(failed, ", "))
+	}
+	lipgloss.Println(theme.Ok.Render(theme.IconPass + " nodes repaired"))
+	return nil
+}
+
+// oneLine joins a multi-line error into one line of at most 160 characters.
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 160 {
+		s = s[:157] + "..."
+	}
+	return s
 }
 
 // clusterUp fills unset options from the config and creates the cluster.

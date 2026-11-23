@@ -74,6 +74,8 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.jump(true)
 	case "a":
 		m.randomPick()
+	case "n":
+		return m, m.openNodes()
 	case "]", "}":
 		m.nextCategory(1)
 	case "[", "{":

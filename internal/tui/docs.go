@@ -216,15 +216,21 @@ func (m *model) viewDocs() string {
 		Padding(0, 1).Width(w).Render(body + "\n\n" + keys)
 }
 
-// withDocs draws the docs window over screen when it's open. The rows behind
-// the window are dimmed, so the status and key lines stay readable, and the
-// window gets a solid background so it reads well over a transparent
+// withOverlay draws the open window (docs or nodes) over screen. The rows
+// behind the window are dimmed, so the status and key lines stay readable,
+// and the window gets a solid background so it reads well over a transparent
 // terminal.
-func (m *model) withDocs(screen string) string {
-	if m.docs == nil {
+func (m *model) withOverlay(screen string) string {
+	var panel string
+	switch {
+	case m.docs != nil:
+		panel = m.viewDocs()
+	case m.nodes != nil:
+		panel = m.viewNodes()
+	default:
 		return screen
 	}
-	panel := fillBackground(m.viewDocs(), theme.Shade)
+	panel = fillBackground(panel, theme.Shade)
 	w, h := lipgloss.Width(panel), lipgloss.Height(panel)
 	left, top := (m.width-w)/2, 2
 

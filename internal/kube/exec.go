@@ -87,9 +87,46 @@ if [ -n "${KC_CONTEXT:-}" ]; then
   kubectl() { command kubectl --context "$KC_CONTEXT" "$@"; }
   helm() { command helm --kube-context "$KC_CONTEXT" "$@"; }
 fi
+` + nodeHelpers
+
+// nodeHelpers lets node challenges run commands as root on a node:
+//
+//	kc_node NODE 'systemctl stop containerd'
+//
+// On kind nodes (Docker containers) it uses docker exec, which works even
+// when the API server is down. On other clusters, only reachable when the
+// config sets nodeChallenges, it runs the command in the host's namespaces
+// from a privileged Pod in kube-system.
+const nodeHelpers = `
+kc_node() {
+  if [ -n "$(docker inspect -f '{{index .Config.Labels "io.x-k8s.kind.cluster"}}' "$1" 2>/dev/null)" ]; then
+    # No -i, and stdin from /dev/null: scripts run as "bash -s", so a command that
+    # reads stdin would swallow the rest of the script.
+    docker exec "$1" sh -c "$2" < /dev/null
+  else
+    kc_node_pod "$1" "$2"
+  fi
+}
+
+kc_node_pod() {
+  local pod="kc-node-exec-$RANDOM$RANDOM" script status
+  script=$(printf '%s' "$2" | base64 | tr -d '\n')
+  kubectl run "$pod" -n kube-system --restart=Never --image=busybox:1.37 -q --overrides="{
+    \"spec\": {\"nodeName\": \"$1\", \"hostPID\": true, \"tolerations\": [{\"operator\": \"Exists\"}],
+      \"containers\": [{\"name\": \"exec\", \"image\": \"busybox:1.37\", \"securityContext\": {\"privileged\": true},
+        \"env\": [{\"name\": \"SCRIPT\", \"value\": \"$script\"}],
+        \"command\": [\"sh\", \"-c\", \"echo \$SCRIPT | base64 -d | nsenter -t 1 -m -u -i -n -p -- sh\"]}]}}" >/dev/null
+  kubectl wait pod "$pod" -n kube-system --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s >/dev/null 2>&1 || true
+  status=$(kubectl get pod "$pod" -n kube-system -o jsonpath='{.status.phase}')
+  kubectl logs "$pod" -n kube-system 2>/dev/null || true
+  kubectl delete pod "$pod" -n kube-system --wait=false >/dev/null
+  [ "$status" = Succeeded ]
+}
 `
 
-// Bash runs a script with `set -euo pipefail` semantics.
+// Bash runs a script with `set -euo pipefail` semantics. The script is an
+// argument, not stdin: with "bash -s", any command in it that reads stdin
+// (docker exec -i, kubectl exec -i, read) would swallow the rest of the script.
 func Bash(ctx context.Context, script string, env []string, dir string) Result {
-	return Run(ctx, bashPrelude+script, env, dir, "bash", "-s")
+	return Run(ctx, "", env, dir, "bash", "-c", bashPrelude+script)
 }

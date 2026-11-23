@@ -111,6 +111,7 @@ func (a *App) Kube() (*kube.Client, error) {
 		if err != nil {
 			return nil, err
 		}
+		k.AllowNodeAccess = a.Config.NodeChallenges
 		a.kube = k
 	}
 	return a.kube, nil

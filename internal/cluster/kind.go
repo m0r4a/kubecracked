@@ -22,7 +22,28 @@ const (
 	metricsRepo      = "https://kubernetes-sigs.github.io/metrics-server/"
 	defaultWorkers   = 2
 	addonWaitTimeout = "10m"
+
+	// gatewayAPIVersion is the newest Gateway API release the installed Cilium
+	// supports (Cilium 1.20 supports v1.6.3, see its Gateway API docs). Newer
+	// CRDs can break its Gateway controller.
+	gatewayAPIVersion = "v1.6.3"
+	gatewayAPICRDs    = "https://github.com/kubernetes-sigs/gateway-api/releases/download/" + gatewayAPIVersion + "/standard-install.yaml"
 )
+
+// gatewayPool gives LoadBalancer IPs to the Services Cilium creates for
+// Gateways, and only to those, so Gateways get an address and become
+// Programmed. The IPs are only reachable from inside the cluster.
+const gatewayPool = `apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: kubecracked-gateways
+spec:
+  blocks:
+    - cidr: 10.250.251.0/26
+  serviceSelector:
+    matchExpressions:
+      - {key: io.cilium.gateway/owning-gateway, operator: Exists}
+`
 
 // Options describe the cluster to create.
 type Options struct {
@@ -145,7 +166,21 @@ func Up(ctx context.Context, o Options) error {
 		return nil
 	}
 
-	o.Log("installing Cilium (CNI, kube-proxy replacement, ingress controller)")
+	kubectl := func(stdin string, args ...string) error {
+		args = append([]string{"--kubeconfig", o.Kubeconfig, "--context", Context(o.Name)}, args...)
+		if r := kube.Run(ctx, stdin, nil, "", "kubectl", args...); r.ExitCode != 0 {
+			return errors.New(r.Output())
+		}
+		return nil
+	}
+
+	// Cilium only starts its Gateway controller when the CRDs already exist.
+	o.Log("installing the Gateway API %s CRDs", gatewayAPIVersion)
+	if err := kubectl("", "apply", "--server-side", "-f", gatewayAPICRDs); err != nil {
+		return fmt.Errorf("installing the Gateway API CRDs: %w", err)
+	}
+
+	o.Log("installing Cilium (CNI, kube-proxy replacement, ingress and Gateway API controller)")
 	cilium := []string{"upgrade", "--install", "cilium", "cilium", "--repo", ciliumRepo, "-n", "kube-system",
 		"--set", "kubeProxyReplacement=true",
 		"--set", "k8sServiceHost=" + o.Name + "-control-plane",
@@ -154,6 +189,7 @@ func Up(ctx context.Context, o Options) error {
 		"--set", "operator.replicas=1",
 		"--set", "ingressController.enabled=true",
 		"--set", "ingressController.loadbalancerMode=shared",
+		"--set", "gatewayAPI.enabled=true",
 		"--wait", "--timeout", addonWaitTimeout}
 	if o.CiliumVersion != "" {
 		cilium = append(cilium, "--version", o.CiliumVersion)
@@ -162,10 +198,26 @@ func Up(ctx context.Context, o Options) error {
 		return fmt.Errorf("installing cilium: %w", err)
 	}
 
+	// helm upgrade doesn't restart Cilium when only its config changed (on an
+	// existing cluster), so restart it to pick up the Gateway API settings.
+	o.Log("restarting Cilium")
+	if err := kubectl("", "-n", "kube-system", "rollout", "restart", "deployment/cilium-operator", "daemonset/cilium"); err != nil {
+		return fmt.Errorf("restarting cilium: %w", err)
+	}
+	for _, w := range []string{"deployment/cilium-operator", "daemonset/cilium"} {
+		if err := kubectl("", "-n", "kube-system", "rollout", "status", w, "--timeout=5m"); err != nil {
+			return fmt.Errorf("waiting for %s: %w", w, err)
+		}
+	}
+
 	o.Log("waiting for nodes to be Ready")
-	if r := kube.Run(ctx, "", nil, "", "kubectl", "--kubeconfig", o.Kubeconfig, "--context", Context(o.Name),
-		"wait", "--for=condition=Ready", "nodes", "--all", "--timeout=5m"); r.ExitCode != 0 {
-		return fmt.Errorf("nodes not ready: %s", r.Output())
+	if err := kubectl("", "wait", "--for=condition=Ready", "nodes", "--all", "--timeout=5m"); err != nil {
+		return fmt.Errorf("nodes not ready: %w", err)
+	}
+
+	o.Log("creating the LoadBalancer IP pool for Gateways")
+	if err := kubectl(gatewayPool, "apply", "-f", "-"); err != nil {
+		return fmt.Errorf("creating the Gateway IP pool: %w", err)
 	}
 
 	o.Log("installing metrics-server")

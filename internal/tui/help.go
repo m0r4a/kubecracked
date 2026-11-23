@@ -6,7 +6,7 @@ Every challenge lives in its own **namespace** (` + "`kc-<id>`" + `) on the clus
 You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecracked checks the **live state** of the cluster.
 
 1. Pick a challenge and press **s**: kubecracked creates the namespace, applies any broken/starting resources and writes a workspace under ` + "`~/kubecracked/workspace/<id>`" + `.
-2. Follow the **How to solve** box in the detail pane. Usually **t** opens a shell in the workspace below the description (` + "`$KC_NS`" + ` holds the namespace) where you create what the challenge asks with kubectl/helm: only the live cluster is checked, so whether you write manifests (and how you name them) is up to you. When the challenge gives you a file to fill in (` + "`answer.txt`" + ` or a starter file), **e** opens it. Inside the shell: **alt+v** verifies, **alt+h** reveals a hint, **alt+d** opens the docs, **alt+l** checks your cleanup, **alt+↑/↓** resize the description, **ctrl+.** or **alt+q** go back to the list (the shell keeps running), ` + "`exit`" + ` closes it.
+2. Follow the **How to solve** box in the detail pane. Usually **t** opens a shell in the workspace below the description (` + "`$KC_NS`" + ` holds the namespace) where you create what the challenge asks with kubectl/helm: only the live cluster is checked, so whether you write manifests (and how you name them) is up to you. When the challenge gives you a file to fill in (` + "`answer.txt`" + ` or a starter file), **e** opens it. Inside the shell: **alt+v** verifies, **alt+h** reveals a hint, **alt+d** opens the docs, **alt+n** the nodes, **alt+l** checks your cleanup, **alt+↑/↓** resize the description, **ctrl+.** or **alt+q** go back to the list (the shell keeps running), ` + "`exit`" + ` closes it.
 3. Apply your work with kubectl/helm, then press **v** to verify. **w** keeps verifying every 5 seconds while you work.
 4. When it passes, clean up after yourself (delete what you created) and press **c**: a verified cleanup earns bonus points. **r** resets everything for you (no bonus).
 
@@ -21,6 +21,7 @@ You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecra
 | t | shell in the workspace, under the description (see above for its keys) |
 | v | verify now · **w** toggle watch mode |
 | h | reveal the next hint (−15% points each) |
+| n | nodes: a root shell on any node, for the node troubleshooting challenges |
 | d | docs: official pages and ` + "`kubectl explain`" + ` for the challenge (in troubleshoot and fix challenges, after the first hint) |
 | S | show the reference solution (points drop to 20%) |
 | r | reset: delete namespace + everything the challenge created |

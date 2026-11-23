@@ -35,6 +35,7 @@ var Keys = map[string]keyKind{
 	"challengesDir":             kindString,
 	"editor":                    kindString,
 	"locks":                     kindBool,
+	"nodeChallenges":            kindBool,
 	"filters.minDifficulty":     kindInt,
 	"filters.maxDifficulty":     kindInt,
 	"filters.types":             kindList,

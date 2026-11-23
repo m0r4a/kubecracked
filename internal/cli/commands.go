@@ -427,6 +427,9 @@ func Execute() error {
 					}
 				}
 				lipgloss.Printf("  %s %-16s %s\n", icon, req, theme.Dim.Render(fmt.Sprintf("needed by %d challenges", n)))
+				if hint := challenge.RequirementHints[req]; hint != "" && !env.Has[req] {
+					lipgloss.Println(theme.Dim.Render(lipgloss.NewStyle().Width(min(termWidth(), 100)).PaddingLeft(4).Render(hint)))
+				}
 			}
 			return nil
 		},
@@ -521,7 +524,13 @@ func checkRequirements(ctx context.Context, r *runner.Runner, ch *challenge.Chal
 		return env.Err
 	}
 	if miss := env.Missing(ch.Requires); len(miss) > 0 {
-		return fmt.Errorf("this challenge needs: %s (see `kc doctor`)", strings.Join(miss, ", "))
+		msg := fmt.Sprintf("this challenge needs: %s (see `kc doctor`)", strings.Join(miss, ", "))
+		for _, r := range miss {
+			if hint := challenge.RequirementHints[r]; hint != "" {
+				msg += "\n" + hint
+			}
+		}
+		return errors.New(msg)
 	}
 	return nil
 }

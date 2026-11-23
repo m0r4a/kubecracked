@@ -33,10 +33,20 @@ const (
 	ReqMetrics        = "metrics"
 	ReqIngress        = "ingress"
 	ReqDefaultStorage = "default-storage"
+	ReqGatewayAPI     = "gateway-api"
+	ReqNodeAccess     = "node-access"
 )
 
 // KnownRequirements lists every valid value of a challenge's requires field.
-var KnownRequirements = []string{ReqCilium, ReqHelm, ReqMetrics, ReqIngress, ReqDefaultStorage}
+var KnownRequirements = []string{ReqCilium, ReqHelm, ReqMetrics, ReqIngress, ReqDefaultStorage, ReqGatewayAPI, ReqNodeAccess}
+
+// RequirementHints explains requirements that need more than "your cluster
+// lacks it", shown when one is missing.
+var RequirementHints = map[string]string{
+	ReqNodeAccess: "node challenges break kubelet, containerd and the control plane on purpose, so they only run " +
+		"on kind clusters. To force them on another cluster, set nodeChallenges: true in the config " +
+		"(kc config path). Never on a cluster you care about. kc cluster repair undoes what they break.",
+}
 
 // Challenge is one challenge.yaml file.
 type Challenge struct {

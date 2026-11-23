@@ -109,7 +109,8 @@ type model struct {
 
 	mdCache map[string]string
 
-	docs *docsPanel // docs window (d), nil when closed
+	docs  *docsPanel  // docs window (d), nil when closed
+	nodes *nodesPanel // nodes window (n), nil when closed
 
 	term      *term // embedded shell (t), kept alive while hidden
 	termShown bool
@@ -519,6 +520,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.showReport()
 		return m, nil
 
+	case nodesMsg:
+		if m.nodes != nil {
+			m.nodes.nodes, m.nodes.note, m.nodes.loading = msg.nodes, msg.note, false
+			m.nodes.cursor = min(m.nodes.cursor, max(len(msg.nodes)-1, 0))
+		}
+		return m, nil
+
 	case explainMsg:
 		if m.docs != nil {
 			m.docs.ran = msg.path
@@ -572,6 +580,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if m.docs != nil {
 			return m.docsKey(msg)
+		}
+		if m.nodes != nil {
+			return m.nodesKey(msg)
 		}
 		if m.termOpen() && !m.filtering {
 			return m.termKey(msg)

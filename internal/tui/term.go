@@ -35,6 +35,7 @@ const (
 	termKeyHint   = "alt+h"
 	termKeyClean  = "alt+l" // not alt+c: fzf's zsh widget uses it
 	termKeyDocs   = "alt+d" // shadows zsh kill-word inside the embedded shell
+	termKeyNodes  = "alt+n" // shadows zsh history-search-forward inside the embedded shell
 	termKeyUp     = "shift+pgup"
 	termKeyDown   = "shift+pgdown"
 )
@@ -369,6 +370,8 @@ func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleKey(tea.KeyPressMsg{Code: 'h', Text: "h"})
 	case termKeyClean:
 		return m.handleKey(tea.KeyPressMsg{Code: 'c', Text: "c"})
+	case termKeyNodes:
+		return m, m.openNodes()
 	case termKeyDocs:
 		if ch, ok := m.r.Catalog.Get(m.term.id); ok {
 			m.openDocs(ch)
