@@ -15,6 +15,14 @@ description: |
 hints:
   - "Init containers go in `spec.initContainers` and must finish before the main containers start."
   - "Mount the same emptyDir at `/work` in the init container and at `/usr/share/nginx/html` in nginx."
+docs:
+  - title: Init containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+    summary: Containers that run to completion before the app starts
+    explain: pods.spec.initContainers
+  - title: "Volumes: emptyDir"
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
+    summary: Share files between init and app containers
 solution:
   manifests: |
     apiVersion: v1

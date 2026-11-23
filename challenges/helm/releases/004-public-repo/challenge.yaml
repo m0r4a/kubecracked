@@ -18,6 +18,13 @@ description: |
 hints:
   - "`helm repo add podinfo https://stefanprodan.github.io/podinfo && helm repo update`"
   - "`helm show values podinfo/podinfo | grep -i replica`"
+docs:
+  - title: helm repo add
+    url: https://helm.sh/docs/helm/helm_repo_add/
+    summary: Add a chart repository and install from it
+  - title: Use OCI-based registries
+    url: https://helm.sh/docs/topics/registries/
+    summary: Install charts straight from an OCI registry
 solution:
   script: |
     helm install podinfo oci://ghcr.io/stefanprodan/charts/podinfo -n "$KC_NS" --version '>=6.0.0 <7.0.0' --set replicaCount=2 --wait

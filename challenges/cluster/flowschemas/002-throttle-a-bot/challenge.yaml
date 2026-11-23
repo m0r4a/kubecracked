@@ -17,6 +17,11 @@ description: |
 hints:
   - "Both are `flowcontrol.apiserver.k8s.io/v1`. Start from `kubectl get prioritylevelconfiguration workload-low -o yaml`."
   - "A rule needs `subjects` (kind ServiceAccount) plus `resourceRules` with `verbs: [\"*\"]`, `apiGroups: [\"*\"]`, `resources: [\"*\"]`, `clusterScope: true`, `namespaces: [\"*\"]`."
+docs:
+  - title: API Priority and Fairness
+    url: https://kubernetes.io/docs/concepts/cluster-administration/flow-control/
+    summary: FlowSchemas, priority levels, queuing and shuffle sharding
+    explain: prioritylevelconfigurations.spec.limited
 setup:
   manifests: |
     apiVersion: v1

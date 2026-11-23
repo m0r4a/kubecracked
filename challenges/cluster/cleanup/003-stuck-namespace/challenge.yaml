@@ -13,6 +13,14 @@ hints:
   - "`kubectl get namespace kc-cleanup-003-stuck -o yaml`: read `status.conditions`."
   - "Something inside still has a **finalizer** nobody will ever remove. `kubectl get all` won't show it; try ConfigMaps."
   - "`kubectl patch configmap NAME -n NS --type=merge -p '{\"metadata\":{\"finalizers\":null}}'`"
+docs:
+  - title: Finalizers
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+    summary: Keys that make the API server wait before deleting an object
+    explain: namespaces.spec.finalizers
+  - title: Namespaces
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+    summary: How namespace deletion works
 setup:
   script: |
     ns=kc-cleanup-003-stuck

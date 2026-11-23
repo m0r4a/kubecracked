@@ -16,6 +16,11 @@ description: |
 hints:
   - "`kubectl get leases -n kube-system`"
   - "`.spec.holderIdentity`"
+docs:
+  - title: Leases
+    url: https://kubernetes.io/docs/concepts/architecture/leases/
+    summary: Node heartbeats and leader election with Lease objects
+    explain: leases.spec.holderIdentity
 files:
   answer.txt: ""
 solution:

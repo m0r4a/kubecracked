@@ -16,6 +16,14 @@ description: |
 hints:
   - "Use `namespaceSelector` in the `from` block."
   - "Test from the other namespaces with the full name: `http://api.kc-netpol-003`."
+docs:
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    summary: Select traffic sources with namespaceSelector and podSelector
+    explain: networkpolicies.spec.ingress.from.namespaceSelector
+  - title: Namespaces
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+    summary: Namespace labels, including the automatic kubernetes.io/metadata.name
 setup:
   manifests: |
     apiVersion: apps/v1

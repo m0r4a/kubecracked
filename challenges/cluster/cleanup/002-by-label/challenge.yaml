@@ -11,6 +11,13 @@ description: |
 hints:
   - "`kubectl get pods --show-labels` or `-l temporary=true`"
   - "`kubectl delete pods -l ...`"
+docs:
+  - title: Labels and selectors
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
+    summary: Key/value tags that Services and controllers use to find objects
+  - title: kubectl delete
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_delete/
+    summary: Delete by name, by type, or with a label selector
 setup:
   script: |
     for i in 1 2 3 4 5; do kubectl run tmp-$i -n "$KC_NS" --image=busybox:1.37 --labels=temporary=true,app=load-test -- sleep 86400 >/dev/null; done

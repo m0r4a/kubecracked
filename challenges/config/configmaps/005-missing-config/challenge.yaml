@@ -12,6 +12,14 @@ description: |
 hints:
   - "`kubectl get pod api` shows the status; `kubectl describe pod api` tells you exactly what's missing."
   - "Compare the ConfigMap the Pod references with the ones that exist (`kubectl get cm`)."
+docs:
+  - title: Configure a Pod to use a ConfigMap
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+    summary: How containers read ConfigMap keys as environment variables
+    explain: pods.spec.containers.env.valueFrom.configMapKeyRef
+  - title: Debug Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+    summary: How to find out why a Pod is Pending, crashing or not ready
 setup:
   manifests: |
     apiVersion: v1

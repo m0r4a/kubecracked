@@ -19,6 +19,14 @@ hints:
   - "CEL macros: `object.spec.containers.all(c, ...)`."
   - "A tag is whatever follows the last `:` after the last `/`. A simpler rule: `c.image.contains(':') && !c.image.endsWith(':latest')` (good enough here)."
   - "Bind with `matchResources.namespaceSelector.matchLabels`."
+docs:
+  - title: Validating Admission Policy
+    url: https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
+    summary: Bindings with namespace selectors, and policy actions
+    explain: validatingadmissionpolicybindings.spec
+  - title: CEL in Kubernetes
+    url: https://kubernetes.io/docs/reference/using-api/cel/
+    summary: String and list functions you can use in expressions
 solution:
   manifests: |
     apiVersion: admissionregistration.k8s.io/v1

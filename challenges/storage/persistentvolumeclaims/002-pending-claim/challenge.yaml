@@ -13,6 +13,15 @@ description: |
 hints:
   - "`kubectl describe pvc reports-data`, then compare with `kubectl get storageclass`."
   - "Most PVC spec fields are immutable after creation. You'll have to recreate it."
+docs:
+  - title: Persistent Volumes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+    summary: PVs, PVCs, binding, access modes and reclaim policies
+    explain: persistentvolumes.spec
+  - title: Storage Classes
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/
+    summary: Provisioners, parameters, binding modes and the default class
+    explain: storageclasses
 setup:
   manifests: |
     apiVersion: v1

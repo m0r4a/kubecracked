@@ -18,6 +18,11 @@ description: |
 hints:
   - "`spec.volumeClaimTemplates` creates PVCs named `<template>-<statefulset>-<ordinal>`."
   - "You still need a `volumeMounts` entry in the container with the template's name."
+docs:
+  - title: "StatefulSets: stable storage"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-storage
+    summary: volumeClaimTemplates give each replica its own claim
+    explain: statefulsets.spec.volumeClaimTemplates
 solution:
   manifests: |
     apiVersion: v1

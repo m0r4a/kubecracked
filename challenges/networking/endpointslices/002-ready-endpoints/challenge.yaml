@@ -11,6 +11,11 @@ description: |
 hints:
   - "`kubectl get endpointslices -l kubernetes.io/service-name=frontend -o yaml` and look at `conditions.ready`."
   - "Or `kubectl describe svc frontend`, which lists only ready endpoints."
+docs:
+  - title: EndpointSlices
+    url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+    summary: "Endpoint conditions: ready, serving and terminating"
+    explain: endpointslices.endpoints.conditions
 files:
   answer.txt: ""
 setup:

@@ -13,6 +13,14 @@ description: |
 hints:
   - "`kubectl get ciliumendpoints -n kc-cep-001`"
   - "`.status.identity.id`"
+docs:
+  - title: Security identities
+    url: https://docs.cilium.io/en/stable/internals/security-identities/
+    summary: How Cilium turns a set of labels into a numeric identity
+  - title: Endpoint CRD
+    url: https://docs.cilium.io/en/stable/network/kubernetes/ciliumendpoint/
+    summary: The CiliumEndpoint object Cilium keeps for every Pod
+    explain: ciliumendpoints.status.identity
 files:
   answer.txt: ""
 setup:

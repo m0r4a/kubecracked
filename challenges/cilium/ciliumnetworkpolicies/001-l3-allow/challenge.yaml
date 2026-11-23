@@ -16,6 +16,17 @@ description: |
 hints:
   - "`apiVersion: cilium.io/v2`, `spec.endpointSelector` selects the protected Pods."
   - "`ingress: [{fromEndpoints: [{matchLabels: ...}], toPorts: [{ports: [{port: \"80\", protocol: TCP}]}]}]`"
+docs:
+  - title: "Cilium policy: layer 3"
+    url: https://docs.cilium.io/en/stable/security/policy/layer3/
+    summary: Select peers by endpoint labels, entities, CIDRs or Services
+    explain: ciliumnetworkpolicies.spec
+  - title: "Cilium policy: layer 4"
+    url: https://docs.cilium.io/en/stable/security/policy/layer4/
+    summary: Limit the allowed ports and protocols of a rule
+  - title: Identity-based policy
+    url: https://docs.cilium.io/en/stable/security/network/identity/
+    summary: Why Cilium matches traffic by label identity instead of IP
 setup:
   manifests: |
     apiVersion: apps/v1

@@ -17,6 +17,14 @@ description: |
 hints:
   - "Once a Pod is selected for Egress, everything not explicitly allowed is dropped. DNS included."
   - "Allow UDP and TCP 53 to the kube-dns Pods in kube-system: `namespaceSelector` on `kubernetes.io/metadata.name: kube-system` + `podSelector` `k8s-app: kube-dns`."
+docs:
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    summary: Egress rules and what a default deny blocks
+    explain: networkpolicies.spec.egress
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+    summary: The DNS names Kubernetes creates for Services and Pods
 setup:
   manifests: |
     apiVersion: apps/v1

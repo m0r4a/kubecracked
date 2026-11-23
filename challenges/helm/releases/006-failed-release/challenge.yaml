@@ -14,6 +14,13 @@ description: |
 hints:
   - "`helm get values broken`: what did they pass?"
   - "`helm upgrade` can fix a failed release; you may need to override or reset the bad value."
+docs:
+  - title: helm status
+    url: https://helm.sh/docs/helm/helm_status/
+    summary: The state of a release and its last deployment notes
+  - title: Using Helm
+    url: https://helm.sh/docs/intro/using_helm/
+    summary: Install, upgrade, roll back and inspect releases
 setup:
   script: |
     helm install broken ./kc-web -n "$KC_NS" --set service.type=LoadBalancr || true

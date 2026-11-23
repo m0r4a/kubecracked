@@ -11,6 +11,15 @@ description: |
 hints:
   - "Compare the DaemonSet's Pod template with the labels on your nodes: `kubectl get nodes --show-labels`."
   - "Every node carries `kubernetes.io/os=linux`."
+docs:
+  - title: DaemonSets
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+    summary: Run one Pod on every eligible node and how its Pods are scheduled
+    explain: daemonsets.spec
+  - title: Assigning Pods to Nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: nodeSelector, node affinity and inter-Pod affinity
+    explain: pods.spec.affinity.nodeAffinity
 setup:
   manifests: |
     apiVersion: apps/v1

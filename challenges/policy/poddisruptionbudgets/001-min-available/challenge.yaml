@@ -11,6 +11,14 @@ description: |
   Create PodDisruptionBudget `web-pdb` that enforces this. Check `kubectl get pdb`: how many disruptions are allowed?
 hints:
   - "`spec.minAvailable` + `spec.selector.matchLabels`"
+docs:
+  - title: Disruptions
+    url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+    summary: Voluntary disruptions and how PodDisruptionBudgets limit them
+    explain: poddisruptionbudgets.spec
+  - title: Specifying a Disruption Budget
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    summary: minAvailable or maxUnavailable, and how to check a PDB
 setup:
   manifests: |
     apiVersion: apps/v1

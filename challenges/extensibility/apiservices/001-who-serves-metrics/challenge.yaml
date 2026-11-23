@@ -15,6 +15,14 @@ description: |
 hints:
   - "`kubectl get apiservices | grep metrics`"
   - "`kubectl get apiservice v1beta1.metrics.k8s.io -o yaml` and look at `spec.service`."
+docs:
+  - title: The aggregation layer
+    url: https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/
+    summary: How extra APIs are served by other servers behind the API server
+    explain: apiservices.spec.service
+  - title: Resource metrics pipeline
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/
+    summary: The Metrics API, metrics-server and kubectl top
 files:
   answer.txt: ""
 solution:

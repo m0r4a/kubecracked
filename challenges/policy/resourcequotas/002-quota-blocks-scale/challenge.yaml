@@ -13,6 +13,15 @@ description: |
 hints:
   - "Pods that are never created leave traces in the ReplicaSet: `kubectl describe rs`."
   - "`kubectl describe quota` shows used vs hard."
+docs:
+  - title: Resource Quotas
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+    summary: Cap the compute resources and object counts of a namespace
+    explain: resourcequotas.spec
+  - title: Deployments
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    summary: "Declarative updates for Pods and ReplicaSets: rollouts, scaling and rollbacks"
+    explain: deployments.spec
 setup:
   manifests: |
     apiVersion: v1

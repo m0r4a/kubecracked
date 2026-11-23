@@ -12,6 +12,14 @@ description: |
 hints:
   - "Jobs need `restartPolicy: Never` or `OnFailure` in the Pod template."
   - "`kubectl create job hello --image=busybox:1.37 -- echo 'hello from a job'` also works."
+docs:
+  - title: Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+    summary: "Run Pods to completion: completions, parallelism, retries and failure handling"
+    explain: jobs.spec
+  - title: kubectl logs
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/
+    summary: Read the logs of a Pod or a Job
 solution:
   script: |
     kubectl create job hello -n "$KC_NS" --image=busybox:1.37 -- sh -c 'echo "hello from a job"'

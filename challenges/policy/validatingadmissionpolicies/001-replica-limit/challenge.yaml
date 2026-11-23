@@ -18,6 +18,14 @@ description: |
 hints:
   - "`spec.matchConstraints.resourceRules` selects what the policy sees; `spec.validations[].expression` is CEL, e.g. `object.spec.replicas <= 5`."
   - "Scope the binding with `matchResources.namespaceSelector` on the label `kubernetes.io/metadata.name`."
+docs:
+  - title: Validating Admission Policy
+    url: https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
+    summary: Policies, bindings and validations written in CEL
+    explain: validatingadmissionpolicies.spec
+  - title: CEL in Kubernetes
+    url: https://kubernetes.io/docs/reference/using-api/cel/
+    summary: The CEL language and the variables available to expressions
 namespace: kc-vap-001
 solution:
   manifests: |

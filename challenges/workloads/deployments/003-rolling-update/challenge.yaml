@@ -13,6 +13,16 @@ description: |
 hints:
   - "`kubectl set image deployment/shop nginx=nginx:1.28-alpine`"
   - "`kubectl annotate deployment/shop kubernetes.io/change-cause=\"upgrade to 1.28\"`, and `kubectl rollout status` waits for completion."
+docs:
+  - title: Updating a Deployment
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment
+    summary: Roll out a new image and follow the rollout
+  - title: kubectl set image
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_set/kubectl_set_image/
+    summary: Change a container image from the command line
+  - title: Annotations
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/
+    summary: Non-identifying metadata such as a change cause
 setup:
   manifests: |
     apiVersion: apps/v1

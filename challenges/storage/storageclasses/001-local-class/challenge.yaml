@@ -16,6 +16,15 @@ description: |
 hints:
   - "`volumeBindingMode: WaitForFirstConsumer`"
   - "StorageClass fields are top-level: there's no `spec`."
+docs:
+  - title: Storage Classes
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/
+    summary: Provisioners, parameters, binding modes and the default class
+    explain: storageclasses
+  - title: Local volumes
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#local
+    summary: Volumes on a node's disk and delayed binding
+    explain: storageclasses.volumeBindingMode
 solution:
   manifests: |
     apiVersion: storage.k8s.io/v1

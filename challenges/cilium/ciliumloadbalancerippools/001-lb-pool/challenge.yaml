@@ -21,6 +21,14 @@ description: |
 hints:
   - "`spec.blocks: [{cidr: ...}]` and `spec.serviceSelector.matchLabels`."
   - "`kubectl get svc public-web` shows `EXTERNAL-IP`."
+docs:
+  - title: LoadBalancer IP Address Management
+    url: https://docs.cilium.io/en/stable/network/lb-ipam/
+    summary: Pools of IPs for LoadBalancer Services and how Services pick one
+    explain: ciliumloadbalancerippools.spec
+  - title: "Services: type LoadBalancer"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#loadbalancer
+    summary: What a LoadBalancer Service is and how it gets an external IP
 setup:
   manifests: |
     apiVersion: v1

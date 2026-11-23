@@ -12,6 +12,11 @@ description: |
 hints:
   - "The field is `spec.persistentVolumeReclaimPolicy`."
   - "`kubectl patch pv NAME -p '{\"spec\":{...}}'`"
+docs:
+  - title: Change the reclaim policy of a PersistentVolume
+    url: https://kubernetes.io/docs/tasks/administer-cluster/change-pv-reclaim-policy/
+    summary: Why and how to switch a volume to Retain
+    explain: persistentvolumes.spec.persistentVolumeReclaimPolicy
 setup:
   manifests: |
     apiVersion: v1

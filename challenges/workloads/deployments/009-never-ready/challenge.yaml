@@ -12,6 +12,14 @@ description: |
 hints:
   - "`kubectl describe pod` shows probe failures in the Events."
   - "What port does nginx listen on? What port is the probe hitting?"
+docs:
+  - title: Liveness, readiness and startup probes
+    url: https://kubernetes.io/docs/concepts/workloads/pods/probes/
+    summary: What readiness decides for a Pod
+    explain: pods.spec.containers.readinessProbe
+  - title: Debug Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+    summary: How to find out why a Pod is Pending, crashing or not ready
 setup:
   manifests: |
     apiVersion: apps/v1

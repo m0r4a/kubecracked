@@ -19,6 +19,11 @@ description: |
 hints:
   - "`aggregationRule.clusterRoleSelectors[].matchLabels`"
   - "Leave `rules` of the aggregated role empty; the controller manages it."
+docs:
+  - title: Aggregated ClusterRoles
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#aggregated-clusterroles
+    summary: Build a ClusterRole from others selected by label
+    explain: clusterroles.aggregationRule
 solution:
   manifests: |
     apiVersion: rbac.authorization.k8s.io/v1

@@ -18,6 +18,13 @@ description: |
 hints:
   - "Add `templates/configmap.yaml` using `{{ .Release.Name }}-message` and `{{ .Values.message | quote }}`."
   - "`helm lint ./kc-api` and `helm template api ./kc-api` before installing."
+docs:
+  - title: Chart template guide
+    url: https://helm.sh/docs/chart_template_guide/getting_started/
+    summary: Create a chart and write your first templates
+  - title: Built-in objects
+    url: https://helm.sh/docs/chart_template_guide/builtin_objects/
+    summary: Release, Values, Chart and the other objects templates can use
 solution:
   script: |
     helm create kc-api >/dev/null

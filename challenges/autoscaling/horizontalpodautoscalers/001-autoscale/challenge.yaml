@@ -14,6 +14,14 @@ description: |
   Watch `kubectl get hpa -w`. The HPA should immediately scale `web` up to the minimum.
 hints:
   - "`kubectl autoscale deployment web --cpu=50% --min=2 --max=6` (older kubectl: `--cpu-percent=50`)."
+docs:
+  - title: Horizontal Pod Autoscaling
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+    summary: How the HPA computes the desired replicas from metrics
+    explain: horizontalpodautoscalers.spec
+  - title: kubectl autoscale
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_autoscale/
+    summary: Create an HPA for a Deployment from the command line
 setup:
   manifests: |
     apiVersion: apps/v1

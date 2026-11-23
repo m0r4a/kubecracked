@@ -11,6 +11,14 @@ description: |
 hints:
   - "`kubectl get pods --field-selector=status.phase=Succeeded`"
   - "Field selectors support `!=` and commas (AND): `status.phase!=Running,status.phase!=Pending`."
+docs:
+  - title: Field selectors
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/
+    summary: Select objects by fields such as status.phase
+  - title: Pod lifecycle
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+    summary: Pod phases, container states and restart policies
+    explain: pods.status.containerStatuses
 setup:
   script: |
     for i in 1 2 3; do kubectl run done-$i -n "$KC_NS" --image=busybox:1.37 --restart=Never -- true >/dev/null; done

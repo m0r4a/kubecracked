@@ -16,6 +16,15 @@ description: |
 hints:
   - "`kubectl get rc legacy-web -o yaml` gives you the template to reuse."
   - "If you orphan the RC's Pods, the new ReplicaSet may adopt them. Think about whether that's what you want."
+docs:
+  - title: ReplicationController
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/replicationcontroller/
+    summary: The legacy controller and what replaced it
+    explain: replicationcontrollers.spec
+  - title: Deployments
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    summary: "Declarative updates for Pods and ReplicaSets: rollouts, scaling and rollbacks"
+    explain: deployments.spec
 setup:
   manifests: |
     apiVersion: v1

@@ -11,6 +11,11 @@ description: |
   Create Service `database` of type **ExternalName** pointing at `db.legacy.example.com`.
 hints:
   - "ExternalName Services have no selector and no ports are required; DNS returns a CNAME."
+docs:
+  - title: "Services: type ExternalName"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#externalname
+    summary: A Service that is a DNS alias for an outside host
+    explain: services.spec.externalName
 solution:
   manifests: |
     apiVersion: v1

@@ -17,6 +17,14 @@ description: |
 hints:
   - "`kubectl auth can-i patch deployments.apps -n kc-role-003 --as=system:serviceaccount:kc-role-003:ci`"
   - "Check the Role's apiGroups and the binding's subject (name *and* namespace)."
+docs:
+  - title: Using RBAC authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: Roles, ClusterRoles and their bindings, with many examples
+    explain: roles.rules
+  - title: kubectl auth can-i
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/
+    summary: Check what a user or ServiceAccount is allowed to do
 setup:
   manifests: |
     apiVersion: v1

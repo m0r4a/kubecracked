@@ -20,6 +20,14 @@ hints:
   - "`openssl genrsa -out kc-dev.key 2048` and `openssl req -new -key kc-dev.key -subj \"/CN=kc-dev/O=kc-devs\" -out kc-dev.csr`"
   - "`spec.request` is the base64 of the CSR file (`base64 -w0 kc-dev.csr`). Approve with `kubectl certificate approve kc-dev`."
   - "`kubectl get csr kc-dev -o jsonpath='{.status.certificate}' | base64 -d > kc-dev.crt`"
+docs:
+  - title: Certificates and Certificate Signing Requests
+    url: https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/
+    summary: Request, approve and fetch a certificate, including a normal user example
+    explain: certificatesigningrequests.spec
+  - title: "Authenticating: X509 client certificates"
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authentication/#x509-client-certificates
+    summary: How the CN and O of a certificate become user and groups
 namespace: ""
 solution:
   script: |

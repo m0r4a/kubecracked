@@ -12,6 +12,14 @@ description: |
 hints:
   - "`kubectl label node <name> kubecracked.dev/disk=ssd`"
   - "`spec.nodeSelector` on the Pod."
+docs:
+  - title: Assigning Pods to Nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: Node labels and nodeSelector
+    explain: pods.spec.nodeSelector
+  - title: kubectl label
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_label/
+    summary: Add and remove labels on any object
 solution:
   script: |
     node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')

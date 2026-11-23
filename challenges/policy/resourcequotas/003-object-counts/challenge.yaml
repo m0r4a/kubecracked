@@ -16,6 +16,11 @@ description: |
 hints:
   - "Generic syntax: `count/<resource>.<group>`, e.g. `count/configmaps`."
   - "NodePorts have their own key: `services.nodeports`."
+docs:
+  - title: Object count quota
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/#quota-on-object-count
+    summary: Limit how many objects of each kind a namespace can hold
+    explain: resourcequotas.spec.hard
 solution:
   manifests: |
     apiVersion: v1

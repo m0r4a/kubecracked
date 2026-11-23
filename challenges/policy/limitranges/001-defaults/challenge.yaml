@@ -15,6 +15,14 @@ description: |
 hints:
   - "`spec.limits[]` with `type: Container`, `default` (limits) and `defaultRequest`."
   - "Defaults are applied at admission: create the LimitRange *before* the Pod."
+docs:
+  - title: Limit Ranges
+    url: https://kubernetes.io/docs/concepts/policy/limit-range/
+    summary: Per-container defaults and min/max for requests and limits in a namespace
+    explain: limitranges.spec.limits
+  - title: Default requests and limits
+    url: https://kubernetes.io/docs/tasks/administer-cluster/manage-resources/memory-default-namespace/
+    summary: Set namespace defaults for memory with a LimitRange
 solution:
   manifests: |
     apiVersion: v1

@@ -14,6 +14,13 @@ description: |
 hints:
   - "`helm history api -n kc-helm-003`"
   - "`helm rollback api <revision>`"
+docs:
+  - title: helm rollback
+    url: https://helm.sh/docs/helm/helm_rollback/
+    summary: Roll a release back to an earlier revision
+  - title: helm history
+    url: https://helm.sh/docs/helm/helm_history/
+    summary: List the revisions of a release and their status
 setup:
   script: |
     helm install api ./kc-web -n "$KC_NS" --wait

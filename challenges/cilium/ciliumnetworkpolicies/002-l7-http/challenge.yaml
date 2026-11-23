@@ -17,6 +17,11 @@ description: |
 hints:
   - "Add `rules.http` inside `toPorts`: `[{method: GET, path: \"/public/.*\"}]`. Paths are regexes."
   - "L7 rules are enforced by Cilium's Envoy proxy."
+docs:
+  - title: "Cilium policy: layer 7"
+    url: https://docs.cilium.io/en/stable/security/policy/layer7/
+    summary: HTTP rules by method and path in a CiliumNetworkPolicy
+    explain: ciliumnetworkpolicies.spec.ingress.toPorts.rules
 setup:
   manifests: |
     apiVersion: v1

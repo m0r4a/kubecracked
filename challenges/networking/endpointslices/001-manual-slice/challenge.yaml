@@ -17,6 +17,14 @@ description: |
 hints:
   - "Find the IP: `kubectl get pod backend -o wide`."
   - "The slice needs the label `kubernetes.io/service-name: legacy-db`, `addressType: IPv4`, and a port whose `name` matches the Service port name (both empty is fine)."
+docs:
+  - title: EndpointSlices
+    url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+    summary: The address lists behind a Service and who manages them
+    explain: endpointslices
+  - title: Services without selectors
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#services-without-selectors
+    summary: Point a Service at backends you list yourself
 setup:
   manifests: |
     apiVersion: v1

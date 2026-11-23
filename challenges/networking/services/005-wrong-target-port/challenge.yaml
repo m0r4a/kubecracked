@@ -13,6 +13,14 @@ description: |
 hints:
   - "Endpoints exist, so the selector is fine. Look at the ports."
   - "What port does the container listen on (`kubectl get deploy billing -o yaml`)? Compare it with the Service's `targetPort`."
+docs:
+  - title: "Services: defining a Service"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#defining-a-service
+    summary: How port and targetPort map traffic to the Pods
+    explain: services.spec.ports.targetPort
+  - title: Debug Services
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+    summary: A step by step checklist for a Service that doesn't answer
 setup:
   manifests: |
     apiVersion: apps/v1

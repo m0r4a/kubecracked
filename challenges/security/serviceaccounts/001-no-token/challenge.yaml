@@ -16,6 +16,15 @@ description: |
 hints:
   - "`spec.serviceAccountName` on the Pod."
   - "`automountServiceAccountToken: false` works on the Pod (or on the ServiceAccount)."
+docs:
+  - title: Configure Service Accounts for Pods
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/
+    summary: Opt out of API credential automounting
+    explain: serviceaccounts.automountServiceAccountToken
+  - title: Service Accounts
+    url: https://kubernetes.io/docs/concepts/security/service-accounts/
+    summary: Identities for workloads and how their tokens are issued
+    explain: serviceaccounts
 solution:
   manifests: |
     apiVersion: v1

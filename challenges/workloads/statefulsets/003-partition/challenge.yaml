@@ -13,6 +13,14 @@ description: |
 hints:
   - "StatefulSets roll out in reverse ordinal order."
   - "`spec.updateStrategy.rollingUpdate.partition`: only Pods with ordinal >= partition are updated."
+docs:
+  - title: Partitioned rolling updates
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#partitions
+    summary: Update only the Pods with an ordinal at or above the partition
+    explain: statefulsets.spec.updateStrategy.rollingUpdate
+  - title: Update objects with kubectl patch
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/update-api-object-kubectl-patch/
+    summary: Strategic merge, JSON merge and JSON patches from the command line
 setup:
   manifests: |
     apiVersion: v1

@@ -15,6 +15,11 @@ description: |
 hints:
   - "`affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[].matchExpressions[]`"
   - "`preferredDuringSchedulingIgnoredDuringExecution[]` takes `weight` and `preference.matchExpressions`."
+docs:
+  - title: Assigning Pods to Nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: nodeSelector, node affinity and inter-Pod affinity
+    explain: pods.spec.affinity.nodeAffinity
 solution:
   manifests: |
     apiVersion: v1

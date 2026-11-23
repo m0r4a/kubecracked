@@ -14,6 +14,14 @@ description: |
 hints:
   - "`kubectl create deployment web --image=nginx:1.27-alpine --replicas=3 --dry-run=client -o yaml` gives you a skeleton."
   - "`spec.selector.matchLabels` must match `spec.template.metadata.labels`."
+docs:
+  - title: Deployments
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    summary: "Declarative updates for Pods and ReplicaSets: rollouts, scaling and rollbacks"
+    explain: deployments.spec
+  - title: Labels and selectors
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
+    summary: Key/value tags that Services and controllers use to find objects
 solution:
   manifests: |
     apiVersion: apps/v1

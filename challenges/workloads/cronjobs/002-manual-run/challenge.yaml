@@ -10,6 +10,14 @@ description: |
   Trigger it manually by creating a Job named `invoices-manual` **from the CronJob** (don't copy the YAML by hand).
 hints:
   - "`kubectl create job --help` and look for `--from`."
+docs:
+  - title: kubectl create job
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_job/
+    summary: Create a Job, also from an existing CronJob
+  - title: CronJobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+    summary: "Jobs on a schedule: cron syntax, concurrency and history limits"
+    explain: cronjobs.spec
 setup:
   manifests: |
     apiVersion: batch/v1

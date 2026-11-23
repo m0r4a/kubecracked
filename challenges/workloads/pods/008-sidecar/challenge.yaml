@@ -15,6 +15,14 @@ description: |
 hints:
   - "Declare the volume once in `spec.volumes` and add a `volumeMounts` entry to each container."
   - "Run the loop with `command: [sh, -c, '...']`."
+docs:
+  - title: "Volumes: emptyDir"
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
+    summary: A scratch volume shared by the containers of a Pod
+    explain: pods.spec.volumes.emptyDir
+  - title: Sidecar containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+    summary: Helper containers that run next to the main one
 solution:
   manifests: |
     apiVersion: v1

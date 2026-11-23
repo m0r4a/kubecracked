@@ -17,6 +17,15 @@ description: |
 hints:
   - "`ingressDeny` with `fromEntities: [all]` drops everything, and deny rules win over allow rules."
   - "`spec.endpointSelector.matchLabels` on the quarantine label."
+docs:
+  - title: CiliumClusterwideNetworkPolicy
+    url: https://docs.cilium.io/en/stable/network/kubernetes/policy/
+    summary: Cilium's policy resources, including the cluster-wide one
+    explain: ciliumclusterwidenetworkpolicies.spec
+  - title: "Cilium policy: layer 3"
+    url: https://docs.cilium.io/en/stable/security/policy/layer3/
+    summary: Select peers by endpoint labels, entities, CIDRs or Services
+    explain: ciliumnetworkpolicies.spec
 setup:
   manifests: |
     apiVersion: v1

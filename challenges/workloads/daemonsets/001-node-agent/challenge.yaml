@@ -15,6 +15,11 @@ description: |
 hints:
   - "A DaemonSet has no `replicas` field; the scheduler places one Pod per eligible node."
   - "Use a `hostPath` volume with `path: /var/log` and `readOnly: true` on the mount."
+docs:
+  - title: DaemonSets
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+    summary: Run one Pod on every eligible node and how its Pods are scheduled
+    explain: daemonsets.spec
 solution:
   manifests: |
     apiVersion: apps/v1

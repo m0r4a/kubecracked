@@ -15,6 +15,13 @@ hints:
   - "`kubectl get all -n kc-cleanup-001` doesn't show everything: ConfigMaps, Secrets and cluster-scoped objects are missing."
   - "`kubectl delete deploy,svc,job,cronjob -n kc-cleanup-001 --all`, then pick ConfigMaps by name."
   - "Every namespace has a `kube-root-ca.crt` ConfigMap managed by Kubernetes; it can stay."
+docs:
+  - title: Namespaces
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+    summary: Which objects live in a namespace and which are cluster-scoped
+  - title: kubectl delete
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_delete/
+    summary: Delete by name, by type, by label or everything in a namespace
 setup:
   manifests: |
     apiVersion: apps/v1

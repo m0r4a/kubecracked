@@ -12,6 +12,11 @@ description: |
   kills the old Pods before starting new ones.
 hints:
   - "There are two strategy types: `RollingUpdate` and ..."
+docs:
+  - title: Deployment strategy
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy
+    summary: The two strategies and when old and new Pods overlap
+    explain: deployments.spec.strategy
 solution:
   manifests: |
     apiVersion: apps/v1

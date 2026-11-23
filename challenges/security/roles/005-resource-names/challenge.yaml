@@ -13,6 +13,11 @@ description: |
 hints:
   - "`resourceNames` restricts a rule to named objects."
   - "Note: `list`/`watch`/`create` can't be meaningfully restricted by name."
+docs:
+  - title: Referring to resources
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources
+    summary: Limiting a rule to named objects with resourceNames
+    explain: roles.rules.resourceNames
 setup:
   manifests: |
     apiVersion: v1

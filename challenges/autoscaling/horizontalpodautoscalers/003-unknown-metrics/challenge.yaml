@@ -13,6 +13,14 @@ description: |
 hints:
   - "`kubectl describe hpa api`: read the conditions and events."
   - "Utilization is a percentage of what?"
+docs:
+  - title: Horizontal Pod Autoscaling
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+    summary: How the HPA computes utilization from Pod metrics
+    explain: horizontalpodautoscalers.status
+  - title: Resource metrics pipeline
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/
+    summary: How metrics-server collects CPU and memory for kubectl top and the HPA
 setup:
   manifests: |
     apiVersion: apps/v1

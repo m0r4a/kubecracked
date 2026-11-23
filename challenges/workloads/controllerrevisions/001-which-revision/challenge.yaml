@@ -13,6 +13,14 @@ description: |
 hints:
   - "`kubectl get controllerrevisions -n kc-cr-001`"
   - "`kubectl rollout history ds/collector --revision=N` or read `.data` and `.revision` of each ControllerRevision."
+docs:
+  - title: ControllerRevision API
+    url: https://kubernetes.io/docs/reference/kubernetes-api/apps/controller-revision-v1/
+    summary: The object DaemonSets and StatefulSets store their history in
+    explain: controllerrevisions.revision
+  - title: Perform a rollback on a DaemonSet
+    url: https://kubernetes.io/docs/tasks/manage-daemon/rollback-daemon-set/
+    summary: List DaemonSet revisions and inspect each one
 files:
   answer.txt: ""
 setup:

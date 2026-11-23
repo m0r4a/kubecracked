@@ -16,7 +16,7 @@ hints:
   - "`livenessProbe.tcpSocket.port` and `initialDelaySeconds`."
 docs:
   - title: Liveness, readiness and startup probes
-    url: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+    url: https://kubernetes.io/docs/concepts/workloads/pods/probes/
     summary: What each probe decides and what happens when it fails
   - title: Configure probes
     url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/

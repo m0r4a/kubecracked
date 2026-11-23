@@ -15,6 +15,14 @@ description: |
 hints:
   - "Headless means `clusterIP: None`."
   - "`spec.serviceName` links the StatefulSet with its governing Service."
+docs:
+  - title: StatefulSets
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+    summary: Stable names, storage and ordered rollouts for stateful apps
+    explain: statefulsets.spec
+  - title: StatefulSet basics
+    url: https://kubernetes.io/docs/tutorials/stateful-application/basic-stateful-set/
+    summary: A tutorial on ordered Pods, stable names and their DNS
 solution:
   manifests: |
     apiVersion: v1

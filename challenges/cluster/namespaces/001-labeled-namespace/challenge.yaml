@@ -13,6 +13,14 @@ description: |
 hints:
   - "`kubectl create namespace kc-sandbox`"
   - "`kubectl label namespace kc-sandbox env=dev team=platform`"
+docs:
+  - title: Namespaces
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+    summary: What namespaces isolate and how to create and use them
+  - title: Annotations
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/
+    summary: Non-identifying metadata, and how it differs from labels
+    explain: namespaces.metadata.annotations
 solution:
   script: |
     kubectl create namespace kc-sandbox

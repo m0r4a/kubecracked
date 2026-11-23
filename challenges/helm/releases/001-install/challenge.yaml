@@ -12,6 +12,13 @@ description: |
   `helm list`, `helm status web`, `helm get manifest web`.
 hints:
   - "`helm install <release> <chart-path> -n <namespace>`"
+docs:
+  - title: Using Helm
+    url: https://helm.sh/docs/intro/using_helm/
+    summary: Install, upgrade, roll back and inspect releases
+  - title: helm install
+    url: https://helm.sh/docs/helm/helm_install/
+    summary: Install a chart from a directory, repo or registry
 solution:
   script: |
     helm install web ./kc-web -n "$KC_NS" --wait

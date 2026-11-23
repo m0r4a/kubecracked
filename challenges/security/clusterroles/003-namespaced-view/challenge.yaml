@@ -14,6 +14,14 @@ description: |
 hints:
   - "A RoleBinding's `roleRef.kind` can be `ClusterRole`."
   - "`kubectl create rolebinding auditor-view --clusterrole=view ...`"
+docs:
+  - title: User-facing roles
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles
+    summary: The built-in view, edit and admin ClusterRoles
+  - title: RoleBinding and ClusterRoleBinding
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#rolebinding-and-clusterrolebinding
+    summary: Granting a ClusterRole inside one namespace
+    explain: rolebindings.roleRef
 setup:
   manifests: |
     apiVersion: v1

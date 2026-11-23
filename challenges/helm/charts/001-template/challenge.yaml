@@ -13,6 +13,13 @@ description: |
   Great for code review and GitOps pipelines.
 hints:
   - "`helm template <release> <chart> --set ... > rendered.yaml`"
+docs:
+  - title: helm template
+    url: https://helm.sh/docs/helm/helm_template/
+    summary: Render a chart locally without installing it
+  - title: Values files
+    url: https://helm.sh/docs/chart_template_guide/values_files/
+    summary: How values from the chart, files and flags are merged
 solution:
   script: |
     helm template preview ./kc-web --set replicaCount=4 --set image.tag=1.26-alpine > rendered.yaml

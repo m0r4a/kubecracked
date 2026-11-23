@@ -13,6 +13,15 @@ description: |
 hints:
   - "`kubectl describe node <control-plane>` and look at `Taints`."
   - "Add a toleration for `node-role.kubernetes.io/control-plane` (or a broad `operator: Exists`)."
+docs:
+  - title: DaemonSets
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+    summary: Run one Pod on every eligible node and how its Pods are scheduled
+    explain: daemonsets.spec
+  - title: Taints and tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    summary: How nodes repel Pods and how Pods tolerate that
+    explain: pods.spec.tolerations
 solution:
   manifests: |
     apiVersion: apps/v1

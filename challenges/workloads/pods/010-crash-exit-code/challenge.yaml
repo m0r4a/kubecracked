@@ -13,6 +13,14 @@ description: |
 hints:
   - "Look under `Last State: Terminated` in `kubectl describe pod`."
   - "`.status.containerStatuses[0].lastState.terminated.exitCode`"
+docs:
+  - title: Pod lifecycle
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+    summary: Pod phases, container states and restart policies
+    explain: pods.status.containerStatuses
+  - title: Debug running Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+    summary: Logs, describe, exec and ephemeral containers on a live Pod
 files:
   answer.txt: ""
 setup:

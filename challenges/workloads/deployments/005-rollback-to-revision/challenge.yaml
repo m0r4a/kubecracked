@@ -13,6 +13,13 @@ description: |
 hints:
   - "`kubectl rollout history deployment/catalog --revision=N` shows the Pod template of revision N."
   - "`kubectl rollout undo deployment/catalog --to-revision=N`"
+docs:
+  - title: Rolling back a Deployment
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
+    summary: Read the rollout history and go back to a given revision
+  - title: kubectl rollout history
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_history/
+    summary: List revisions and show the template of one
 setup:
   manifests: |
     apiVersion: apps/v1

@@ -12,6 +12,14 @@ description: |
   Check it with `nslookup` from `client`.
 hints:
   - "`clusterIP: None`"
+docs:
+  - title: Headless Services
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#headless-services
+    summary: Services without a cluster IP and what their DNS returns
+    explain: services.spec.clusterIP
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+    summary: The DNS names Kubernetes creates for Services and Pods
 setup:
   manifests: |
     apiVersion: apps/v1

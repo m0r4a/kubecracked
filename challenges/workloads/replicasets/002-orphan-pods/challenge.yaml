@@ -13,6 +13,14 @@ description: |
 hints:
   - "By default, deleting an owner cascades to its dependents."
   - "Look at `kubectl delete --cascade=...`"
+docs:
+  - title: Use cascading deletion
+    url: https://kubernetes.io/docs/tasks/administer-cluster/use-cascading-deletion/
+    summary: Foreground, background and orphan deletion of dependents
+  - title: Owners and dependents
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/
+    summary: ownerReferences and what happens when an owner is deleted
+    explain: pods.metadata.ownerReferences
 setup:
   manifests: |
     apiVersion: apps/v1

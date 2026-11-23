@@ -10,6 +10,11 @@ description: |
   Write the **reason** of its `Failed` condition (a single CamelCase word) into `answer.txt`.
 hints:
   - "`kubectl describe job importer` or `kubectl get job importer -o yaml` and look at `status.conditions`."
+docs:
+  - title: Handling Pod and container failures
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#handling-pod-and-container-failures
+    summary: How a Job handles failed Pods and containers
+    explain: jobs.status.conditions
 files:
   answer.txt: ""
 setup:

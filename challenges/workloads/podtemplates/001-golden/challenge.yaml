@@ -15,6 +15,11 @@ description: |
   Look at `kubectl explain podtemplate` while you're at it.
 hints:
   - "The structure is `apiVersion: v1`, `kind: PodTemplate`, then `template:` (metadata + spec) at the top level, with no `spec:` wrapper."
+docs:
+  - title: Pod templates
+    url: https://kubernetes.io/docs/concepts/workloads/pods/#pod-templates
+    summary: How controllers use Pod templates
+    explain: podtemplates.template
 solution:
   manifests: |
     apiVersion: v1

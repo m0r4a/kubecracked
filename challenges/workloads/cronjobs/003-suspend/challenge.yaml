@@ -16,6 +16,11 @@ description: |
   - evaluate the schedule in the `America/Mexico_City` time zone
 hints:
   - "`spec.suspend`, `spec.concurrencyPolicy`, `spec.startingDeadlineSeconds`, `spec.timeZone`"
+docs:
+  - title: CronJobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+    summary: Concurrency policy, suspending and history limits
+    explain: cronjobs.spec.concurrencyPolicy
 setup:
   manifests: |
     apiVersion: batch/v1

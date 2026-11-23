@@ -11,6 +11,13 @@ description: |
   - `MODE=development`
 hints:
   - "`kubectl create configmap app-config --from-literal=KEY=VALUE ...`"
+docs:
+  - title: ConfigMaps
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    summary: Non-secret configuration as key/value pairs, consumed as env vars or files
+  - title: kubectl create configmap
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_configmap/
+    summary: Create ConfigMaps from literals, files or env files
 solution:
   script: |
     kubectl create configmap app-config -n "$KC_NS" --from-literal=LOG_LEVEL=debug --from-literal=MODE=development

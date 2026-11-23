@@ -11,6 +11,14 @@ description: |
 hints:
   - "`kubectl get events -n kc-events-001 --field-selector involvedObject.name=ghost`"
   - "`kubectl events --for pod/ghost -n kc-events-001` is the newer command."
+docs:
+  - title: kubectl events
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_events/
+    summary: List and filter events, for one object or a namespace
+  - title: Event API
+    url: https://kubernetes.io/docs/reference/kubernetes-api/core/event-v1/
+    summary: "The fields of an event: type, reason, message and regarding object"
+    explain: events.reason
 files:
   answer.txt: ""
 setup:

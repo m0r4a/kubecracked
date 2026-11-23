@@ -17,6 +17,14 @@ description: |
 hints:
   - "Some fields go in the Pod-level `securityContext`, others only exist in the container-level one."
   - "`readOnlyRootFilesystem`, `allowPrivilegeEscalation` and `capabilities` are container-level."
+docs:
+  - title: Configure a security context
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+    summary: User and group IDs, privilege escalation, capabilities and seccomp
+    explain: pods.spec.containers.securityContext
+  - title: Pod Security Standards
+    url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+    summary: What the privileged, baseline and restricted profiles require
 solution:
   manifests: |
     apiVersion: v1

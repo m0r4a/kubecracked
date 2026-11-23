@@ -13,6 +13,11 @@ description: |
 hints:
   - "`apiVersion: scheduling.k8s.io/v1`, fields `value`, `globalDefault`, `description` at the top level."
   - "Pods reference it with `spec.priorityClassName`."
+docs:
+  - title: Pod priority and preemption
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/
+    summary: PriorityClasses and how the scheduler uses them
+    explain: priorityclasses
 solution:
   manifests: |
     apiVersion: scheduling.k8s.io/v1

@@ -13,6 +13,11 @@ description: |
 hints:
   - "`spec.strategy.rollingUpdate.{maxSurge,maxUnavailable}`"
   - "`spec.minReadySeconds` and `spec.revisionHistoryLimit`"
+docs:
+  - title: Deployment strategy
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy
+    summary: "Rolling update knobs: maxSurge, maxUnavailable, minReadySeconds"
+    explain: deployments.spec.strategy.rollingUpdate
 solution:
   manifests: |
     apiVersion: apps/v1

@@ -15,6 +15,11 @@ description: |
 hints:
   - "`apiVersion: networking.k8s.io/v1`, `kind: IngressClass`, `spec.controller`."
   - "The default class is marked with the annotation `ingressclass.kubernetes.io/is-default-class`."
+docs:
+  - title: Ingress class
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/#ingress-class
+    summary: IngressClass objects, controllers and the default class
+    explain: ingressclasses.spec
 solution:
   manifests: |
     apiVersion: networking.k8s.io/v1

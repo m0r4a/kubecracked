@@ -13,6 +13,13 @@ description: |
 hints:
   - "`kubectl auth whoami`"
   - "`kubectl auth whoami -o jsonpath='{.status.userInfo.username}'`"
+docs:
+  - title: kubectl auth whoami
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_whoami/
+    summary: Ask the API server which user and groups you authenticate as
+  - title: Authenticating
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
+    summary: Users, groups and the ways clients prove who they are
 files:
   answer.txt: ""
 solution:

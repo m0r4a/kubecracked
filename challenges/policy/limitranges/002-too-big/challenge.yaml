@@ -13,6 +13,15 @@ description: |
 hints:
   - "`kubectl describe rs -l app=cache` shows why Pod creation is forbidden."
   - "Compare the container's memory request/limit with the LimitRange's `max`."
+docs:
+  - title: Limit Ranges
+    url: https://kubernetes.io/docs/concepts/policy/limit-range/
+    summary: Per-container defaults and min/max for requests and limits in a namespace
+    explain: limitranges.spec.limits
+  - title: Resource management for containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: How requests drive scheduling and limits drive enforcement
+    explain: pods.spec.containers.resources
 setup:
   manifests: |
     apiVersion: v1

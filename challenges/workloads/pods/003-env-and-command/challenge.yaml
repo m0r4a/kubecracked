@@ -14,6 +14,15 @@ description: |
 hints:
   - "Use `command: [\"sh\", \"-c\"]` and put the script in `args`."
   - "Environment variables live in `spec.containers[].env` as `name`/`value` pairs."
+docs:
+  - title: Define a command and arguments
+    url: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/
+    summary: command, args and how they relate to the image's entrypoint
+    explain: pods.spec.containers.command
+  - title: Define environment variables
+    url: https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/
+    summary: Set env vars on a container and use them in its command
+    explain: pods.spec.containers.env
 solution:
   manifests: |
     apiVersion: v1

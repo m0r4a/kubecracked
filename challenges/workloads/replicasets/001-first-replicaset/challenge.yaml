@@ -15,6 +15,11 @@ description: |
   Then try `kubectl set image rs/frontend ...` and notice what happens (or doesn't) to the running Pods.
 hints:
   - "A ReplicaSet manifest looks almost exactly like a Deployment with `kind: ReplicaSet`."
+docs:
+  - title: ReplicaSet
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
+    summary: Keep a set of identical Pods running, and how it picks its Pods
+    explain: replicasets.spec
 solution:
   notes: Changing a ReplicaSet's template does not touch existing Pods. Rolling updates are what Deployments add on top.
   manifests: |

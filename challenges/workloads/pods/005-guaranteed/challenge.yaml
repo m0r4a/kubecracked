@@ -15,6 +15,15 @@ description: |
 hints:
   - "Guaranteed needs requests == limits for cpu *and* memory in *every* container."
   - "If you only set limits, Kubernetes copies them into requests."
+docs:
+  - title: Pod Quality of Service classes
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/
+    summary: Guaranteed, Burstable and BestEffort, and what each requires
+    explain: pods.status.qosClass
+  - title: Resource management for containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: How requests drive scheduling and limits drive enforcement
+    explain: pods.spec.containers.resources
 solution:
   manifests: |
     apiVersion: v1

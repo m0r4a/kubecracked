@@ -13,6 +13,10 @@ description: |
   Uninstall it accordingly. Its Kubernetes resources must be gone.
 hints:
   - "`helm uninstall --help`"
+docs:
+  - title: helm uninstall
+    url: https://helm.sh/docs/helm/helm_uninstall/
+    summary: Remove a release, and the flags that change what is kept
 setup:
   script: |
     helm install legacy ./kc-web -n "$KC_NS" --wait

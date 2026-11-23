@@ -14,6 +14,14 @@ description: |
 hints:
   - "`kubectl describe pod storefront -n kc-pods-006` and read the Events at the bottom."
   - "Look very carefully at the image tag."
+docs:
+  - title: Images
+    url: https://kubernetes.io/docs/concepts/containers/images/
+    summary: Image names, tags, pull policies and ImagePullBackOff
+    explain: pods.spec.containers.image
+  - title: Debug Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+    summary: How to find out why a Pod is Pending, crashing or not ready
 setup:
   manifests: |
     apiVersion: v1

@@ -13,6 +13,14 @@ description: |
   `client` must be able to reach `http://api:8080`.
 hints:
   - "`kubectl expose deployment api --port=... --target-port=...`"
+docs:
+  - title: kubectl expose
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_expose/
+    summary: Create a Service for a Deployment, Pod or ReplicaSet
+  - title: Services
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
+    summary: A stable virtual IP and DNS name in front of a changing set of Pods
+    explain: services.spec
 setup:
   manifests: |
     apiVersion: apps/v1

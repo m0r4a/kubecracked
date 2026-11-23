@@ -29,6 +29,18 @@ description: |
 hints:
   - "Build it piece by piece and verify often: every check tells you what's still missing."
   - "Remember NetworkPolicy ports refer to the Pod port (8080), not the Service port."
+docs:
+  - title: Deployments
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    summary: "Declarative updates for Pods and ReplicaSets: rollouts, scaling and rollbacks"
+    explain: deployments.spec
+  - title: Configure a security context
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+    summary: Run as non-root, drop capabilities and lock down the filesystem
+    explain: pods.spec.containers.securityContext
+  - title: Liveness, readiness and startup probes
+    url: https://kubernetes.io/docs/concepts/workloads/pods/probes/
+    summary: What each probe decides and what happens when it fails
 setup:
   manifests: |
     apiVersion: v1

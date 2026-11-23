@@ -12,6 +12,15 @@ description: |
   - is deleted automatically **600 seconds** after it finishes
 hints:
   - "`activeDeadlineSeconds`, `backoffLimit`, `ttlSecondsAfterFinished`. All in the Job spec, not the Pod spec."
+docs:
+  - title: Job termination and cleanup
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#job-termination-and-cleanup
+    summary: activeDeadlineSeconds and backoffLimit
+    explain: jobs.spec.activeDeadlineSeconds
+  - title: Automatic cleanup for finished Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/
+    summary: Delete finished Jobs after a TTL
+    explain: jobs.spec.ttlSecondsAfterFinished
 solution:
   manifests: |
     apiVersion: batch/v1

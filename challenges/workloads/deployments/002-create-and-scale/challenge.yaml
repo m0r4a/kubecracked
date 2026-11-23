@@ -12,6 +12,13 @@ description: |
 hints:
   - "`kubectl create deployment --help`"
   - "`kubectl scale deployment api --replicas=4`"
+docs:
+  - title: kubectl create deployment
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_deployment/
+    summary: Create a Deployment from the command line
+  - title: kubectl scale
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_scale/
+    summary: Set the replica count of a workload
 solution:
   script: |
     kubectl create deployment api -n "$KC_NS" --image=nginx:1.27-alpine --replicas=2

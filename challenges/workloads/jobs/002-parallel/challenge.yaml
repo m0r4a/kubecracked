@@ -12,6 +12,11 @@ description: |
   Watch it with `kubectl get pods -w` to see the parallelism.
 hints:
   - "`spec.completions` and `spec.parallelism`."
+docs:
+  - title: Parallel execution for Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#parallel-jobs
+    summary: completions and parallelism, and the Job patterns they enable
+    explain: jobs.spec.parallelism
 solution:
   manifests: |
     apiVersion: batch/v1

@@ -13,6 +13,15 @@ description: |
 hints:
   - "`preemptionPolicy: Never`"
   - "The class goes in the Job's Pod template: `spec.template.spec.priorityClassName`."
+docs:
+  - title: Non-preempting PriorityClass
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/#non-preempting-priority-class
+    summary: Jump the queue without evicting other Pods
+    explain: priorityclasses.preemptionPolicy
+  - title: Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+    summary: "Run Pods to completion: completions, parallelism, retries and failure handling"
+    explain: jobs.spec
 solution:
   manifests: |
     apiVersion: scheduling.k8s.io/v1

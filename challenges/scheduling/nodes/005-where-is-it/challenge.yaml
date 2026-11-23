@@ -10,6 +10,11 @@ description: |
   Write the node name into `answer.txt`.
 hints:
   - "`kubectl get pod lost -o wide`"
+docs:
+  - title: Nodes
+    url: https://kubernetes.io/docs/concepts/architecture/nodes/
+    summary: What a node is and how Pods are placed on one
+    explain: pods.spec.nodeName
 files:
   answer.txt: ""
 setup:

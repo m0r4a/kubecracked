@@ -16,6 +16,11 @@ description: |
 hints:
   - "`resources.requests` and `resources.limits` sit inside the container spec."
   - "Requests lower than limits => Burstable."
+docs:
+  - title: Resource management for containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: How requests drive scheduling and limits drive enforcement
+    explain: pods.spec.containers.resources
 solution:
   notes: Requests below limits give the **Burstable** QoS class.
   manifests: |
