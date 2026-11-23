@@ -1,0 +1,50 @@
+id: pods-003
+title: Environment and command
+category: workloads
+resource: pods
+type: build
+difficulty: 2
+description: |
+  Create a Pod `printer` in `kc-pods-003` with image `busybox:1.37` that:
+
+  - defines an environment variable `GREETING` with value `hello-kubecracked`
+  - runs the shell command `echo "$GREETING from $HOSTNAME"; sleep 3600`
+
+  Its logs must show the greeting. Check them yourself with `kubectl logs`.
+hints:
+  - "Use `command: [\"sh\", \"-c\"]` and put the script in `args`."
+  - "Environment variables live in `spec.containers[].env` as `name`/`value` pairs."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: printer
+    spec:
+      containers:
+        - name: printer
+          image: busybox:1.37
+          env:
+            - name: GREETING
+              value: hello-kubecracked
+          command: ["sh", "-c"]
+          args: ['echo "$GREETING from $HOSTNAME"; sleep 3600']
+checks:
+  - name: GREETING env var is set
+    resource: pods
+    objName: printer
+    assert:
+      - path: '.spec.containers[0].env[?(@.name=="GREETING")].value'
+        equals: hello-kubecracked
+  - name: Pod printer is Running
+    resource: pods
+    objName: printer
+    timeout: 30s
+    assert:
+      - path: .status.phase
+        equals: Running
+  - name: Logs contain "hello-kubecracked from printer"
+    type: script
+    timeout: 15s
+    run: |
+      kubectl logs printer -n "$KC_NS" | grep -q "hello-kubecracked from printer" || { echo "logs: $(kubectl logs printer -n "$KC_NS" | head -1)"; exit 1; }

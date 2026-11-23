@@ -1,0 +1,56 @@
+id: pc-001
+title: Some Pods matter more
+category: policy
+resource: priorityclasses
+type: build
+difficulty: 3
+description: |
+  1. Create PriorityClass `kc-critical` (cluster-scoped) with value `100000` and the description
+     `kubecracked critical workloads`. It must not be the global default.
+  2. In `kc-pc-001`, create Pod `important` (`nginx:1.27-alpine`) that uses it.
+
+  Look at the Pod's `.spec.priority`: who filled it in?
+hints:
+  - "`apiVersion: scheduling.k8s.io/v1`, fields `value`, `globalDefault`, `description` at the top level."
+  - "Pods reference it with `spec.priorityClassName`."
+solution:
+  manifests: |
+    apiVersion: scheduling.k8s.io/v1
+    kind: PriorityClass
+    metadata:
+      name: kc-critical
+    value: 100000
+    globalDefault: false
+    description: kubecracked critical workloads
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: important
+    spec:
+      priorityClassName: kc-critical
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+checks:
+  - name: kc-critical has value 100000
+    resource: priorityclasses
+    objName: kc-critical
+    assert:
+      - path: .value
+        equals: 100000
+      - path: .globalDefault
+        notEquals: true
+      - path: .description
+        equals: kubecracked critical workloads
+  - name: important uses kc-critical (priority resolved)
+    resource: pods
+    objName: important
+    assert:
+      - path: .spec.priorityClassName
+        equals: kc-critical
+      - path: .spec.priority
+        equals: 100000
+cleanup:
+  resources:
+    - {resource: priorityclasses, name: kc-critical}

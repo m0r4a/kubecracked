@@ -1,0 +1,30 @@
+id: fs-001
+title: API Priority and Fairness
+category: cluster
+resource: flowschemas
+type: troubleshoot
+difficulty: 3
+namespace: ""
+description: |
+  The API server classifies every request with **FlowSchemas** and queues it in a **PriorityLevelConfiguration**,
+  so a misbehaving client can't starve the rest.
+
+  Which priority level does the built-in FlowSchema **`system-leader-election`** assign requests to?
+  Write its name into `answer.txt` (in `~/kubecracked/workspace/fs-001`).
+hints:
+  - "`kubectl get flowschemas`"
+  - "`.spec.priorityLevelConfiguration.name`"
+files:
+  answer.txt: ""
+solution:
+  script: |
+    kubectl get flowschema system-leader-election -o jsonpath='{.spec.priorityLevelConfiguration.name}' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt names the priority level
+    type: answer
+    path: answer.txt
+    fromResource:
+      resource: flowschemas
+      objName: system-leader-election
+      namespace: ""
+      path: .spec.priorityLevelConfiguration.name

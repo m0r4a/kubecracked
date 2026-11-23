@@ -1,0 +1,62 @@
+id: limits-002
+title: Forbidden by a LimitRange
+category: policy
+resource: limitranges
+type: troubleshoot
+difficulty: 5
+prereqs: [limits-001]
+description: |
+  Deployment `cache` in `kc-limits-002` has 0 Pods. Its ReplicaSet can't create them.
+
+  Make the Deployment fully available (2 replicas). You may **not** change or delete the LimitRange,
+  but you can change the Deployment.
+hints:
+  - "`kubectl describe rs -l app=cache` shows why Pod creation is forbidden."
+  - "Compare the container's memory request/limit with the LimitRange's `max`."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: memory-cap
+    spec:
+      limits:
+        - type: Container
+          max: {memory: 128Mi}
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cache
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          containers:
+            - name: cache
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              resources:
+                requests: {memory: 256Mi}
+                limits: {memory: 512Mi}
+solution:
+  script: |
+    kubectl set resources deployment cache -n "$KC_NS" --requests=memory=64Mi --limits=memory=128Mi
+checks:
+  - name: LimitRange memory-cap is untouched
+    resource: limitranges
+    objName: memory-cap
+    assert:
+      - path: .spec.limits[0].max.memory
+        equals: 128Mi
+  - name: cache has 2 available replicas
+    resource: deployments
+    objName: cache
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2

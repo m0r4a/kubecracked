@@ -1,0 +1,67 @@
+id: ing-002
+title: Path-based fan-out
+category: networking
+resource: ingresses
+type: build
+difficulty: 4
+prereqs: [ing-001]
+description: |
+  Create Ingress `shop` in `kc-ing-002` for host `shop.kubecracked.local`:
+
+  | path | pathType | backend |
+  |---|---|---|
+  | `/api` | Prefix | Service `api` port `8080` |
+  | `/static` | Prefix | Service `static` port `80` |
+
+  (The Services don't need to exist for this one.)
+hints:
+  - "Both paths go in the same rule's `http.paths` list."
+solution:
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: shop
+    spec:
+      rules:
+        - host: shop.kubecracked.local
+          http:
+            paths:
+              - path: /api
+                pathType: Prefix
+                backend:
+                  service: {name: api, port: {number: 8080}}
+              - path: /static
+                pathType: Prefix
+                backend:
+                  service: {name: static, port: {number: 80}}
+checks:
+  - name: Host shop.kubecracked.local
+    resource: ingresses
+    objName: shop
+    assert:
+      - path: .spec.rules[0].host
+        equals: shop.kubecracked.local
+  - name: /api -> api:8080
+    resource: ingresses
+    objName: shop
+    assert:
+      - path: '.spec.rules[0].http.paths[?(@.path=="/api")].backend.service.name'
+        equals: api
+      - path: '.spec.rules[0].http.paths[?(@.path=="/api")].backend.service.port.number'
+        equals: 8080
+  - name: /static -> static:80
+    resource: ingresses
+    objName: shop
+    assert:
+      - path: '.spec.rules[0].http.paths[?(@.path=="/static")].backend.service.name'
+        equals: static
+      - path: '.spec.rules[0].http.paths[?(@.path=="/static")].backend.service.port.number'
+        equals: 80
+  - name: Both use pathType Prefix
+    resource: ingresses
+    objName: shop
+    assert:
+      - path: .spec.rules[0].http.paths[*].pathType
+        each: true
+        equals: Prefix

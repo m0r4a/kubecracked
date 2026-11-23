@@ -1,0 +1,58 @@
+id: ds-001
+title: One Pod per node
+category: workloads
+resource: daemonsets
+type: build
+difficulty: 3
+description: |
+  Create DaemonSet `node-agent` in `kc-ds-001`:
+
+  - image `busybox:1.37` running `sleep 86400`
+  - label `app=node-agent`
+  - mount the node's `/var/log` read-only at `/host/log`
+
+  Every schedulable node must run exactly one ready copy.
+hints:
+  - "A DaemonSet has no `replicas` field; the scheduler places one Pod per eligible node."
+  - "Use a `hostPath` volume with `path: /var/log` and `readOnly: true` on the mount."
+solution:
+  manifests: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: node-agent
+    spec:
+      selector:
+        matchLabels: {app: node-agent}
+      template:
+        metadata:
+          labels: {app: node-agent}
+        spec:
+          containers:
+            - name: agent
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - name: logs
+                  mountPath: /host/log
+                  readOnly: true
+          volumes:
+            - name: logs
+              hostPath:
+                path: /var/log
+checks:
+  - name: hostPath /var/log mounted read-only at /host/log
+    resource: daemonsets
+    objName: node-agent
+    assert:
+      - path: .spec.template.spec.volumes[*].hostPath.path
+        contains: /var/log
+      - path: '.spec.template.spec.containers[0].volumeMounts[?(@.mountPath=="/host/log")].readOnly'
+        equals: true
+  - name: Ready on every scheduled node
+    type: script
+    timeout: 90s
+    run: |
+      desired=$(kubectl get ds node-agent -n "$KC_NS" -o jsonpath='{.status.desiredNumberScheduled}')
+      ready=$(kubectl get ds node-agent -n "$KC_NS" -o jsonpath='{.status.numberReady}')
+      [ "${desired:-0}" -ge 1 ] && [ "$desired" = "$ready" ] || { echo "ready $ready of $desired"; exit 1; }

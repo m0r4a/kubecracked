@@ -1,0 +1,66 @@
+id: hpa-003
+title: "TARGETS: <unknown>/50%"
+category: autoscaling
+resource: horizontalpodautoscalers
+type: troubleshoot
+difficulty: 5
+requires: [metrics]
+prereqs: [hpa-001]
+description: |
+  The HPA `api` in `kc-hpa-003` shows `<unknown>/50%` and never scales. Metrics-server is healthy.
+
+  Fix it so the HPA reports a **current CPU utilization**. Don't delete the HPA.
+hints:
+  - "`kubectl describe hpa api`: read the conditions and events."
+  - "Utilization is a percentage of what?"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: api
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: api
+    spec:
+      scaleTargetRef:
+        apiVersion: apps/v1
+        kind: Deployment
+        name: api
+      minReplicas: 1
+      maxReplicas: 3
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target: {type: Utilization, averageUtilization: 50}
+solution:
+  script: |
+    kubectl set resources deployment api -n "$KC_NS" --requests=cpu=50m
+checks:
+  - name: The Deployment's containers request CPU
+    resource: deployments
+    objName: api
+    assert:
+      - path: .spec.template.spec.containers[0].resources.requests.cpu
+        exists: true
+  - name: The HPA reports current CPU utilization
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: api
+    timeout: 150s
+    assert:
+      - path: '.status.currentMetrics[?(@.resource.name=="cpu")].resource.current.averageUtilization'
+        exists: true

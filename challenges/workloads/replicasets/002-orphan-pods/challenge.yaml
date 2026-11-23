@@ -1,0 +1,56 @@
+id: rs-002
+title: Delete the owner, keep the Pods
+category: workloads
+resource: replicasets
+type: imperative
+difficulty: 3
+prereqs: [rs-001]
+description: |
+  ReplicaSet `legacy` in `kc-rs-002` manages 2 Pods (`app=legacy`). We want to get rid of the ReplicaSet
+  **without** killing its Pods.
+
+  Delete `legacy` so that both Pods stay running, now ownerless.
+hints:
+  - "By default, deleting an owner cascades to its dependents."
+  - "Look at `kubectl delete --cascade=...`"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: ReplicaSet
+    metadata:
+      name: legacy
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: legacy}
+      template:
+        metadata:
+          labels: {app: legacy}
+        spec:
+          containers:
+            - name: app
+              image: nginx:1.27-alpine
+  script: |
+    kubectl wait pods -n "$KC_NS" -l app=legacy --for=condition=Ready --timeout=120s
+solution:
+  script: |
+    kubectl delete rs legacy -n "$KC_NS" --cascade=orphan
+checks:
+  - name: ReplicaSet legacy is gone
+    resource: replicasets
+    objName: legacy
+    absent: true
+  - name: Both app=legacy Pods are still running
+    resource: pods
+    selector: app=legacy
+    count:
+      equals: 2
+    assert:
+      - path: .status.phase
+        equals: Running
+  - name: The Pods have no owner anymore
+    resource: pods
+    selector: app=legacy
+    assert:
+      - path: .metadata.ownerReferences
+        exists: false

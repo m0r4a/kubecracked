@@ -1,0 +1,40 @@
+id: pv-002
+title: Don't delete my data
+category: storage
+resource: persistentvolumes
+type: imperative
+difficulty: 2
+namespace: ""
+description: |
+  PersistentVolume `kc-pv-precious` has reclaim policy `Delete`: if its claim goes away, so does the data.
+
+  Change it to **`Retain`** with a single `kubectl patch` (no editing files).
+hints:
+  - "The field is `spec.persistentVolumeReclaimPolicy`."
+  - "`kubectl patch pv NAME -p '{\"spec\":{...}}'`"
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-pv-precious
+      labels: {kubecracked.dev/challenge: pv-002}
+    spec:
+      capacity: {storage: 100Mi}
+      accessModes: [ReadWriteOnce]
+      persistentVolumeReclaimPolicy: Delete
+      storageClassName: kc-precious
+      hostPath: {path: /tmp/kc-pv-precious}
+solution:
+  script: |
+    kubectl patch pv kc-pv-precious -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+checks:
+  - name: kc-pv-precious retains its data
+    resource: persistentvolumes
+    objName: kc-pv-precious
+    assert:
+      - path: .spec.persistentVolumeReclaimPolicy
+        equals: Retain
+cleanup:
+  resources:
+    - {resource: persistentvolumes, name: kc-pv-precious}

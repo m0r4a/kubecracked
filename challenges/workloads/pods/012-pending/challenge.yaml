@@ -1,0 +1,52 @@
+id: pods-012
+title: Stuck in Pending
+category: workloads
+resource: pods
+type: troubleshoot
+difficulty: 4
+description: |
+  Pod `hungry` in `kc-pods-012` has been **Pending** forever.
+
+  Figure out why and get it running. Constraints:
+
+  - keep the name `hungry` and the image
+  - it must still declare a CPU request (anything your cluster can fit)
+
+  You'll discover that some Pod fields are immutable. What do you do then?
+hints:
+  - "The Events of `kubectl describe pod hungry` explain the scheduling failure."
+  - "Export the manifest with `kubectl get pod hungry -o yaml`, fix it, delete the Pod and re-create it (or `kubectl replace --force`)."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: hungry
+    spec:
+      containers:
+        - name: app
+          image: nginx:1.27-alpine
+          resources:
+            requests:
+              cpu: "500"
+solution:
+  script: |
+    kubectl get pod hungry -n "$KC_NS" -o json \
+      | sed 's/"cpu": "500"/"cpu": "100m"/' \
+      | kubectl replace --force -f -
+checks:
+  - name: hungry still requests some CPU
+    resource: pods
+    objName: hungry
+    assert:
+      - path: .spec.containers[0].resources.requests.cpu
+        exists: true
+      - path: .spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: hungry is Running
+    resource: pods
+    objName: hungry
+    timeout: 45s
+    assert:
+      - path: .status.phase
+        equals: Running

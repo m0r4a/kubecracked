@@ -1,0 +1,66 @@
+id: svc-005
+title: Connection refused
+category: networking
+resource: services
+type: troubleshoot
+difficulty: 3
+prereqs: [svc-004]
+description: |
+  `client` in `kc-svc-005` gets **connection refused** from `http://billing`. The Service has endpoints
+  and the Pods are Ready.
+
+  Fix it so `wget -qO- http://billing` returns the nginx page. Don't touch the Deployment.
+hints:
+  - "Endpoints exist, so the selector is fine. Look at the ports."
+  - "What port does the container listen on? `kubectl get svc billing -o yaml`"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: billing
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: billing}
+      template:
+        metadata:
+          labels: {app: billing}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - containerPort: 80
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: billing
+    spec:
+      selector: {app: billing}
+      ports:
+        - port: 80
+          targetPort: 8080
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+solution:
+  script: |
+    kubectl patch svc billing -n "$KC_NS" --type=json -p='[{"op":"replace","path":"/spec/ports/0/targetPort","value":80}]'
+checks:
+  - name: client reaches http://billing
+    type: exec
+    pod: client
+    timeout: 45s
+    command: [wget, -qO-, -T, "3", http://billing]
+    output:
+      contains: Welcome to nginx

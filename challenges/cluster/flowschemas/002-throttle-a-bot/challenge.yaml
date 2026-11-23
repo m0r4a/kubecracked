@@ -1,0 +1,112 @@
+id: fs-002
+title: Throttle a noisy client
+category: cluster
+resource: flowschemas
+type: build
+difficulty: 8
+prereqs: [fs-001]
+description: |
+  ServiceAccount `scraper` in `kc-fs-002` hammers the API server. Put it in its own small lane:
+
+  1. PriorityLevelConfiguration `kc-limited`: type `Limited`, `nominalConcurrencyShares: 5`, queuing with
+     `queues: 16`, `handSize: 4`, `queueLengthLimit: 50`.
+  2. FlowSchema `kc-scraper`: matches **all** requests from that ServiceAccount (any verb, any resource,
+     cluster-wide and namespaced), sends them to `kc-limited`, `matchingPrecedence: 1000`, distinguisher `ByUser`.
+
+  Both are cluster-scoped: remove them afterwards.
+hints:
+  - "Both are `flowcontrol.apiserver.k8s.io/v1`. Start from `kubectl get prioritylevelconfiguration workload-low -o yaml`."
+  - "A rule needs `subjects` (kind ServiceAccount) plus `resourceRules` with `verbs: [\"*\"]`, `apiGroups: [\"*\"]`, `resources: [\"*\"]`, `clusterScope: true`, `namespaces: [\"*\"]`."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: scraper
+solution:
+  manifests: |
+    apiVersion: flowcontrol.apiserver.k8s.io/v1
+    kind: PriorityLevelConfiguration
+    metadata:
+      name: kc-limited
+    spec:
+      type: Limited
+      limited:
+        nominalConcurrencyShares: 5
+        limitResponse:
+          type: Queue
+          queuing:
+            queues: 16
+            handSize: 4
+            queueLengthLimit: 50
+    ---
+    apiVersion: flowcontrol.apiserver.k8s.io/v1
+    kind: FlowSchema
+    metadata:
+      name: kc-scraper
+    spec:
+      priorityLevelConfiguration:
+        name: kc-limited
+      matchingPrecedence: 1000
+      distinguisherMethod:
+        type: ByUser
+      rules:
+        - subjects:
+            - kind: ServiceAccount
+              serviceAccount:
+                name: scraper
+                namespace: kc-fs-002
+          resourceRules:
+            - verbs: ["*"]
+              apiGroups: ["*"]
+              resources: ["*"]
+              clusterScope: true
+              namespaces: ["*"]
+checks:
+  - name: kc-limited is Limited with 5 shares
+    resource: prioritylevelconfigurations
+    objName: kc-limited
+    namespace: ""
+    assert:
+      - path: .spec.type
+        equals: Limited
+      - path: .spec.limited.nominalConcurrencyShares
+        equals: 5
+  - name: kc-limited queues 16 / hand 4 / length 50
+    resource: prioritylevelconfigurations
+    objName: kc-limited
+    namespace: ""
+    assert:
+      - path: .spec.limited.limitResponse.queuing.queues
+        equals: 16
+      - path: .spec.limited.limitResponse.queuing.handSize
+        equals: 4
+      - path: .spec.limited.limitResponse.queuing.queueLengthLimit
+        equals: 50
+  - name: kc-scraper routes scraper to kc-limited
+    resource: flowschemas
+    objName: kc-scraper
+    namespace: ""
+    assert:
+      - path: .spec.priorityLevelConfiguration.name
+        equals: kc-limited
+      - path: .spec.matchingPrecedence
+        equals: 1000
+      - path: .spec.distinguisherMethod.type
+        equals: ByUser
+      - path: .spec.rules[*].subjects[*].serviceAccount.name
+        contains: scraper
+      - path: .spec.rules[*].subjects[*].serviceAccount.namespace
+        contains: kc-fs-002
+  - name: kc-scraper is active (not dangling)
+    resource: flowschemas
+    objName: kc-scraper
+    namespace: ""
+    timeout: 20s
+    assert:
+      - path: '.status.conditions[?(@.type=="Dangling")].status'
+        equals: "False"
+cleanup:
+  resources:
+    - {resource: flowschemas, name: kc-scraper}
+    - {resource: prioritylevelconfigurations, name: kc-limited}

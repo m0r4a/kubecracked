@@ -1,0 +1,49 @@
+id: sa-002
+title: A long-lived token (and why to avoid it)
+category: security
+resource: serviceaccounts
+type: build
+difficulty: 3
+prereqs: [sa-001]
+description: |
+  Since 1.24 tokens are short-lived and projected (`kubectl create token`). Some legacy tools still need a
+  long-lived token stored in a Secret.
+
+  In `kc-sa-002`, create ServiceAccount `ci-bot` and a Secret `ci-bot-token` that Kubernetes fills with a
+  token for it. Then compare it with what `kubectl create token ci-bot` gives you.
+hints:
+  - "Secret type `kubernetes.io/service-account-token`."
+  - "Link it with the annotation `kubernetes.io/service-account.name: ci-bot`; the token controller fills `data.token`."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: ci-bot
+    ---
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: ci-bot-token
+      annotations:
+        kubernetes.io/service-account.name: ci-bot
+    type: kubernetes.io/service-account-token
+checks:
+  - name: ServiceAccount ci-bot exists
+    resource: serviceaccounts
+    objName: ci-bot
+  - name: ci-bot-token is a service-account-token for ci-bot
+    resource: secrets
+    objName: ci-bot-token
+    assert:
+      - path: .type
+        equals: kubernetes.io/service-account-token
+      - path: '.metadata.annotations.kubernetes\.io/service-account\.name'
+        equals: ci-bot
+  - name: The token was issued
+    resource: secrets
+    objName: ci-bot-token
+    timeout: 20s
+    assert:
+      - path: .data.token
+        exists: true

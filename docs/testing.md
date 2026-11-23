@@ -1,0 +1,107 @@
+# Testing
+
+There are three layers. Run the first two all the time and the third whenever challenges change.
+
+| layer | command | needs a cluster |
+|---|---|---|
+| unit tests | `just test` | no |
+| static checks | `just check` (vet + tests + catalog lint) | no |
+| challenge self-tests | `just dev-test …` / `just dev-test-negative …` | yes, the kind test cluster |
+
+## Unit tests
+
+`internal/verify/assert_test.go` covers the assertion operators and JSONPath edge cases (escaped dots, filters,
+multiple values, missing fields). It's table-driven, so add a row whenever you change `assert.go` or hit a surprising
+comparison.
+
+`internal/config/set_test.go` covers `kc config set`: creating the file from the template (comments kept), every
+value type, and that invalid keys/values leave the file untouched.
+
+## Catalog lint
+
+`kc lint` (`just lint`) loads every `challenge.yaml` strictly and runs `Validate()` + prereq checks. It catches typos
+in field names, unknown types/requirements, missing solutions, checks without required fields and bad timeouts. It
+also prints how many challenges exist per type.
+
+## The test cluster
+
+```bash
+just kind-up     # kc cluster up --name kubecracked-test → writes ./.kind-kubeconfig
+just kind-down
+```
+
+It's exactly what `kc cluster up` builds for users (`internal/cluster`), under a different name
+(`kubecracked-test`) so testing never touches your learning cluster: kind with 1 control plane + 2 workers, no
+default CNI and no kube-proxy, then, via Helm:
+
+- **Cilium** (latest chart unless `cluster.ciliumVersion` / `--cilium-version` pins it) with kube-proxy replacement
+  and the ingress controller, so NetworkPolicies are enforced, L7 policies work, there's an IngressClass and LB IPAM
+  is available. Note: Cilium 1.19.x fails BPF helper probes on Linux 7.x kernels; 1.20.5 works.
+- **metrics-server** (`--kubelet-insecure-tls`, needed on kind), for HPA challenges.
+- kind's built-in **local-path** default StorageClass covers `default-storage`.
+
+So every requirement is satisfied, and every challenge can be tested. `kc doctor` confirms it.
+
+The `just dev-test*` recipes always pass `--kubeconfig ./.kind-kubeconfig` (override with `KIND_KUBECONFIG`), so they
+can't hit your learning cluster or a real one by accident.
+
+## `kc dev test`
+
+```bash
+just dev-test pods-001 svc-004          # specific challenges
+just dev-test -c networking,cilium      # categories
+just dev-test                           # everything (--all)
+just dev-test-negative -c helm          # must NOT pass unsolved
+```
+
+For each challenge (`runner.SelfTest`):
+
+1. **Reset** (in case a previous run left something).
+2. **Start**: same as a user would get.
+3. **Apply the reference solution** (`solution.manifests`, then `solution.script`).
+4. **Verify** with a 120s minimum timeout per check and stop at the first failure.
+5. **Reset** again, then verify the cleanup really removed everything (warns `cleanup incomplete: …` otherwise).
+
+It uses a **temporary workspace root and database**, so your real progress and workspaces are never touched.
+`-p N` runs N challenges in parallel (default 8 in the recipes, 4 in the raw command).
+
+### Negative mode
+
+`--negative` skips step 3 and verifies once, without waiting. The run is green (`✓ … N/M checks fail unsolved`) when
+the challenge does **not** pass, and red (`passes without doing anything!`) when it does. A challenge that passes
+unsolved is broken: its checks don't actually require the work.
+
+### Reading failures
+
+```
+✗ netpol-004                   2m46s
+  ✓ worker-egress selects only app=worker
+  ✗ DNS still resolves
+    `nslookup api` from worker failed: command terminated with exit code 1
+```
+
+Was it the solution, the check, or the environment? Debug it by hand:
+
+```bash
+export KUBECONFIG=$PWD/.kind-kubeconfig
+./kc --kubeconfig $KUBECONFIG --challenges challenges dev test netpol-004 --keep   # leave everything in place
+kubectl -n kc-netpol-004 get all,netpol
+kubectl -n kc-netpol-004 exec worker -- nslookup api
+./kc --kubeconfig $KUBECONFIG --challenges challenges verify netpol-004 --db /tmp/scratch.db
+./kc --kubeconfig $KUBECONFIG --challenges challenges reset netpol-004
+```
+
+### Parallelism caveats
+
+Challenges that mutate nodes (labels, taints in `scheduling`) or cluster-wide state can interfere with each other.
+If something fails only in a big parallel run, rerun it alone (`-p 1`) before assuming a bug.
+
+## Manual TUI testing
+
+Point the TUI at the test cluster with throwaway state:
+
+```bash
+KC_DB=/tmp/kc.db KC_WORKSPACE=/tmp/kc-ws ./kc --kubeconfig $PWD/.kind-kubeconfig --challenges challenges
+```
+
+`--challenges challenges` makes edits to YAML visible without rebuilding.

@@ -1,0 +1,60 @@
+id: deploy-004
+title: Undo a bad rollout
+category: workloads
+resource: deployments
+type: rollback
+difficulty: 3
+description: |
+  Someone just rolled Deployment `payments` in `kc-deploy-004` to a broken image and the new Pods can't start.
+
+  **Roll back** to the previous revision using `kubectl rollout`, without editing the image by hand.
+  Make sure the Deployment is fully available again.
+hints:
+  - "`kubectl rollout history deployment/payments` shows the revisions."
+  - "`kubectl rollout undo deployment/payments`"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: payments
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: payments}
+      template:
+        metadata:
+          labels: {app: payments}
+        spec:
+          containers:
+            - name: app
+              image: nginx:1.27-alpine
+  waitFor: [deployment/payments]
+  script: |
+    kubectl set image deployment/payments -n "$KC_NS" app=nginx:9.99-does-not-exist
+solution:
+  script: |
+    kubectl rollout undo deployment/payments -n "$KC_NS"
+checks:
+  - name: payments is back on nginx:1.27-alpine
+    resource: deployments
+    objName: payments
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: It was a rollback (revision 3), not a new deployment
+    resource: deployments
+    objName: payments
+    assert:
+      - path: '.metadata.annotations.deployment\.kubernetes\.io/revision'
+        equals: "3"
+        message: expected the Deployment to be at revision 3 after `rollout undo`
+  - name: All replicas available
+    resource: deployments
+    objName: payments
+    timeout: 60s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.unavailableReplicas
+        exists: false

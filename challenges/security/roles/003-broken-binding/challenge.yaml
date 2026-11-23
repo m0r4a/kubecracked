@@ -1,0 +1,73 @@
+id: role-003
+title: Forbidden!
+category: security
+resource: roles
+type: troubleshoot
+difficulty: 4
+prereqs: [role-001]
+description: |
+  The CI pipeline uses ServiceAccount `ci` in `kc-role-003` to roll out new images, but every deploy fails with:
+
+  ```
+  deployments.apps "api" is forbidden: User "system:serviceaccount:kc-role-003:ci" cannot patch resource "deployments" ...
+  ```
+
+  Someone already created a Role and a RoleBinding. Fix them so `ci` can **get, list and patch Deployments**
+  in this namespace. It still must not delete them.
+hints:
+  - "`kubectl auth can-i patch deployments.apps -n kc-role-003 --as=system:serviceaccount:kc-role-003:ci`"
+  - "Check the Role's apiGroups and the binding's subject (name *and* namespace)."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: ci
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: ci-deployer
+    rules:
+      - apiGroups: [""]
+        resources: [deployments]
+        verbs: [get, list, patch]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: ci-deployer
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: ci-deployer
+    subjects:
+      - kind: ServiceAccount
+        name: ci
+        namespace: default
+solution:
+  script: |
+    kubectl patch role ci-deployer -n "$KC_NS" --type=json -p='[{"op":"replace","path":"/rules/0/apiGroups","value":["apps"]}]'
+    kubectl patch rolebinding ci-deployer -n "$KC_NS" --type=json -p="[{\"op\":\"replace\",\"path\":\"/subjects/0/namespace\",\"value\":\"$KC_NS\"}]"
+checks:
+  - name: ci can patch deployments
+    type: can-i
+    as: system:serviceaccount:kc-role-003:ci
+    verb: patch
+    group: apps
+    resource: deployments
+    expect: true
+  - name: ci can list deployments
+    type: can-i
+    as: system:serviceaccount:kc-role-003:ci
+    verb: list
+    group: apps
+    resource: deployments
+    expect: true
+  - name: ci cannot delete deployments
+    type: can-i
+    as: system:serviceaccount:kc-role-003:ci
+    verb: delete
+    group: apps
+    resource: deployments
+    expect: false

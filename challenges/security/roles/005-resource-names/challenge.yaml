@@ -1,0 +1,66 @@
+id: role-005
+title: Access to exactly one object
+category: security
+resource: roles
+type: rbac
+difficulty: 5
+prereqs: [role-001]
+description: |
+  ServiceAccount `flag-bot` in `kc-role-005` toggles feature flags. It may **get and update** the ConfigMap
+  `feature-flags` and **no other ConfigMap**.
+
+  Create Role `flag-editor` and RoleBinding `flag-bot-editor`.
+hints:
+  - "`resourceNames` restricts a rule to named objects."
+  - "Note: `list`/`watch`/`create` can't be meaningfully restricted by name."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: flag-bot
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: feature-flags
+    data: {dark-mode: "false"}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: db-config
+    data: {host: db.internal}
+solution:
+  script: |
+    kubectl create role flag-editor -n "$KC_NS" --verb=get,update --resource=configmaps --resource-name=feature-flags
+    kubectl create rolebinding flag-bot-editor -n "$KC_NS" --role=flag-editor --serviceaccount="$KC_NS:flag-bot"
+checks:
+  - name: flag-bot can update feature-flags
+    type: can-i
+    as: system:serviceaccount:kc-role-005:flag-bot
+    verb: update
+    resource: configmaps
+    objName: feature-flags
+    expect: true
+  - name: flag-bot can get feature-flags
+    type: can-i
+    as: system:serviceaccount:kc-role-005:flag-bot
+    verb: get
+    resource: configmaps
+    objName: feature-flags
+    expect: true
+  - name: flag-bot cannot get db-config
+    type: can-i
+    as: system:serviceaccount:kc-role-005:flag-bot
+    verb: get
+    resource: configmaps
+    objName: db-config
+    expect: false
+  - name: flag-bot cannot update db-config
+    type: can-i
+    as: system:serviceaccount:kc-role-005:flag-bot
+    verb: update
+    resource: configmaps
+    objName: db-config
+    expect: false

@@ -1,0 +1,50 @@
+id: helm-004
+title: Charts from a repository
+category: helm
+resource: releases
+type: helm
+difficulty: 3
+requires: [helm]
+prereqs: [helm-002]
+description: |
+  Install **podinfo** from its public Helm repository `https://stefanprodan.github.io/podinfo`
+  (or the OCI registry `oci://ghcr.io/stefanprodan/charts/podinfo`):
+
+  - release name `podinfo`, namespace `kc-helm-004`
+  - chart version `6.x` (any)
+  - **2** replicas
+
+  Explore `helm search repo`, `helm show values` and `helm pull` along the way.
+hints:
+  - "`helm repo add podinfo https://stefanprodan.github.io/podinfo && helm repo update`"
+  - "`helm show values podinfo/podinfo | grep -i replica`"
+solution:
+  script: |
+    helm install podinfo oci://ghcr.io/stefanprodan/charts/podinfo -n "$KC_NS" --version '>=6.0.0 <7.0.0' --set replicaCount=2 --wait
+checks:
+  - name: Release podinfo is deployed from chart podinfo 6.x
+    type: helm
+    release: podinfo
+    query: history
+    assert:
+      - path: '.items[-1:].chart'
+        matches: ^podinfo-6\.
+      - path: '.items[-1:].status'
+        equals: deployed
+  - name: replicaCount is 2
+    type: helm
+    release: podinfo
+    query: values
+    assert:
+      - path: .replicaCount
+        equals: 2
+  - name: 2 podinfo replicas available
+    resource: deployments
+    objName: podinfo
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+cleanup:
+  helm:
+    - release: podinfo

@@ -1,0 +1,230 @@
+id: capstone-001
+title: Production-ready from scratch
+category: capstone
+resource: apps
+resources: [deployments, services, serviceaccounts, poddisruptionbudgets, horizontalpodautoscalers, networkpolicies]
+type: build
+difficulty: 9
+prereqs: [deploy-006, pods-011, pdb-001, hpa-001, netpol-002, sa-001]
+description: |
+  Ship **`storefront`** to `kc-capstone-001` the way you'd ship it to production. Everything below is required.
+
+  **Workload**: Deployment `storefront`, label `app=storefront`
+  - image `nginxinc/nginx-unprivileged:1.27-alpine` (listens on **8080** as uid 101)
+  - 3 replicas, rolling updates with `maxUnavailable: 0`
+  - readiness probe (HTTP `/` on 8080) and liveness probe
+  - cpu/memory requests **and** limits
+  - runs as non-root, no privilege escalation, all capabilities dropped
+  - its own ServiceAccount `storefront` with the API token **not** mounted
+
+  **Traffic**
+  - Service `storefront`: port **80** → container 8080
+  - NetworkPolicy `storefront-ingress`: only Pods labeled `role=gateway` may reach it (on 8080)
+
+  **Resilience**
+  - PDB `storefront`: at least **2** Pods always available
+  - HPA `storefront`: 3–6 replicas at **70%** average CPU
+
+  The `gateway` and `intruder` Pods are already there for you to test.
+hints:
+  - "Build it piece by piece and verify often: every check tells you what's still missing."
+  - "Remember NetworkPolicy ports refer to the Pod port (8080), not the Service port."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: gateway
+      labels: {role: gateway}
+    spec:
+      containers: [{name: main, image: busybox:1.37, command: [sleep, "86400"]}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: intruder
+      labels: {role: intruder}
+    spec:
+      containers: [{name: main, image: busybox:1.37, command: [sleep, "86400"]}]
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: storefront
+    automountServiceAccountToken: false
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: storefront
+    spec:
+      replicas: 3
+      strategy:
+        type: RollingUpdate
+        rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+      selector:
+        matchLabels: {app: storefront}
+      template:
+        metadata:
+          labels: {app: storefront}
+        spec:
+          serviceAccountName: storefront
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: web
+              image: nginxinc/nginx-unprivileged:1.27-alpine
+              ports: [{containerPort: 8080}]
+              readinessProbe:
+                httpGet: {path: /, port: 8080}
+              livenessProbe:
+                tcpSocket: {port: 8080}
+              resources:
+                requests: {cpu: 50m, memory: 32Mi}
+                limits: {cpu: 200m, memory: 64Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: storefront
+    spec:
+      selector: {app: storefront}
+      ports: [{port: 80, targetPort: 8080}]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: storefront-ingress
+    spec:
+      podSelector:
+        matchLabels: {app: storefront}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {role: gateway}
+          ports: [{protocol: TCP, port: 8080}]
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: storefront
+    spec:
+      minAvailable: 2
+      selector:
+        matchLabels: {app: storefront}
+    ---
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: storefront
+    spec:
+      scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: storefront}
+      minReplicas: 3
+      maxReplicas: 6
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target: {type: Utilization, averageUtilization: 70}
+checks:
+  - name: storefront runs nginx-unprivileged with 3 available replicas
+    resource: deployments
+    objName: storefront
+    timeout: 120s
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginxinc/nginx-unprivileged:1.27-alpine
+      - path: .status.availableReplicas
+        gte: 3
+  - name: Rolling updates never reduce capacity
+    resource: deployments
+    objName: storefront
+    assert:
+      - path: .spec.strategy.rollingUpdate.maxUnavailable
+        equals: 0
+  - name: Readiness and liveness probes
+    resource: deployments
+    objName: storefront
+    assert:
+      - path: .spec.template.spec.containers[0].readinessProbe
+        exists: true
+      - path: .spec.template.spec.containers[0].livenessProbe
+        exists: true
+  - name: Requests and limits for cpu and memory
+    resource: deployments
+    objName: storefront
+    assert:
+      - path: .spec.template.spec.containers[0].resources.requests.cpu
+        exists: true
+      - path: .spec.template.spec.containers[0].resources.requests.memory
+        exists: true
+      - path: .spec.template.spec.containers[0].resources.limits.cpu
+        exists: true
+      - path: .spec.template.spec.containers[0].resources.limits.memory
+        exists: true
+  - name: Non-root, no escalation, no capabilities
+    resource: deployments
+    objName: storefront
+    assert:
+      - path: '{.spec.template.spec.securityContext.runAsNonRoot}{.spec.template.spec.containers[0].securityContext.runAsNonRoot}'
+        contains: "true"
+      - path: .spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+        equals: false
+      - path: .spec.template.spec.containers[0].securityContext.capabilities.drop
+        contains: ALL
+  - name: Dedicated ServiceAccount without a mounted token
+    resource: deployments
+    objName: storefront
+    assert:
+      - path: .spec.template.spec.serviceAccountName
+        equals: storefront
+      - path: '{.spec.template.spec.automountServiceAccountToken}'
+        equals: false
+        message: set automountServiceAccountToken false in the Pod template
+  - name: Service storefront maps 80 -> 8080
+    resource: services
+    objName: storefront
+    assert:
+      - path: .spec.ports[0].port
+        equals: 80
+      - path: .spec.ports[0].targetPort
+        equals: 8080
+  - name: PDB keeps 2 available
+    resource: poddisruptionbudgets
+    objName: storefront
+    timeout: 30s
+    assert:
+      - path: .spec.minAvailable
+        equals: 2
+      - path: .status.currentHealthy
+        gte: 3
+  - name: HPA 3-6 replicas at 70% CPU
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: storefront
+    assert:
+      - path: .spec.minReplicas
+        equals: 3
+      - path: .spec.maxReplicas
+        equals: 6
+      - path: '.spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization'
+        equals: 70
+  - name: gateway reaches http://storefront
+    type: exec
+    pod: gateway
+    timeout: 30s
+    command: [wget, -qO-, -T, "3", http://storefront]
+    output:
+      contains: Welcome to nginx
+  - name: intruder is blocked
+    type: exec
+    pod: intruder
+    timeout: 30s
+    fail: true
+    command: [wget, -qO-, -T, "3", http://storefront]

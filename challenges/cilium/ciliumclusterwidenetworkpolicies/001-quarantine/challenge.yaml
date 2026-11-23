@@ -1,0 +1,101 @@
+id: ccnp-001
+title: Cluster-wide quarantine
+category: cilium
+resource: ciliumclusterwidenetworkpolicies
+type: network
+difficulty: 6
+requires: [cilium]
+prereqs: [cnp-001]
+description: |
+  Security wants a cluster-wide kill switch: any Pod labeled `kubecracked.dev/quarantine=true`, in **any**
+  namespace, must stop receiving traffic.
+
+  Create CiliumClusterwideNetworkPolicy `kc-quarantine` that denies **all ingress** to such Pods.
+  In `kc-ccnp-001`, `client` must still reach the healthy `web` Service but not `sick`.
+
+  It's cluster-scoped: remove it when you're done.
+hints:
+  - "`ingressDeny` with `fromEntities: [all]` drops everything, and deny rules win over allow rules."
+  - "`spec.endpointSelector.matchLabels` on the quarantine label."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+      labels: {app: web}
+    spec:
+      containers:
+        - {name: web, image: nginx:1.27-alpine}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: sick
+      labels: {app: sick, kubecracked.dev/quarantine: "true"}
+    spec:
+      containers:
+        - {name: web, image: nginx:1.27-alpine}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: sick
+    spec:
+      selector: {app: sick}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [pod/web, pod/sick, pod/client]
+solution:
+  manifests: |
+    apiVersion: cilium.io/v2
+    kind: CiliumClusterwideNetworkPolicy
+    metadata:
+      name: kc-quarantine
+    spec:
+      endpointSelector:
+        matchLabels:
+          kubecracked.dev/quarantine: "true"
+      ingressDeny:
+        - fromEntities: [all]
+checks:
+  - name: kc-quarantine selects the quarantine label
+    resource: ciliumclusterwidenetworkpolicies
+    objName: kc-quarantine
+    assert:
+      - path: '.spec.endpointSelector.matchLabels.kubecracked\.dev/quarantine'
+        equals: "true"
+  - name: client still reaches web
+    type: exec
+    pod: client
+    timeout: 30s
+    command: [wget, -qO-, -T, "3", http://web]
+    output:
+      contains: Welcome to nginx
+  - name: sick is unreachable
+    type: exec
+    pod: client
+    timeout: 30s
+    fail: true
+    command: [wget, -qO-, -T, "3", http://sick]
+cleanup:
+  resources:
+    - {resource: ciliumclusterwidenetworkpolicies, name: kc-quarantine}

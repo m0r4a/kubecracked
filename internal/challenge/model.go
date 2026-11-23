@@ -1,0 +1,299 @@
+// Package challenge defines the on-disk challenge format and loads it.
+package challenge
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Types of challenge. They only drive presentation and filtering; the checks
+// decide what "done" means.
+const (
+	TypeBuild        = "build"
+	TypeFix          = "fix"
+	TypeTroubleshoot = "troubleshoot"
+	TypeImperative   = "imperative"
+	TypeRBAC         = "rbac"
+	TypeNetwork      = "network"
+	TypeRollback     = "rollback"
+	TypeHelm         = "helm"
+	TypeCleanup      = "cleanup"
+)
+
+var KnownTypes = []string{TypeBuild, TypeFix, TypeTroubleshoot, TypeImperative, TypeRBAC, TypeNetwork, TypeRollback, TypeHelm, TypeCleanup}
+
+// Requirements a cluster/host can satisfy.
+const (
+	ReqCilium         = "cilium"
+	ReqHelm           = "helm"
+	ReqMetrics        = "metrics"
+	ReqIngress        = "ingress"
+	ReqDefaultStorage = "default-storage"
+)
+
+var KnownRequirements = []string{ReqCilium, ReqHelm, ReqMetrics, ReqIngress, ReqDefaultStorage}
+
+type Challenge struct {
+	ID          string            `json:"id"`
+	Title       string            `json:"title"`
+	Category    string            `json:"category"`
+	Resource    string            `json:"resource"`
+	Resources   []string          `json:"resources,omitempty"`
+	Type        string            `json:"type"`
+	Difficulty  int               `json:"difficulty"`
+	Namespace   *string           `json:"namespace,omitempty"`
+	Requires    []string          `json:"requires,omitempty"`
+	Prereqs     []string          `json:"prereqs,omitempty"`
+	Description string            `json:"description"`
+	Hints       []string          `json:"hints,omitempty"`
+	Setup       Setup             `json:"setup,omitzero"`
+	Files       map[string]string `json:"files,omitempty"`
+	Solution    Solution          `json:"solution,omitzero"`
+	Checks      []Check           `json:"checks"`
+	Cleanup     Cleanup           `json:"cleanup,omitzero"`
+
+	// Dir is the challenge directory inside the challenges FS.
+	Dir string `json:"-"`
+	// Order is the position of the challenge after sorting.
+	Order int `json:"-"`
+}
+
+// NS returns the challenge namespace ("" when the challenge has none).
+func (c *Challenge) NS() string {
+	if c.Namespace != nil {
+		return *c.Namespace
+	}
+	return "kc-" + c.ID
+}
+
+func (c *Challenge) Points() int { return c.Difficulty * 10 }
+
+type Setup struct {
+	// CreateNamespace defaults to true when the challenge has a namespace.
+	CreateNamespace *bool  `json:"createNamespace,omitempty"`
+	Manifests       string `json:"manifests,omitempty"`
+	Script          string `json:"script,omitempty"`
+	// WaitFor lists resources ("deployment/web") that must become ready
+	// before the challenge is handed to the user.
+	WaitFor []string `json:"waitFor,omitempty"`
+}
+
+func (s Setup) ShouldCreateNamespace() bool {
+	return s.CreateNamespace == nil || *s.CreateNamespace
+}
+
+type Solution struct {
+	Notes     string `json:"notes,omitempty"`
+	Manifests string `json:"manifests,omitempty"`
+	Script    string `json:"script,omitempty"`
+}
+
+type Cleanup struct {
+	Namespaces []string     `json:"namespaces,omitempty"`
+	Resources  []ObjectRef  `json:"resources,omitempty"`
+	Helm       []HelmRef    `json:"helm,omitempty"`
+	Script     string       `json:"script,omitempty"`
+	Checks     []Check      `json:"checks,omitempty"`
+}
+
+type ObjectRef struct {
+	Resource  string `json:"resource"`
+	Name      string `json:"name"`
+	Namespace string `json:"namespace,omitempty"`
+}
+
+type HelmRef struct {
+	Release   string `json:"release"`
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// Check types.
+const (
+	CheckResource = "resource"
+	CheckCanI     = "can-i"
+	CheckExec     = "exec"
+	CheckHelm     = "helm"
+	CheckScript   = "script"
+	CheckFile     = "file"
+	CheckAnswer   = "answer"
+)
+
+var KnownChecks = []string{CheckResource, CheckCanI, CheckExec, CheckHelm, CheckScript, CheckFile, CheckAnswer}
+
+// Check is a single verification step. Which fields apply depends on Type.
+type Check struct {
+	Name    string `json:"name"`
+	Type    string `json:"type,omitempty"`
+	Timeout string `json:"timeout,omitempty"`
+
+	// resource / exec / answer.fromResource
+	Resource  string      `json:"resource,omitempty"`
+	ObjName   string      `json:"objName,omitempty"`
+	Namespace *string     `json:"namespace,omitempty"`
+	Selector  string      `json:"selector,omitempty"`
+	Fields    string      `json:"fieldSelector,omitempty"`
+	Match     string      `json:"match,omitempty"` // all (default) | any
+	Absent    bool        `json:"absent,omitempty"`
+	Count     *Assertion  `json:"count,omitempty"`
+	Assert    []Assertion `json:"assert,omitempty"`
+
+	// can-i
+	As          string   `json:"as,omitempty"`
+	Groups      []string `json:"groups,omitempty"`
+	Verb        string   `json:"verb,omitempty"`
+	Group       string   `json:"group,omitempty"`
+	Subresource string   `json:"subresource,omitempty"`
+	Expect      *bool    `json:"expect,omitempty"`
+
+	// exec
+	Pod       string     `json:"pod,omitempty"`
+	Container string     `json:"container,omitempty"`
+	Command   []string   `json:"command,omitempty"`
+	Fail      bool       `json:"fail,omitempty"` // command is expected to fail
+	Output    *Assertion `json:"output,omitempty"`
+
+	// helm
+	Release   string `json:"release,omitempty"`
+	Query     string `json:"query,omitempty"` // status (default) | history | values | allValues
+	// script
+	Run string `json:"run,omitempty"`
+
+	// file / answer
+	Path   string            `json:"path,omitempty"`
+	Select map[string]string `json:"select,omitempty"` // file: pick the doc whose top-level fields match (kind, metadata.name)
+	FromResource *ValueRef   `json:"fromResource,omitempty"`
+}
+
+// ValueRef points at a single value inside a live object.
+type ValueRef struct {
+	Resource  string  `json:"resource"`
+	ObjName   string  `json:"objName"`
+	Namespace *string `json:"namespace,omitempty"`
+	Path      string  `json:"path"`
+}
+
+// Assertion compares the values found at Path. Exactly one operator should
+// be set.
+type Assertion struct {
+	Path        string   `json:"path,omitempty"`
+	Each        bool     `json:"each,omitempty"`
+	Equals      any      `json:"equals,omitempty"`
+	NotEquals   any      `json:"notEquals,omitempty"`
+	Contains    any      `json:"contains,omitempty"`
+	NotContains any      `json:"notContains,omitempty"`
+	Matches     string   `json:"matches,omitempty"`
+	Exists      *bool    `json:"exists,omitempty"`
+	Gt          *float64 `json:"gt,omitempty"`
+	Gte         *float64 `json:"gte,omitempty"`
+	Lt          *float64 `json:"lt,omitempty"`
+	Lte         *float64 `json:"lte,omitempty"`
+	In          []any    `json:"in,omitempty"`
+	Len         *int     `json:"len,omitempty"`
+	// Message overrides the failure text (useful to avoid spoilers).
+	Message string `json:"message,omitempty"`
+}
+
+func (c Check) Kind() string {
+	if c.Type == "" {
+		return CheckResource
+	}
+	return c.Type
+}
+
+func (c Check) TimeoutDuration() time.Duration {
+	if c.Timeout == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(c.Timeout)
+	if err != nil {
+		return 0
+	}
+	return d
+}
+
+// NamespaceFor resolves a check-level namespace override against the
+// challenge namespace.
+func NamespaceFor(override *string, ch *Challenge) string {
+	if override != nil {
+		return *override
+	}
+	return ch.NS()
+}
+
+func (c *Challenge) Validate() []error {
+	var errs []error
+	add := func(f string, a ...any) { errs = append(errs, fmt.Errorf("%s: "+f, append([]any{c.ID}, a...)...)) }
+	if c.ID == "" {
+		add("missing id")
+	}
+	if c.Title == "" {
+		add("missing title")
+	}
+	if c.Category == "" || c.Resource == "" {
+		add("missing category/resource")
+	}
+	if c.Difficulty < 1 || c.Difficulty > 10 {
+		add("difficulty %d out of range 1..10", c.Difficulty)
+	}
+	if !contains(KnownTypes, c.Type) {
+		add("unknown type %q", c.Type)
+	}
+	for _, r := range c.Requires {
+		if !contains(KnownRequirements, r) {
+			add("unknown requirement %q", r)
+		}
+	}
+	if strings.TrimSpace(c.Description) == "" {
+		add("missing description")
+	}
+	if len(c.Checks) == 0 {
+		add("no checks")
+	}
+	if c.Solution.Manifests == "" && c.Solution.Script == "" {
+		add("no solution")
+	}
+	for i, ck := range append(append([]Check{}, c.Checks...), c.Cleanup.Checks...) {
+		if ck.Name == "" {
+			add("check %d has no name", i)
+		}
+		if !contains(KnownChecks, ck.Kind()) {
+			add("check %q: unknown type %q", ck.Name, ck.Type)
+		}
+		switch ck.Kind() {
+		case CheckResource:
+			if ck.Resource == "" {
+				add("check %q: missing resource", ck.Name)
+			}
+		case CheckCanI:
+			if ck.As == "" || ck.Verb == "" || ck.Resource == "" || ck.Expect == nil {
+				add("check %q: can-i needs as, verb, resource, expect", ck.Name)
+			}
+		case CheckExec:
+			if (ck.Pod == "" && ck.Selector == "") || len(ck.Command) == 0 {
+				add("check %q: exec needs pod/selector and command", ck.Name)
+			}
+		case CheckHelm:
+			if ck.Release == "" {
+				add("check %q: missing release", ck.Name)
+			}
+		case CheckScript:
+			if ck.Run == "" {
+				add("check %q: missing run", ck.Name)
+			}
+		case CheckFile, CheckAnswer:
+			if ck.Path == "" {
+				add("check %q: missing path", ck.Name)
+			}
+		}
+		if ck.Timeout != "" {
+			if _, err := time.ParseDuration(ck.Timeout); err != nil {
+				add("check %q: bad timeout %q", ck.Name, ck.Timeout)
+			}
+		}
+	}
+	return errs
+}
+
+func contains(list []string, s string) bool { return slices.Contains(list, s) }

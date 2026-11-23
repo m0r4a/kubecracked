@@ -1,0 +1,55 @@
+id: quota-002
+title: Scaled to 4, running 2
+category: policy
+resource: resourcequotas
+type: troubleshoot
+difficulty: 4
+prereqs: [quota-001]
+description: |
+  Deployment `worker` in `kc-quota-002` is set to 4 replicas but only 2 Pods exist. No Pod is failing:
+  the others were never created.
+
+  Find the cause and get all 4 replicas running. **Keep the quota** (you may change its values).
+hints:
+  - "Pods that are never created leave traces in the ReplicaSet: `kubectl describe rs`."
+  - "`kubectl describe quota` shows used vs hard."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: team-quota
+    spec:
+      hard:
+        pods: "2"
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: worker
+    spec:
+      replicas: 4
+      selector:
+        matchLabels: {app: worker}
+      template:
+        metadata:
+          labels: {app: worker}
+        spec:
+          containers:
+            - name: w
+              image: busybox:1.37
+              command: [sleep, "86400"]
+solution:
+  script: |
+    kubectl patch quota team-quota -n "$KC_NS" -p '{"spec":{"hard":{"pods":"4"}}}'
+checks:
+  - name: team-quota still exists
+    resource: resourcequotas
+    objName: team-quota
+  - name: worker has 4 available replicas
+    resource: deployments
+    objName: worker
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 4

@@ -1,0 +1,78 @@
+id: sts-003
+title: Canary with a partitioned rollout
+category: workloads
+resource: statefulsets
+type: imperative
+difficulty: 6
+prereqs: [sts-001]
+description: |
+  StatefulSet `ledger` in `kc-sts-003` runs 3 replicas of `nginx:1.27-alpine`.
+
+  Upgrade it to `nginx:1.28-alpine`, but **only on `ledger-2`** for now (a canary). `ledger-0` and `ledger-1`
+  must keep running 1.27 even though the StatefulSet template says 1.28.
+hints:
+  - "StatefulSets roll out in reverse ordinal order."
+  - "`spec.updateStrategy.rollingUpdate.partition`: only Pods with ordinal >= partition are updated."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: ledger
+    spec:
+      clusterIP: None
+      selector: {app: ledger}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: ledger
+    spec:
+      serviceName: ledger
+      replicas: 3
+      selector:
+        matchLabels: {app: ledger}
+      template:
+        metadata:
+          labels: {app: ledger}
+        spec:
+          containers:
+            - name: app
+              image: nginx:1.27-alpine
+  waitFor: [statefulset/ledger]
+solution:
+  script: |
+    kubectl patch sts ledger -n "$KC_NS" -p '{"spec":{"updateStrategy":{"type":"RollingUpdate","rollingUpdate":{"partition":2}}}}'
+    kubectl set image sts/ledger -n "$KC_NS" app=nginx:1.28-alpine
+checks:
+  - name: Template uses nginx:1.28-alpine
+    resource: statefulsets
+    objName: ledger
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.28-alpine
+  - name: Partition is 2
+    resource: statefulsets
+    objName: ledger
+    assert:
+      - path: .spec.updateStrategy.rollingUpdate.partition
+        equals: 2
+  - name: ledger-2 runs 1.28
+    resource: pods
+    objName: ledger-2
+    timeout: 90s
+    assert:
+      - path: .spec.containers[0].image
+        equals: nginx:1.28-alpine
+      - path: '.status.conditions[?(@.type=="Ready")].status'
+        equals: "True"
+  - name: ledger-0 and ledger-1 still run 1.27
+    resource: pods
+    selector: app=ledger
+    match: all
+    count:
+      equals: 3
+    assert:
+      - path: '{.metadata.name}{.spec.containers[0].image}'
+        matches: '^(ledger-[01] nginx:1\.27-alpine|ledger-2 nginx:1\.28-alpine)$'

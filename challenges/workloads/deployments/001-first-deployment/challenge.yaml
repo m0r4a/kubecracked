@@ -1,0 +1,55 @@
+id: deploy-001
+title: Your first Deployment
+category: workloads
+resource: deployments
+type: build
+difficulty: 2
+description: |
+  Create Deployment `web` in `kc-deploy-001`:
+
+  - 3 replicas of `nginx:1.27-alpine`
+  - Pod label `app=web` (and the matching selector)
+
+  All 3 replicas must be available. Then delete one of its Pods and watch it come back. That's the controller at work.
+hints:
+  - "`kubectl create deployment web --image=nginx:1.27-alpine --replicas=3 --dry-run=client -o yaml` gives you a skeleton."
+  - "`spec.selector.matchLabels` must match `spec.template.metadata.labels`."
+solution:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+checks:
+  - name: Deployment web has 3 replicas of nginx:1.27-alpine
+    resource: deployments
+    objName: web
+    assert:
+      - path: .spec.replicas
+        equals: 3
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: Selects app=web
+    resource: deployments
+    objName: web
+    assert:
+      - path: .spec.selector.matchLabels.app
+        equals: web
+  - name: 3 replicas available
+    resource: deployments
+    objName: web
+    timeout: 60s
+    assert:
+      - path: .status.availableReplicas
+        equals: 3

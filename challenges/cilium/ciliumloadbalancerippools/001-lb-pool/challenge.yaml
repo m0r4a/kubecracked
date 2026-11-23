@@ -1,0 +1,84 @@
+id: lbpool-001
+title: LoadBalancer IPs without a cloud
+category: cilium
+resource: ciliumloadbalancerippools
+type: build
+difficulty: 6
+requires: [cilium]
+prereqs: [svc-003]
+description: |
+  Cilium's **LB IPAM** hands out IPs to `type: LoadBalancer` Services on bare metal.
+
+  1. Create CiliumLoadBalancerIPPool `kc-pool` (cluster-scoped) with the block `10.250.250.0/28`, only serving
+     Services labeled `kubecracked.dev/pool=kc`.
+  2. In `kc-lbpool-001`, create Service `public-web` of type **LoadBalancer** (port 80, selector `app=web`)
+     carrying that label.
+
+  The Service must receive an external IP from the pool.
+
+  ⚠ On a real network, pick a block that is free there and announce it (BGP/L2) to make it reachable. Here we only check
+  the assignment. Delete the pool afterwards.
+hints:
+  - "`spec.blocks: [{cidr: ...}]` and `spec.serviceSelector.matchLabels`."
+  - "`kubectl get svc public-web` shows `EXTERNAL-IP`."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+      labels: {app: web}
+    spec:
+      containers:
+        - {name: web, image: nginx:1.27-alpine}
+solution:
+  manifests: |
+    apiVersion: cilium.io/v2
+    kind: CiliumLoadBalancerIPPool
+    metadata:
+      name: kc-pool
+    spec:
+      blocks:
+        - cidr: 10.250.250.0/28
+      serviceSelector:
+        matchLabels:
+          kubecracked.dev/pool: kc
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: public-web
+      labels:
+        kubecracked.dev/pool: kc
+    spec:
+      type: LoadBalancer
+      selector: {app: web}
+      ports: [{port: 80}]
+checks:
+  - name: kc-pool serves 10.250.250.0/28 to labeled Services
+    resource: ciliumloadbalancerippools
+    objName: kc-pool
+    namespace: ""
+    assert:
+      - path: .spec.blocks[*].cidr
+        contains: 10.250.250.0/28
+      - path: '.spec.serviceSelector.matchLabels.kubecracked\.dev/pool'
+        equals: kc
+  - name: public-web is a labeled LoadBalancer
+    resource: services
+    objName: public-web
+    assert:
+      - path: .spec.type
+        equals: LoadBalancer
+      - path: '.metadata.labels.kubecracked\.dev/pool'
+        equals: kc
+  - name: public-web got an IP from the pool
+    resource: services
+    objName: public-web
+    timeout: 30s
+    assert:
+      - path: .status.loadBalancer.ingress[0].ip
+        matches: ^10\.250\.250\.([0-9]|1[0-5])$
+cleanup:
+  resources:
+    - {resource: ciliumloadbalancerippools, name: kc-pool}

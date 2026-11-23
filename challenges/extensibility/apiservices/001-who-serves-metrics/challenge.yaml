@@ -1,0 +1,31 @@
+id: apisvc-001
+title: The aggregation layer
+category: extensibility
+resource: apiservices
+type: troubleshoot
+difficulty: 2
+requires: [metrics]
+namespace: ""
+description: |
+  `kubectl top` doesn't talk to the API server's own code: it hits `metrics.k8s.io`, an API registered through an
+  **APIService** and served by another Service in the cluster (the aggregation layer).
+
+  Find which **Service name** backs the APIService `v1beta1.metrics.k8s.io` and write it into `answer.txt`
+  (in `~/kubecracked/workspace/apisvc-001`).
+hints:
+  - "`kubectl get apiservices | grep metrics`"
+  - "`kubectl get apiservice v1beta1.metrics.k8s.io -o yaml` and look at `spec.service`."
+files:
+  answer.txt: ""
+solution:
+  script: |
+    kubectl get apiservice v1beta1.metrics.k8s.io -o jsonpath='{.spec.service.name}' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt names the backing Service
+    type: answer
+    path: answer.txt
+    fromResource:
+      resource: apiservices
+      objName: v1beta1.metrics.k8s.io
+      namespace: ""
+      path: .spec.service.name

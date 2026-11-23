@@ -1,0 +1,51 @@
+id: node-001
+title: Pin a Pod to labeled nodes
+category: scheduling
+resource: nodes
+type: build
+difficulty: 3
+description: |
+  1. Label **one** node of your choice with `kubecracked.dev/disk=ssd`.
+  2. In `kc-node-001`, create Pod `fast` (`nginx:1.27-alpine`) that can only run on nodes with that label.
+
+  Node labels outlive the namespace: remove the label when you're done (`kubectl label node NAME kubecracked.dev/disk-`).
+hints:
+  - "`kubectl label node <name> kubecracked.dev/disk=ssd`"
+  - "`spec.nodeSelector` on the Pod."
+solution:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+    kubectl label node "$node" kubecracked.dev/disk=ssd --overwrite
+    kubectl run fast -n "$KC_NS" --image=nginx:1.27-alpine --overrides='{"spec":{"nodeSelector":{"kubecracked.dev/disk":"ssd"}}}'
+checks:
+  - name: At least one node is labeled kubecracked.dev/disk=ssd
+    resource: nodes
+    namespace: ""
+    selector: kubecracked.dev/disk=ssd
+    count:
+      gte: 1
+  - name: fast selects kubecracked.dev/disk=ssd
+    resource: pods
+    objName: fast
+    assert:
+      - path: '{.spec.nodeSelector.kubecracked\.dev/disk}{.spec.affinity.nodeAffinity}'
+        contains: ssd
+  - name: fast runs on a labeled node
+    type: script
+    timeout: 60s
+    run: |
+      node=$(kubectl get pod fast -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+      [ -n "$node" ] || { echo "fast is not scheduled yet"; exit 1; }
+      [ "$(kubectl get node "$node" -o jsonpath='{.metadata.labels.kubecracked\.dev/disk}')" = ssd ] || { echo "$node is not labeled"; exit 1; }
+      [ "$(kubectl get pod fast -n "$KC_NS" -o jsonpath='{.status.phase}')" = Running ] || { echo "fast is not Running"; exit 1; }
+cleanup:
+  script: |
+    kubectl label nodes --all kubecracked.dev/disk- >/dev/null 2>&1 || true
+  checks:
+    - name: No node keeps the kubecracked.dev/disk label
+      resource: nodes
+      namespace: ""
+      selector: kubecracked.dev/disk
+      count:
+        equals: 0

@@ -1,0 +1,64 @@
+id: deploy-005
+title: Roll back to a specific revision
+category: workloads
+resource: deployments
+type: rollback
+difficulty: 4
+prereqs: [deploy-004]
+description: |
+  Deployment `catalog` in `kc-deploy-005` went through several releases. The latest one works, but product wants the
+  **very first** version back, the one that ran `nginx:1.26-alpine`.
+
+  Inspect the rollout history and roll back to *that* revision.
+hints:
+  - "`kubectl rollout history deployment/catalog --revision=N` shows the Pod template of revision N."
+  - "`kubectl rollout undo deployment/catalog --to-revision=N`"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: catalog
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: catalog}
+      template:
+        metadata:
+          labels: {app: catalog}
+        spec:
+          containers:
+            - name: app
+              image: nginx:1.26-alpine
+  waitFor: [deployment/catalog]
+  script: |
+    for tag in 1.27-alpine 1.28-alpine; do
+      kubectl set image deployment/catalog -n "$KC_NS" app=nginx:$tag
+      kubectl rollout status deployment/catalog -n "$KC_NS" --timeout=120s
+    done
+solution:
+  script: |
+    kubectl rollout undo deployment/catalog -n "$KC_NS" --to-revision=1
+checks:
+  - name: catalog runs nginx:1.26-alpine
+    resource: deployments
+    objName: catalog
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.26-alpine
+  - name: Done through rollout undo (revision 4)
+    resource: deployments
+    objName: catalog
+    assert:
+      - path: '.metadata.annotations.deployment\.kubernetes\.io/revision'
+        equals: "4"
+        message: expected revision 4. Use `kubectl rollout undo --to-revision`
+  - name: All replicas available
+    resource: deployments
+    objName: catalog
+    timeout: 60s
+    assert:
+      - path: .status.updatedReplicas
+        equals: 2
+      - path: .status.availableReplicas
+        equals: 2

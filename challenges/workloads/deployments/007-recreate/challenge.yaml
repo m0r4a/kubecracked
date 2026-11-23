@@ -1,0 +1,49 @@
+id: deploy-007
+title: Never two at once
+category: workloads
+resource: deployments
+type: build
+difficulty: 2
+description: |
+  `singleton` in `kc-deploy-007` must **never** have an old and a new Pod running at the same time,
+  because it holds an exclusive lock.
+
+  Create Deployment `singleton` (1 replica, `nginx:1.27-alpine`, label `app=singleton`) using the strategy that
+  kills the old Pods before starting new ones.
+hints:
+  - "There are two strategy types: `RollingUpdate` and ..."
+solution:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: singleton
+    spec:
+      replicas: 1
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: singleton}
+      template:
+        metadata:
+          labels: {app: singleton}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+checks:
+  - name: Strategy is Recreate
+    resource: deployments
+    objName: singleton
+    assert:
+      - path: .spec.strategy.type
+        equals: Recreate
+  - name: 1 replica available
+    resource: deployments
+    objName: singleton
+    timeout: 60s
+    assert:
+      - path: .spec.replicas
+        equals: 1
+      - path: .status.availableReplicas
+        equals: 1

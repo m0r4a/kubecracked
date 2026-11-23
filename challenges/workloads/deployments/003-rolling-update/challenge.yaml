@@ -1,0 +1,61 @@
+id: deploy-003
+title: Rolling update with a change cause
+category: workloads
+resource: deployments
+type: imperative
+difficulty: 2
+description: |
+  Deployment `shop` in `kc-deploy-003` runs `nginx:1.27-alpine`.
+
+  1. Roll it out to `nginx:1.28-alpine`.
+  2. Record why: set the annotation `kubernetes.io/change-cause` to `upgrade to 1.28`.
+  3. Wait for the rollout to finish and look at `kubectl rollout history`.
+hints:
+  - "`kubectl set image deployment/shop nginx=nginx:1.28-alpine`"
+  - "`kubectl annotate deployment/shop kubernetes.io/change-cause=\"upgrade to 1.28\"`, and `kubectl rollout status` waits for completion."
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+  waitFor: [deployment/shop]
+solution:
+  script: |
+    kubectl set image deployment/shop -n "$KC_NS" nginx=nginx:1.28-alpine
+    kubectl annotate deployment/shop -n "$KC_NS" kubernetes.io/change-cause="upgrade to 1.28" --overwrite
+checks:
+  - name: shop runs nginx:1.28-alpine
+    resource: deployments
+    objName: shop
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.28-alpine
+  - name: change-cause is recorded
+    resource: deployments
+    objName: shop
+    assert:
+      - path: '.metadata.annotations.kubernetes\.io/change-cause'
+        equals: upgrade to 1.28
+  - name: Rollout finished
+    resource: deployments
+    objName: shop
+    timeout: 90s
+    assert:
+      - path: .status.updatedReplicas
+        equals: 3
+      - path: .status.availableReplicas
+        equals: 3
+      - path: .status.replicas
+        equals: 3

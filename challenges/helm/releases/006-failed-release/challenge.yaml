@@ -1,0 +1,47 @@
+id: helm-006
+title: A failed release
+category: helm
+resource: releases
+type: troubleshoot
+difficulty: 5
+requires: [helm]
+prereqs: [helm-002]
+description: |
+  Someone tried to install `./kc-web` as release `broken` in `kc-helm-006` and it **failed**.
+
+  Find out why (`helm status`, `helm history`) and get `broken` into the **deployed** state with a valid Service type
+  (`ClusterIP`). Keep the release name.
+hints:
+  - "`helm get values broken`: what did they pass?"
+  - "`helm upgrade` can fix a failed release; you may need to override or reset the bad value."
+setup:
+  script: |
+    helm install broken ./kc-web -n "$KC_NS" --set service.type=LoadBalancr || true
+solution:
+  script: |
+    helm upgrade broken ./kc-web -n "$KC_NS" --reset-values --set service.type=ClusterIP --wait \
+      || { helm uninstall broken -n "$KC_NS" --wait; helm install broken ./kc-web -n "$KC_NS" --wait; }
+checks:
+  - name: broken is deployed
+    type: helm
+    release: broken
+    assert:
+      - path: .info.status
+        equals: deployed
+  - name: Service type is ClusterIP
+    type: helm
+    release: broken
+    query: allValues
+    assert:
+      - path: .service.type
+        equals: ClusterIP
+  - name: The workload is available
+    resource: deployments
+    objName: broken-kc-web
+    timeout: 60s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+cleanup:
+  helm:
+    - release: broken

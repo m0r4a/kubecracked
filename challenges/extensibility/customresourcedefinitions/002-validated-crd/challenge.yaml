@@ -1,0 +1,111 @@
+id: crd-002
+title: A production-grade CRD
+category: extensibility
+resource: customresourcedefinitions
+type: build
+difficulty: 7
+prereqs: [crd-001]
+description: |
+  Create CRD **`widgets.kubecracked.dev`** (kind `Widget`, namespaced, version `v1`) with:
+
+  - `spec.size`: string, one of `small`, `medium`, `large` (**enum**), required
+  - `spec.replicas`: integer, default `1`
+  - a **status subresource** (`status.ready`: boolean)
+  - a **CEL validation rule** on `spec`: `large` widgets need at least 3 replicas
+    (`self.size != 'large' || self.replicas >= 3`)
+  - **printer columns**: `Size` (`.spec.size`) and `Ready` (`.status.ready`)
+
+  Test it with `kubectl get widgets` and by creating invalid Widgets in `kc-crd-002`.
+hints:
+  - "`enum`, `default` and `x-kubernetes-validations: [{rule: ..., message: ...}]` live in the openAPIV3Schema."
+  - "`subresources: {status: {}}` and `additionalPrinterColumns` go next to `schema` in the version."
+solution:
+  manifests: |
+    apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: widgets.kubecracked.dev
+    spec:
+      group: kubecracked.dev
+      scope: Namespaced
+      names: {kind: Widget, plural: widgets, singular: widget}
+      versions:
+        - name: v1
+          served: true
+          storage: true
+          subresources:
+            status: {}
+          additionalPrinterColumns:
+            - {name: Size, type: string, jsonPath: .spec.size}
+            - {name: Ready, type: boolean, jsonPath: .status.ready}
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  required: [size]
+                  x-kubernetes-validations:
+                    - rule: "self.size != 'large' || self.replicas >= 3"
+                      message: large widgets need at least 3 replicas
+                  properties:
+                    size: {type: string, enum: [small, medium, large]}
+                    replicas: {type: integer, default: 1}
+                status:
+                  type: object
+                  properties:
+                    ready: {type: boolean}
+checks:
+  - name: Status subresource and printer columns
+    resource: customresourcedefinitions
+    objName: widgets.kubecracked.dev
+    namespace: ""
+    assert:
+      - path: '.spec.versions[?(@.name=="v1")].subresources.status'
+        exists: true
+      - path: '.spec.versions[?(@.name=="v1")].additionalPrinterColumns[*].name'
+        contains: Size
+      - path: '.spec.versions[?(@.name=="v1")].additionalPrinterColumns[*].name'
+        contains: Ready
+  - name: replicas defaults to 1
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl create -n "$KC_NS" --dry-run=server -o jsonpath='{.spec.replicas}' -f - <<YAML
+      apiVersion: kubecracked.dev/v1
+      kind: Widget
+      metadata: {name: kc-probe}
+      spec: {size: small}
+      YAML
+      ) || { echo "a small widget was rejected: $out"; exit 1; }
+      [ "$out" = 1 ] || { echo "replicas defaulted to '$out'"; exit 1; }
+  - name: size outside the enum is rejected
+    type: script
+    run: |
+      ! kubectl create -n "$KC_NS" --dry-run=server -f - >/dev/null 2>&1 <<YAML || { echo "size: huge was accepted"; exit 1; }
+      apiVersion: kubecracked.dev/v1
+      kind: Widget
+      metadata: {name: kc-probe}
+      spec: {size: huge}
+      YAML
+  - name: CEL rule rejects large widgets with 1 replica
+    type: script
+    run: |
+      ! kubectl create -n "$KC_NS" --dry-run=server -f - >/dev/null 2>&1 <<YAML || { echo "large/1 replica was accepted"; exit 1; }
+      apiVersion: kubecracked.dev/v1
+      kind: Widget
+      metadata: {name: kc-probe}
+      spec: {size: large, replicas: 1}
+      YAML
+  - name: large with 3 replicas is accepted
+    type: script
+    run: |
+      kubectl create -n "$KC_NS" --dry-run=server -f - >/dev/null <<YAML
+      apiVersion: kubecracked.dev/v1
+      kind: Widget
+      metadata: {name: kc-probe}
+      spec: {size: large, replicas: 3}
+      YAML
+cleanup:
+  resources:
+    - {resource: customresourcedefinitions, name: widgets.kubecracked.dev}

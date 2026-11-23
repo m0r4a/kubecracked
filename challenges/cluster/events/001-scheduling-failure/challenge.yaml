@@ -1,0 +1,35 @@
+id: events-001
+title: Read the events
+category: cluster
+resource: events
+type: troubleshoot
+difficulty: 2
+description: |
+  Pod `ghost` in `kc-events-001` is Pending. Events tell you why.
+
+  Write the **reason** of the Warning event attached to `ghost` (one CamelCase word) into `answer.txt`.
+hints:
+  - "`kubectl get events -n kc-events-001 --field-selector involvedObject.name=ghost`"
+  - "`kubectl events --for pod/ghost -n kc-events-001` is the newer command."
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: ghost
+    spec:
+      nodeSelector:
+        kubecracked.dev/does-not-exist: "true"
+      containers:
+        - {name: g, image: busybox:1.37, command: [sleep, "3600"]}
+solution:
+  script: |
+    echo FailedScheduling > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt has the event reason
+    type: answer
+    path: answer.txt
+    assert:
+      - equals: FailedScheduling

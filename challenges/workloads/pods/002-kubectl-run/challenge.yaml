@@ -1,0 +1,48 @@
+id: pods-002
+title: Pods without YAML
+category: workloads
+resource: pods
+type: imperative
+difficulty: 1
+description: |
+  No manifests this time: use **`kubectl run`** only.
+
+  In namespace `kc-pods-002` create a Pod named `probe` that:
+
+  - uses image `busybox:1.37`
+  - runs `sleep 3600`
+  - carries the label `tier=debug`
+
+  Bonus learning: look at what `kubectl run probe --image=busybox:1.37 --dry-run=client -o yaml -- sleep 3600` prints.
+hints:
+  - "Everything after `--` becomes the container command/args."
+  - "`kubectl run` accepts `--labels=key=value`."
+solution:
+  script: |
+    kubectl run probe -n "$KC_NS" --image=busybox:1.37 --labels=tier=debug -- sleep 3600
+checks:
+  - name: Pod probe exists with busybox:1.37
+    resource: pods
+    objName: probe
+    assert:
+      - path: .spec.containers[0].image
+        equals: busybox:1.37
+  - name: Pod probe runs sleep 3600
+    resource: pods
+    objName: probe
+    assert:
+      - path: '{.spec.containers[0].command}{.spec.containers[0].args}'
+        matches: sleep.*3600
+  - name: Pod probe is labeled tier=debug
+    resource: pods
+    objName: probe
+    assert:
+      - path: .metadata.labels.tier
+        equals: debug
+  - name: Pod probe is Running
+    resource: pods
+    objName: probe
+    timeout: 30s
+    assert:
+      - path: .status.phase
+        equals: Running

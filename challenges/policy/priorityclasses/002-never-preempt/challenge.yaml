@@ -1,0 +1,62 @@
+id: pc-002
+title: High priority, but polite
+category: policy
+resource: priorityclasses
+type: build
+difficulty: 4
+prereqs: [pc-001]
+description: |
+  Batch jobs should jump ahead in the scheduling queue but **never kill** other Pods to make room.
+
+  1. Create PriorityClass `kc-batch-polite` with value `5000` that **never preempts**.
+  2. In `kc-pc-002`, create Job `crunch` (`busybox:1.37`, `echo crunched`) whose Pods use it.
+hints:
+  - "`preemptionPolicy: Never`"
+  - "The class goes in the Job's Pod template: `spec.template.spec.priorityClassName`."
+solution:
+  manifests: |
+    apiVersion: scheduling.k8s.io/v1
+    kind: PriorityClass
+    metadata:
+      name: kc-batch-polite
+    value: 5000
+    preemptionPolicy: Never
+    ---
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: crunch
+    spec:
+      template:
+        spec:
+          priorityClassName: kc-batch-polite
+          restartPolicy: Never
+          containers:
+            - name: c
+              image: busybox:1.37
+              command: [echo, crunched]
+checks:
+  - name: kc-batch-polite never preempts
+    resource: priorityclasses
+    objName: kc-batch-polite
+    assert:
+      - path: .value
+        equals: 5000
+      - path: .preemptionPolicy
+        equals: Never
+  - name: crunch Pods use kc-batch-polite
+    resource: jobs
+    objName: crunch
+    assert:
+      - path: .spec.template.spec.priorityClassName
+        equals: kc-batch-polite
+  - name: crunch succeeded
+    resource: jobs
+    objName: crunch
+    timeout: 60s
+    assert:
+      - path: .status.succeeded
+        equals: 1
+cleanup:
+  resources:
+    - {resource: priorityclasses, name: kc-batch-polite}

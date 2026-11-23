@@ -1,0 +1,65 @@
+id: svc-003
+title: Open a port on every node
+category: networking
+resource: services
+type: build
+difficulty: 2
+prereqs: [svc-001]
+description: |
+  Create Service `web-np` in `kc-svc-003` of type **NodePort** for the Pods labeled `app=web`:
+
+  - port `80` -> targetPort `80`
+  - fixed nodePort `31337`
+
+  Then curl `http://<any-node-ip>:31337` from your machine (if your network allows it).
+hints:
+  - "NodePorts must be in the range 30000-32767 by default."
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - containerPort: 80
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web-np
+    spec:
+      type: NodePort
+      selector: {app: web}
+      ports:
+        - port: 80
+          targetPort: 80
+          nodePort: 31337
+checks:
+  - name: web-np is a NodePort on 31337
+    resource: services
+    objName: web-np
+    assert:
+      - path: .spec.type
+        equals: NodePort
+      - path: .spec.ports[0].nodePort
+        equals: 31337
+  - name: It has ready endpoints
+    resource: endpointslices
+    selector: kubernetes.io/service-name=web-np
+    timeout: 45s
+    match: any
+    assert:
+      - path: .endpoints[*].conditions.ready
+        contains: true

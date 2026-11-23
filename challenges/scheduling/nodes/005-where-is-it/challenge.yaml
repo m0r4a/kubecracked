@@ -1,0 +1,37 @@
+id: node-005
+title: Where did it land?
+category: scheduling
+resource: nodes
+type: troubleshoot
+difficulty: 1
+description: |
+  Pod `lost` is running in `kc-node-005`. Which **node** is it on?
+
+  Write the node name into `answer.txt`.
+hints:
+  - "`kubectl get pod lost -o wide`"
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: lost
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [pod/lost]
+solution:
+  script: |
+    kubectl get pod lost -n "$KC_NS" -o jsonpath='{.spec.nodeName}' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt names the node
+    type: answer
+    path: answer.txt
+    fromResource:
+      resource: pods
+      objName: lost
+      path: .spec.nodeName

@@ -1,0 +1,57 @@
+id: quota-003
+title: Count objects, ban NodePorts
+category: policy
+resource: resourcequotas
+type: build
+difficulty: 3
+description: |
+  Quotas can also cap **object counts**. Create ResourceQuota `objects` in `kc-quota-003` so that the namespace can hold at most:
+
+  - 5 ConfigMaps
+  - 3 Secrets
+  - **0** NodePort Services
+  - 2 PersistentVolumeClaims
+
+  Then prove it: `kubectl create service nodeport x --tcp=80` must be rejected.
+hints:
+  - "Generic syntax: `count/<resource>.<group>`, e.g. `count/configmaps`."
+  - "NodePorts have their own key: `services.nodeports`."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: objects
+    spec:
+      hard:
+        count/configmaps: "5"
+        count/secrets: "3"
+        services.nodeports: "0"
+        persistentvolumeclaims: "2"
+checks:
+  - name: ConfigMaps and Secrets are capped
+    resource: resourcequotas
+    objName: objects
+    assert:
+      - path: '{.spec.hard.count/configmaps}{.spec.hard.configmaps}'
+        equals: "5"
+      - path: '{.spec.hard.count/secrets}{.spec.hard.secrets}'
+        equals: "3"
+  - name: NodePorts are forbidden
+    resource: resourcequotas
+    objName: objects
+    assert:
+      - path: '.spec.hard.services\.nodeports'
+        equals: "0"
+  - name: PVCs capped at 2
+    resource: resourcequotas
+    objName: objects
+    assert:
+      - path: '{.spec.hard.persistentvolumeclaims}{.spec.hard.count/persistentvolumeclaims}'
+        equals: "2"
+  - name: A NodePort Service is rejected
+    type: script
+    run: |
+      if kubectl create service nodeport kc-probe -n "$KC_NS" --tcp=80 --dry-run=server >/dev/null 2>&1; then
+        echo "a NodePort service was accepted"; exit 1
+      fi

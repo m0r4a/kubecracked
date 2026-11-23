@@ -1,0 +1,37 @@
+id: ns-001
+title: Namespaces with metadata
+category: cluster
+resource: namespaces
+type: imperative
+difficulty: 1
+namespace: ""
+description: |
+  Create namespace **`kc-sandbox`** with the labels `env=dev` and `team=platform`, and the annotation
+  `owner=you@example.com`. Do it imperatively (`kubectl create` + `kubectl label` + `kubectl annotate`).
+
+  When you're done, delete it yourself: `kubectl delete namespace kc-sandbox`.
+hints:
+  - "`kubectl create namespace kc-sandbox`"
+  - "`kubectl label namespace kc-sandbox env=dev team=platform`"
+solution:
+  script: |
+    kubectl create namespace kc-sandbox
+    kubectl label namespace kc-sandbox env=dev team=platform
+    kubectl annotate namespace kc-sandbox owner=you@example.com
+checks:
+  - name: kc-sandbox exists with env=dev, team=platform
+    resource: namespaces
+    objName: kc-sandbox
+    assert:
+      - path: .metadata.labels.env
+        equals: dev
+      - path: .metadata.labels.team
+        equals: platform
+  - name: owner annotation is set
+    resource: namespaces
+    objName: kc-sandbox
+    assert:
+      - path: .metadata.annotations.owner
+        equals: you@example.com
+cleanup:
+  namespaces: [kc-sandbox]

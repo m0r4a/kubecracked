@@ -1,0 +1,56 @@
+id: pods-005
+title: Guaranteed QoS with two containers
+category: workloads
+resource: pods
+type: build
+difficulty: 3
+prereqs: [pods-004]
+description: |
+  Create Pod `vip` in `kc-pods-005` with **two** containers:
+
+  - `app`: `nginx:1.27-alpine`
+  - `helper`: `busybox:1.37` running `sleep 3600`
+
+  The Pod must get the **Guaranteed** QoS class. Pick any sensible cpu/memory values.
+hints:
+  - "Guaranteed needs requests == limits for cpu *and* memory in *every* container."
+  - "If you only set limits, Kubernetes copies them into requests."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: vip
+    spec:
+      containers:
+        - name: app
+          image: nginx:1.27-alpine
+          resources:
+            limits: {cpu: 100m, memory: 64Mi}
+        - name: helper
+          image: busybox:1.37
+          command: ["sleep", "3600"]
+          resources:
+            limits: {cpu: 50m, memory: 32Mi}
+checks:
+  - name: Pod vip has containers app and helper
+    resource: pods
+    objName: vip
+    assert:
+      - path: .spec.containers[*].name
+        contains: app
+      - path: .spec.containers[*].name
+        contains: helper
+  - name: QoS class is Guaranteed
+    resource: pods
+    objName: vip
+    assert:
+      - path: .status.qosClass
+        equals: Guaranteed
+  - name: Pod vip is Running
+    resource: pods
+    objName: vip
+    timeout: 30s
+    assert:
+      - path: .status.phase
+        equals: Running

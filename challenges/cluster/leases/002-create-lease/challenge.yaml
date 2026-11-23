@@ -1,0 +1,41 @@
+id: lease-002
+title: A lock for your own controller
+category: cluster
+resource: leases
+type: build
+difficulty: 2
+prereqs: [lease-001]
+description: |
+  Create a Lease `kc-lock` in `kc-lease-002` as a leader-election lock would:
+
+  - holder identity `worker-1`
+  - lease duration `30` seconds
+  - `renewTime` set to any valid timestamp (e.g. now, in RFC 3339 with microseconds: `2026-01-01T00:00:00.000000Z`)
+hints:
+  - "`apiVersion: coordination.k8s.io/v1`; fields are in `spec`."
+  - "`renewTime` is a MicroTime, so it needs the fractional seconds."
+solution:
+  manifests: |
+    apiVersion: coordination.k8s.io/v1
+    kind: Lease
+    metadata:
+      name: kc-lock
+    spec:
+      holderIdentity: worker-1
+      leaseDurationSeconds: 30
+      renewTime: "2026-01-01T00:00:00.000000Z"
+checks:
+  - name: kc-lock is held by worker-1 for 30s
+    resource: leases
+    objName: kc-lock
+    assert:
+      - path: .spec.holderIdentity
+        equals: worker-1
+      - path: .spec.leaseDurationSeconds
+        equals: 30
+  - name: renewTime is set
+    resource: leases
+    objName: kc-lock
+    assert:
+      - path: .spec.renewTime
+        exists: true

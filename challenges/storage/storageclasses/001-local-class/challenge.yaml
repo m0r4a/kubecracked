@@ -1,0 +1,54 @@
+id: sc-001
+title: A StorageClass for local disks
+category: storage
+resource: storageclasses
+type: build
+difficulty: 3
+namespace: ""
+description: |
+  Create StorageClass `kc-local-slow` (cluster-scoped) for manually provisioned local disks:
+
+  - provisioner `kubernetes.io/no-provisioner`
+  - volumes bind only when a Pod actually uses the claim
+  - reclaim policy `Retain`
+  - volume expansion **not** allowed
+  - must **not** become the default class
+hints:
+  - "`volumeBindingMode: WaitForFirstConsumer`"
+  - "StorageClass fields are top-level: there's no `spec`."
+solution:
+  manifests: |
+    apiVersion: storage.k8s.io/v1
+    kind: StorageClass
+    metadata:
+      name: kc-local-slow
+    provisioner: kubernetes.io/no-provisioner
+    volumeBindingMode: WaitForFirstConsumer
+    reclaimPolicy: Retain
+    allowVolumeExpansion: false
+checks:
+  - name: Provisioner and binding mode
+    resource: storageclasses
+    objName: kc-local-slow
+    assert:
+      - path: .provisioner
+        equals: kubernetes.io/no-provisioner
+      - path: .volumeBindingMode
+        equals: WaitForFirstConsumer
+  - name: Retain, no expansion
+    resource: storageclasses
+    objName: kc-local-slow
+    assert:
+      - path: .reclaimPolicy
+        equals: Retain
+      - path: .allowVolumeExpansion
+        notEquals: true
+  - name: Not the default class
+    resource: storageclasses
+    objName: kc-local-slow
+    assert:
+      - path: '.metadata.annotations.storageclass\.kubernetes\.io/is-default-class'
+        notEquals: "true"
+cleanup:
+  resources:
+    - {resource: storageclasses, name: kc-local-slow}

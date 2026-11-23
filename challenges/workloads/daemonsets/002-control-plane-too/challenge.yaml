@@ -1,0 +1,52 @@
+id: ds-002
+title: Even on the control plane
+category: workloads
+resource: daemonsets
+type: build
+difficulty: 4
+prereqs: [ds-001]
+description: |
+  Monitoring agents usually have to run on **every** node, control-plane nodes included, and those are tainted.
+
+  Create DaemonSet `everywhere` in `kc-ds-002` (`busybox:1.37`, `sleep 86400`, label `app=everywhere`) that
+  gets scheduled on **all** nodes of the cluster.
+hints:
+  - "`kubectl describe node <control-plane>` and look at `Taints`."
+  - "Add a toleration for `node-role.kubernetes.io/control-plane` (or a broad `operator: Exists`)."
+solution:
+  manifests: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: everywhere
+    spec:
+      selector:
+        matchLabels: {app: everywhere}
+      template:
+        metadata:
+          labels: {app: everywhere}
+        spec:
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+          containers:
+            - name: agent
+              image: busybox:1.37
+              command: [sleep, "86400"]
+checks:
+  - name: Has at least one toleration
+    resource: daemonsets
+    objName: everywhere
+    assert:
+      - path: .spec.template.spec.tolerations
+        exists: true
+  - name: Scheduled and ready on every node
+    type: script
+    timeout: 90s
+    run: |
+      nodes=$(kubectl get nodes --no-headers | wc -l)
+      desired=$(kubectl get ds everywhere -n "$KC_NS" -o jsonpath='{.status.desiredNumberScheduled}')
+      ready=$(kubectl get ds everywhere -n "$KC_NS" -o jsonpath='{.status.numberReady}')
+      [ "$desired" = "$nodes" ] || { echo "scheduled on $desired of $nodes nodes"; exit 1; }
+      [ "$ready" = "$nodes" ] || { echo "ready on $ready of $nodes nodes"; exit 1; }

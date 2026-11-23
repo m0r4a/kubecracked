@@ -1,0 +1,69 @@
+id: helm-002
+title: Configure a release with values
+category: helm
+resource: releases
+type: helm
+difficulty: 3
+requires: [helm]
+prereqs: [helm-001]
+description: |
+  Install `./kc-web` as release **`shop`** in `kc-helm-002`, overriding values with a **values file**
+  (`my-values.yaml` in your workspace):
+
+  - 3 replicas
+  - image tag `1.28-alpine`
+  - Service type `NodePort`
+
+  Afterwards compare `helm get values shop` with `helm get values shop --all`.
+hints:
+  - "Look at `kc-web/values.yaml` for the key names."
+  - "`helm install shop ./kc-web -f my-values.yaml`"
+files:
+  my-values.yaml: |
+    # override kc-web/values.yaml here
+solution:
+  script: |
+    cat > my-values.yaml <<YAML
+    replicaCount: 3
+    image:
+      tag: 1.28-alpine
+    service:
+      type: NodePort
+    YAML
+    helm install shop ./kc-web -n "$KC_NS" -f my-values.yaml --wait
+checks:
+  - name: Release shop is deployed
+    type: helm
+    release: shop
+    assert:
+      - path: .info.status
+        equals: deployed
+  - name: User values set replicas, tag and service type
+    type: helm
+    release: shop
+    query: values
+    assert:
+      - path: .replicaCount
+        equals: 3
+      - path: .image.tag
+        equals: 1.28-alpine
+      - path: .service.type
+        equals: NodePort
+  - name: The Deployment runs 3 x nginx:1.28-alpine
+    resource: deployments
+    objName: shop-kc-web
+    timeout: 90s
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.28-alpine
+      - path: .status.availableReplicas
+        equals: 3
+  - name: The Service is a NodePort
+    resource: services
+    objName: shop-kc-web
+    assert:
+      - path: .spec.type
+        equals: NodePort
+cleanup:
+  helm:
+    - release: shop

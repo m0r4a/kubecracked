@@ -1,0 +1,42 @@
+id: cleanup-003
+title: The namespace that won't die
+category: cluster
+resource: namespaces
+type: cleanup
+difficulty: 6
+namespace: ""
+description: |
+  Namespace **`kc-cleanup-003-stuck`** was deleted ages ago but is still `Terminating`.
+
+  Find out what's holding it and get it **fully deleted**, without restarting anything or editing etcd.
+hints:
+  - "`kubectl get namespace kc-cleanup-003-stuck -o yaml`: read `status.conditions`."
+  - "Something inside still has a **finalizer** nobody will ever remove. `kubectl get all` won't show it; try ConfigMaps."
+  - "`kubectl patch configmap NAME -n NS --type=merge -p '{\"metadata\":{\"finalizers\":null}}'`"
+setup:
+  script: |
+    ns=kc-cleanup-003-stuck
+    kubectl create namespace $ns --dry-run=client -o yaml | kubectl apply -f -
+    kubectl label namespace $ns kubecracked.dev/challenge=cleanup-003 --overwrite
+    kubectl apply -n $ns -f - <<YAML
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: holder
+      finalizers: [kubecracked.dev/never-going-away]
+    data: {reason: "a controller that no longer exists was supposed to remove my finalizer"}
+    YAML
+    kubectl delete namespace $ns --wait=false
+solution:
+  script: |
+    kubectl patch configmap holder -n kc-cleanup-003-stuck --type=merge -p '{"metadata":{"finalizers":null}}'
+checks:
+  - name: kc-cleanup-003-stuck is gone
+    resource: namespaces
+    objName: kc-cleanup-003-stuck
+    absent: true
+    timeout: 60s
+cleanup:
+  script: |
+    kubectl patch configmap holder -n kc-cleanup-003-stuck --type=merge -p '{"metadata":{"finalizers":null}}' >/dev/null 2>&1 || true
+  namespaces: [kc-cleanup-003-stuck]

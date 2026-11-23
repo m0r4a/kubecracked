@@ -1,0 +1,537 @@
+// Package verify runs a challenge's checks against the live cluster.
+package verify
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	authv1 "k8s.io/api/authorization/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
+
+	"github.com/m0r4a/kubecracked/internal/challenge"
+	"github.com/m0r4a/kubecracked/internal/kube"
+)
+
+// CheckResult is the outcome of a single check.
+type CheckResult struct {
+	Name    string
+	Passed  bool
+	Message string
+}
+
+// Report is the outcome of verifying a challenge.
+type Report struct {
+	ChallengeID string
+	Results     []CheckResult
+	Duration    time.Duration
+}
+
+func (r Report) Passed() bool {
+	if len(r.Results) == 0 {
+		return false
+	}
+	for _, c := range r.Results {
+		if !c.Passed {
+			return false
+		}
+	}
+	return true
+}
+
+func (r Report) Failed() int {
+	n := 0
+	for _, c := range r.Results {
+		if !c.Passed {
+			n++
+		}
+	}
+	return n
+}
+
+type Options struct {
+	// MinTimeout raises every check's timeout to at least this value; checks
+	// are retried until they pass or time out.
+	MinTimeout time.Duration
+	// NoWait ignores per-check timeouts: every check runs once. Interactive
+	// verification uses it so failures come back immediately.
+	NoWait bool
+	// StopOnFail skips the remaining checks after the first failure.
+	StopOnFail bool
+	// Progress, if set, is called after each check.
+	Progress func(CheckResult)
+}
+
+type Engine struct {
+	K         *kube.Client
+	Workspace func(ch *challenge.Challenge) string
+}
+
+// Verify runs ch.Checks.
+func (e *Engine) Verify(ctx context.Context, ch *challenge.Challenge, opts Options) Report {
+	return e.run(ctx, ch, ch.Checks, opts)
+}
+
+// VerifyCleanup checks that everything the challenge created is gone.
+func (e *Engine) VerifyCleanup(ctx context.Context, ch *challenge.Challenge, opts Options) Report {
+	var checks []challenge.Check
+	nss := append([]string{}, ch.Cleanup.Namespaces...)
+	if ch.NS() != "" {
+		nss = append([]string{ch.NS()}, nss...)
+	}
+	for _, ns := range nss {
+		checks = append(checks, challenge.Check{Name: "namespace " + ns + " deleted", Resource: "namespaces", ObjName: ns, Absent: true})
+	}
+	for _, r := range ch.Cleanup.Resources {
+		ns := r.Namespace
+		checks = append(checks, challenge.Check{Name: fmt.Sprintf("%s/%s deleted", r.Resource, r.Name), Resource: r.Resource, ObjName: r.Name, Namespace: &ns, Absent: true})
+	}
+	for _, h := range ch.Cleanup.Helm {
+		ns := h.Namespace
+		if ns == "" {
+			ns = ch.NS()
+		}
+		checks = append(checks, challenge.Check{Name: "helm release " + h.Release + " uninstalled", Type: challenge.CheckHelm, Release: h.Release, Namespace: &ns, Absent: true})
+	}
+	checks = append(checks, ch.Cleanup.Checks...)
+	return e.run(ctx, ch, checks, opts)
+}
+
+func (e *Engine) run(ctx context.Context, ch *challenge.Challenge, checks []challenge.Check, opts Options) Report {
+	start := time.Now()
+	rep := Report{ChallengeID: ch.ID}
+	for _, ck := range checks {
+		timeout := max(ck.TimeoutDuration(), opts.MinTimeout)
+		if opts.NoWait {
+			timeout = 0
+		}
+		deadline := time.Now().Add(timeout)
+		var res CheckResult
+		for {
+			res = e.runOne(ctx, ch, ck)
+			if res.Passed || time.Now().After(deadline) || ctx.Err() != nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+		}
+		rep.Results = append(rep.Results, res)
+		if opts.Progress != nil {
+			opts.Progress(res)
+		}
+		if !res.Passed && opts.StopOnFail {
+			break
+		}
+	}
+	rep.Duration = time.Since(start)
+	return rep
+}
+
+func (e *Engine) runOne(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) (res CheckResult) {
+	res.Name = ck.Name
+	defer func() {
+		if r := recover(); r != nil {
+			res.Passed, res.Message = false, fmt.Sprintf("internal error: %v", r)
+		}
+	}()
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var msg string
+	switch ck.Kind() {
+	case challenge.CheckResource:
+		msg = e.checkResource(cctx, ch, ck)
+	case challenge.CheckCanI:
+		msg = e.checkCanI(cctx, ch, ck)
+	case challenge.CheckExec:
+		msg = e.checkExec(cctx, ch, ck)
+	case challenge.CheckHelm:
+		msg = e.checkHelm(cctx, ch, ck)
+	case challenge.CheckScript:
+		msg = e.checkScript(cctx, ch, ck)
+	case challenge.CheckFile:
+		msg = e.checkFile(ch, ck)
+	case challenge.CheckAnswer:
+		msg = e.checkAnswer(cctx, ch, ck)
+	default:
+		msg = "unknown check type " + ck.Type
+	}
+	res.Passed = msg == ""
+	res.Message = msg
+	return res
+}
+
+func (e *Engine) env(ch *challenge.Challenge) []string {
+	return []string{
+		"KC_ID=" + ch.ID,
+		"KC_NS=" + ch.NS(),
+		"KC_WORKSPACE=" + e.Workspace(ch),
+	}
+}
+
+func (e *Engine) checkResource(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
+	m, err := e.K.Resolve(ck.Resource)
+	if err != nil {
+		if ck.Absent {
+			return "" // the type doesn't even exist
+		}
+		return fmt.Sprintf("resource type %q not found in cluster", ck.Resource)
+	}
+	ns := challenge.NamespaceFor(ck.Namespace, ch)
+	what := ck.Resource
+	if ck.ObjName != "" {
+		what = m.Kind + " " + ck.ObjName
+	}
+
+	var objs []unstructured.Unstructured
+	if ck.ObjName != "" {
+		o, err := e.K.Get(ctx, m, ns, ck.ObjName)
+		switch {
+		case apierrors.IsNotFound(err):
+		case err != nil:
+			return err.Error()
+		default:
+			if ck.Absent && o.GetDeletionTimestamp() != nil {
+				return what + " is still terminating"
+			}
+			objs = append(objs, *o)
+		}
+	} else {
+		objs, err = e.K.List(ctx, m, ns, ck.Selector, ck.Fields)
+		if err != nil {
+			return err.Error()
+		}
+	}
+
+	if ck.Absent {
+		if len(objs) > 0 {
+			if ck.ObjName != "" {
+				return what + " still exists"
+			}
+			return fmt.Sprintf("%d %s still exist", len(objs), ck.Resource)
+		}
+		return ""
+	}
+	if ck.Count != nil {
+		if msg := EvaluateValues([]any{len(objs)}, withLabel(*ck.Count, "count of "+ck.Resource)); msg != "" {
+			return msg
+		}
+	}
+	if len(objs) == 0 {
+		if ck.Count != nil {
+			return ""
+		}
+		if ck.ObjName != "" {
+			return what + " not found"
+		}
+		return "no " + ck.Resource + " found"
+	}
+	if len(ck.Assert) == 0 {
+		return ""
+	}
+	matchAny := ck.Match == "any"
+	var firstFail string
+	for _, o := range objs {
+		msg := evalAll(o.Object, ck.Assert)
+		if msg != "" && len(objs) > 1 {
+			msg = o.GetName() + ": " + msg
+		}
+		if matchAny && msg == "" {
+			return ""
+		}
+		if !matchAny && msg != "" {
+			return msg
+		}
+		if firstFail == "" {
+			firstFail = msg
+		}
+	}
+	if matchAny {
+		return "none matched — " + firstFail
+	}
+	return ""
+}
+
+func withLabel(a challenge.Assertion, label string) challenge.Assertion {
+	if a.Path == "" && a.Message == "" {
+		// EvaluateValues uses the path as label.
+		a.Path = label
+	}
+	return a
+}
+
+func evalAll(obj any, asserts []challenge.Assertion) string {
+	for _, a := range asserts {
+		if msg := Evaluate(obj, a); msg != "" {
+			return msg
+		}
+	}
+	return ""
+}
+
+func (e *Engine) checkCanI(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
+	ns := challenge.NamespaceFor(ck.Namespace, ch)
+	groups := ck.Groups
+	if strings.HasPrefix(ck.As, "system:serviceaccount:") {
+		parts := strings.Split(ck.As, ":")
+		if len(parts) == 4 {
+			groups = append(groups, "system:serviceaccounts", "system:serviceaccounts:"+parts[2], "system:authenticated")
+		}
+	}
+	sar := &authv1.SubjectAccessReview{Spec: authv1.SubjectAccessReviewSpec{
+		User:   ck.As,
+		Groups: groups,
+		ResourceAttributes: &authv1.ResourceAttributes{
+			Namespace:   ns,
+			Verb:        ck.Verb,
+			Group:       ck.Group,
+			Resource:    ck.Resource,
+			Subresource: ck.Subresource,
+			Name:        ck.ObjName,
+		},
+	}}
+	out, err := e.K.Typed.AuthorizationV1().SubjectAccessReviews().Create(ctx, sar, metav1.CreateOptions{})
+	if err != nil {
+		return err.Error()
+	}
+	want := *ck.Expect
+	if out.Status.Allowed != want {
+		target := ck.Resource
+		if ck.Subresource != "" {
+			target += "/" + ck.Subresource
+		}
+		where := "cluster-wide"
+		if ns != "" {
+			where = "in " + ns
+		}
+		if want {
+			return fmt.Sprintf("%s cannot %s %s %s", ck.As, ck.Verb, target, where)
+		}
+		return fmt.Sprintf("%s can %s %s %s, but should not", ck.As, ck.Verb, target, where)
+	}
+	return ""
+}
+
+func (e *Engine) checkExec(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
+	ns := challenge.NamespaceFor(ck.Namespace, ch)
+	pod := ck.Pod
+	podM, err := e.K.Resolve("pods")
+	if err != nil {
+		return err.Error()
+	}
+	// Make sure the pod is up first, otherwise a "must fail" check would pass
+	// just because the pod isn't there.
+	if pod == "" {
+		pods, err := e.K.List(ctx, podM, ns, ck.Selector, "status.phase=Running")
+		if err != nil {
+			return err.Error()
+		}
+		if len(pods) == 0 {
+			return "no running pod matches " + ck.Selector
+		}
+		pod = pods[0].GetName()
+	} else {
+		o, err := e.K.Get(ctx, podM, ns, pod)
+		if err != nil {
+			return "pod " + pod + " not found"
+		}
+		if phase, _, _ := unstructured.NestedString(o.Object, "status", "phase"); phase != "Running" {
+			return "pod " + pod + " is not Running (" + phase + ")"
+		}
+	}
+	args := []string{"exec", "-n", ns, pod}
+	if ck.Container != "" {
+		args = append(args, "-c", ck.Container)
+	}
+	args = append(args, "--")
+	args = append(args, ck.Command...)
+	r := kube.Kubectl(ctx, "", args...)
+	if ck.Fail {
+		if r.ExitCode == 0 {
+			return fmt.Sprintf("`%s` from %s succeeded, but it should fail", strings.Join(ck.Command, " "), pod)
+		}
+	} else if r.ExitCode != 0 {
+		return fmt.Sprintf("`%s` from %s failed: %s", strings.Join(ck.Command, " "), pod, short(lastLine(r.Output())))
+	}
+	if ck.Output != nil {
+		if msg := EvaluateValues([]any{strings.TrimSpace(r.Stdout)}, withLabel(*ck.Output, "output")); msg != "" {
+			return msg
+		}
+	}
+	return ""
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndex(s, "\n"); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+func (e *Engine) checkHelm(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
+	ns := challenge.NamespaceFor(ck.Namespace, ch)
+	var args []string
+	switch ck.Query {
+	case "", "status":
+		args = []string{"status", ck.Release, "-n", ns, "-o", "json"}
+	case "history":
+		args = []string{"history", ck.Release, "-n", ns, "-o", "json", "--max", "100"}
+	case "values":
+		args = []string{"get", "values", ck.Release, "-n", ns, "-o", "json"}
+	case "allValues":
+		args = []string{"get", "values", ck.Release, "-n", ns, "-o", "json", "--all"}
+	default:
+		return "unknown helm query " + ck.Query
+	}
+	r := kube.Helm(ctx, args...)
+	notFound := r.ExitCode != 0 && strings.Contains(strings.ToLower(r.Stderr), "not found")
+	if ck.Absent {
+		if notFound {
+			return ""
+		}
+		if r.ExitCode == 0 {
+			return "helm release " + ck.Release + " still installed in " + ns
+		}
+		return short(r.Output())
+	}
+	if notFound {
+		return "helm release " + ck.Release + " not found in " + ns
+	}
+	if r.ExitCode != 0 {
+		return short(r.Output())
+	}
+	var obj any
+	if err := json.Unmarshal([]byte(r.Stdout), &obj); err != nil {
+		return "could not parse helm output: " + err.Error()
+	}
+	if ck.Query == "history" {
+		obj = map[string]any{"items": obj}
+	}
+	if obj == nil {
+		obj = map[string]any{}
+	}
+	return evalAll(obj, ck.Assert)
+}
+
+func (e *Engine) checkScript(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
+	r := kube.Bash(ctx, ck.Run, e.env(ch), e.Workspace(ch))
+	if r.ExitCode != 0 {
+		out := lastLine(r.Output())
+		if out == "" {
+			out = fmt.Sprintf("exit code %d", r.ExitCode)
+		}
+		return short(out)
+	}
+	return ""
+}
+
+// checkFile asserts on a YAML/JSON file in the workspace. With Select, the
+// first document whose fields match is used.
+func (e *Engine) checkFile(ch *challenge.Challenge, ck challenge.Check) string {
+	p := filepath.Join(e.Workspace(ch), ck.Path)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "cannot read " + ck.Path + " in the workspace"
+	}
+	docs := splitYAML(string(b))
+	var picked any
+	for _, d := range docs {
+		var obj any
+		if err := yaml.Unmarshal([]byte(d), &obj); err != nil {
+			return fmt.Sprintf("%s: invalid YAML: %v", ck.Path, err)
+		}
+		if obj == nil {
+			continue
+		}
+		if matchesSelect(obj, ck.Select) {
+			picked = obj
+			break
+		}
+	}
+	if picked == nil {
+		if len(ck.Select) > 0 {
+			return fmt.Sprintf("%s: no document matches %v", ck.Path, ck.Select)
+		}
+		return ck.Path + " is empty"
+	}
+	return evalAll(picked, ck.Assert)
+}
+
+func splitYAML(s string) []string {
+	var docs []string
+	var cur []string
+	for _, line := range strings.Split(s, "\n") {
+		if strings.TrimRight(line, " \t\r") == "---" {
+			docs = append(docs, strings.Join(cur, "\n"))
+			cur = nil
+			continue
+		}
+		cur = append(cur, line)
+	}
+	return append(docs, strings.Join(cur, "\n"))
+}
+
+func matchesSelect(obj any, sel map[string]string) bool {
+	for path, want := range sel {
+		vals, err := Extract(obj, "."+strings.TrimPrefix(path, "."))
+		if err != nil || len(vals) == 0 || str(agg(vals)) != want {
+			return false
+		}
+	}
+	return true
+}
+
+// checkAnswer compares the content of a workspace file with either a fixed
+// assertion or a value read from the cluster.
+func (e *Engine) checkAnswer(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
+	b, err := os.ReadFile(filepath.Join(e.Workspace(ch), ck.Path))
+	if err != nil {
+		return "write your answer to " + ck.Path + " in the workspace"
+	}
+	var lines []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			lines = append(lines, l)
+		}
+	}
+	answer := strings.TrimSpace(strings.Join(lines, "\n"))
+	if answer == "" {
+		return ck.Path + " is empty"
+	}
+	if ref := ck.FromResource; ref != nil {
+		m, err := e.K.Resolve(ref.Resource)
+		if err != nil {
+			return err.Error()
+		}
+		o, err := e.K.Get(ctx, m, challenge.NamespaceFor(ref.Namespace, ch), ref.ObjName)
+		if err != nil {
+			return "reference object is gone: " + err.Error()
+		}
+		vals, err := Extract(o.Object, ref.Path)
+		if err != nil {
+			return err.Error()
+		}
+		if !strings.EqualFold(joined(agg(vals)), answer) {
+			return "that is not the right answer"
+		}
+	}
+	for _, a := range ck.Assert {
+		if a.Message == "" {
+			a.Message = "that is not the right answer"
+		}
+		a.Path = ""
+		if msg := EvaluateValues([]any{answer}, a); msg != "" {
+			return msg
+		}
+	}
+	return ""
+}

@@ -1,0 +1,63 @@
+id: cj-003
+title: Tame a noisy CronJob
+category: workloads
+resource: cronjobs
+type: fix
+difficulty: 3
+prereqs: [cj-001]
+description: |
+  CronJob `sync` in `kc-cj-003` runs every minute and its runs pile up on each other.
+
+  Without deleting it:
+
+  - **suspend** it for now
+  - never allow two runs at the same time
+  - skip a run if it can't start within **100 seconds** of its scheduled time
+  - evaluate the schedule in the `America/Mexico_City` time zone
+hints:
+  - "`spec.suspend`, `spec.concurrencyPolicy`, `spec.startingDeadlineSeconds`, `spec.timeZone`"
+setup:
+  manifests: |
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: sync
+    spec:
+      schedule: "* * * * *"
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: OnFailure
+              containers:
+                - name: sync
+                  image: busybox:1.37
+                  command: [sh, -c, 'echo syncing; sleep 90']
+solution:
+  script: |
+    kubectl patch cronjob sync -n "$KC_NS" -p '{"spec":{"suspend":true,"concurrencyPolicy":"Forbid","startingDeadlineSeconds":100,"timeZone":"America/Mexico_City"}}'
+checks:
+  - name: sync is suspended
+    resource: cronjobs
+    objName: sync
+    assert:
+      - path: .spec.suspend
+        equals: true
+  - name: Concurrent runs are forbidden
+    resource: cronjobs
+    objName: sync
+    assert:
+      - path: .spec.concurrencyPolicy
+        equals: Forbid
+  - name: startingDeadlineSeconds is 100
+    resource: cronjobs
+    objName: sync
+    assert:
+      - path: .spec.startingDeadlineSeconds
+        equals: 100
+  - name: Time zone is America/Mexico_City
+    resource: cronjobs
+    objName: sync
+    assert:
+      - path: .spec.timeZone
+        equals: America/Mexico_City

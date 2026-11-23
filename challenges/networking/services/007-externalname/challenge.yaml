@@ -1,0 +1,31 @@
+id: svc-007
+title: An alias for an external host
+category: networking
+resource: services
+type: build
+difficulty: 2
+description: |
+  Apps in `kc-svc-007` talk to a database at `db.legacy.example.com`. You want them to use the in-cluster
+  name `database` instead, so the target can change later without touching the apps.
+
+  Create Service `database` of type **ExternalName** pointing at `db.legacy.example.com`.
+hints:
+  - "ExternalName Services have no selector and no ports are required; DNS returns a CNAME."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: database
+    spec:
+      type: ExternalName
+      externalName: db.legacy.example.com
+checks:
+  - name: database is an ExternalName to db.legacy.example.com
+    resource: services
+    objName: database
+    assert:
+      - path: .spec.type
+        equals: ExternalName
+      - path: .spec.externalName
+        equals: db.legacy.example.com

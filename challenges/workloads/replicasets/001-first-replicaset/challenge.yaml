@@ -1,0 +1,55 @@
+id: rs-001
+title: A bare ReplicaSet
+category: workloads
+resource: replicasets
+type: build
+difficulty: 2
+description: |
+  You'll almost always use Deployments, but they're built on **ReplicaSets**. Create one directly.
+
+  In `kc-rs-001`, create ReplicaSet `frontend`:
+
+  - 3 replicas of `nginx:1.27-alpine`
+  - Pods labeled `tier=frontend`
+
+  Then try `kubectl set image rs/frontend ...` and notice what happens (or doesn't) to the running Pods.
+hints:
+  - "A ReplicaSet manifest looks almost exactly like a Deployment with `kind: ReplicaSet`."
+solution:
+  notes: Changing a ReplicaSet's template does not touch existing Pods. Rolling updates are what Deployments add on top.
+  manifests: |
+    apiVersion: apps/v1
+    kind: ReplicaSet
+    metadata:
+      name: frontend
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {tier: frontend}
+      template:
+        metadata:
+          labels: {tier: frontend}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+checks:
+  - name: ReplicaSet frontend selects tier=frontend
+    resource: replicasets
+    objName: frontend
+    assert:
+      - path: .spec.selector.matchLabels.tier
+        equals: frontend
+  - name: 3 ready replicas
+    resource: replicasets
+    objName: frontend
+    timeout: 60s
+    assert:
+      - path: .status.readyReplicas
+        equals: 3
+  - name: frontend is not owned by a Deployment
+    resource: replicasets
+    objName: frontend
+    assert:
+      - path: .metadata.ownerReferences
+        exists: false

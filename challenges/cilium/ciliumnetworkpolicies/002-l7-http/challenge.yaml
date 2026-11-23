@@ -1,0 +1,109 @@
+id: cnp-002
+title: Layer 7 HTTP rules
+category: cilium
+resource: ciliumnetworkpolicies
+type: network
+difficulty: 7
+requires: [cilium]
+prereqs: [cnp-001]
+description: |
+  NetworkPolicies stop at L4. Cilium can filter **HTTP methods and paths**.
+
+  In `kc-cnp-002`, the `api` Service serves `/public/` and `/admin/`. Create CiliumNetworkPolicy `api-l7` so that
+  `client` may only do **GET** requests under **`/public`**:
+
+  - `GET /public/index.html` → 200
+  - `GET /admin/index.html` → denied (Cilium answers 403)
+hints:
+  - "Add `rules.http` inside `toPorts`: `[{method: GET, path: \"/public/.*\"}]`. Paths are regexes."
+  - "L7 rules are enforced by Cilium's Envoy proxy."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: site
+    data:
+      public.html: "public page"
+      admin.html: "admin page"
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - {name: site, mountPath: /usr/share/nginx/html/public/index.html, subPath: public.html}
+                - {name: site, mountPath: /usr/share/nginx/html/admin/index.html, subPath: admin.html}
+          volumes:
+            - name: site
+              configMap: {name: site}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/api, pod/client]
+solution:
+  manifests: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      name: api-l7
+    spec:
+      endpointSelector:
+        matchLabels: {app: api}
+      ingress:
+        - fromEndpoints:
+            - matchLabels: {app: client}
+          toPorts:
+            - ports:
+                - {port: "80", protocol: TCP}
+              rules:
+                http:
+                  - method: GET
+                    path: "/public/.*"
+checks:
+  - name: api-l7 has HTTP rules
+    resource: ciliumnetworkpolicies
+    objName: api-l7
+    assert:
+      - path: .spec.ingress[*].toPorts[*].rules.http
+        exists: true
+  - name: GET /public/index.html is allowed
+    type: exec
+    pod: client
+    timeout: 45s
+    command: [wget, -qO-, -T, "3", http://api/public/index.html]
+    output:
+      equals: public page
+  - name: GET /admin/index.html is denied
+    type: exec
+    pod: client
+    timeout: 45s
+    fail: true
+    command: [wget, -qO-, -T, "3", http://api/admin/index.html]

@@ -1,0 +1,87 @@
+id: pvc-002
+title: The claim that never binds
+category: storage
+resource: persistentvolumeclaims
+type: troubleshoot
+difficulty: 4
+requires: [default-storage]
+prereqs: [pvc-001]
+description: |
+  Pod `reports` in `kc-pvc-002` is Pending because its PVC `reports-data` never binds.
+
+  Get the Pod running with a bound `reports-data` claim (same name, at least `100Mi`).
+hints:
+  - "`kubectl describe pvc reports-data`, then compare with `kubectl get storageclass`."
+  - "Most PVC spec fields are immutable after creation. You'll have to recreate it."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: reports-data
+    spec:
+      storageClassName: fast-ssd-premium
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reports
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sleep, "3600"]
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: reports-data
+solution:
+  script: |
+    kubectl delete pod reports -n "$KC_NS" --wait=true
+    kubectl delete pvc reports-data -n "$KC_NS" --wait=true
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: reports-data
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reports
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sleep, "3600"]
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: reports-data
+    YAML
+checks:
+  - name: reports-data is Bound
+    resource: persistentvolumeclaims
+    objName: reports-data
+    timeout: 90s
+    assert:
+      - path: .status.phase
+        equals: Bound
+  - name: reports is Running
+    resource: pods
+    objName: reports
+    timeout: 60s
+    assert:
+      - path: .status.phase
+        equals: Running

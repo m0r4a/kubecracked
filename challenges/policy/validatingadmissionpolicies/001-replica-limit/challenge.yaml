@@ -1,0 +1,82 @@
+id: vap-001
+title: Admission rules in CEL
+category: policy
+resource: validatingadmissionpolicies
+type: build
+difficulty: 7
+description: |
+  **ValidatingAdmissionPolicies** let you reject API requests with CEL expressions, no webhook needed.
+
+  Create:
+
+  1. ValidatingAdmissionPolicy `kc-replica-limit`: for `apps/v1` Deployments on CREATE and UPDATE, reject any with
+     **more than 5 replicas**, with the message `replicas must be <= 5`.
+  2. ValidatingAdmissionPolicyBinding `kc-replica-limit` that enforces it (**Deny**) **only** in namespace
+     `kc-vap-001`.
+
+  Test: `kubectl create deployment big --image=nginx --replicas=10 -n kc-vap-001` must fail, while 3 replicas works.
+hints:
+  - "`spec.matchConstraints.resourceRules` selects what the policy sees; `spec.validations[].expression` is CEL, e.g. `object.spec.replicas <= 5`."
+  - "Scope the binding with `matchResources.namespaceSelector` on the label `kubernetes.io/metadata.name`."
+namespace: kc-vap-001
+solution:
+  manifests: |
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: kc-replica-limit
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+          - apiGroups: [apps]
+            apiVersions: [v1]
+            operations: [CREATE, UPDATE]
+            resources: [deployments]
+      validations:
+        - expression: object.spec.replicas <= 5
+          message: replicas must be <= 5
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: kc-replica-limit
+    spec:
+      policyName: kc-replica-limit
+      validationActions: [Deny]
+      matchResources:
+        namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kc-vap-001
+checks:
+  - name: Policy kc-replica-limit exists
+    resource: validatingadmissionpolicies
+    objName: kc-replica-limit
+  - name: Binding denies, scoped to kc-vap-001
+    resource: validatingadmissionpolicybindings
+    objName: kc-replica-limit
+    assert:
+      - path: .spec.validationActions
+        contains: Deny
+      - path: .spec.policyName
+        equals: kc-replica-limit
+  - name: 10 replicas are rejected in kc-vap-001
+    type: script
+    timeout: 20s
+    run: |
+      if out=$(kubectl create deployment big -n "$KC_NS" --image=nginx:1.27-alpine --replicas=10 --dry-run=server 2>&1); then
+        echo "10 replicas were accepted"; exit 1
+      fi
+      echo "$out" | grep -q "replicas must be <= 5" || { echo "rejected, but with: $out"; exit 1; }
+  - name: 3 replicas are accepted
+    type: script
+    run: |
+      kubectl create deployment small -n "$KC_NS" --image=nginx:1.27-alpine --replicas=3 --dry-run=server >/dev/null
+  - name: Other namespaces are not affected
+    type: script
+    run: |
+      kubectl create deployment big -n default --image=nginx:1.27-alpine --replicas=10 --dry-run=server >/dev/null || { echo "the policy also blocks the default namespace"; exit 1; }
+cleanup:
+  resources:
+    - {resource: validatingadmissionpolicybindings, name: kc-replica-limit}
+    - {resource: validatingadmissionpolicies, name: kc-replica-limit}

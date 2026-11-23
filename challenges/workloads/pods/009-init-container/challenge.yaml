@@ -1,0 +1,57 @@
+id: pods-009
+title: Init containers
+category: workloads
+resource: pods
+type: build
+difficulty: 4
+prereqs: [pods-008]
+description: |
+  Create Pod `site` in `kc-pods-009` that serves a page generated **before** nginx starts:
+
+  - an init container `render` (`busybox:1.37`) writes `<h1>built by kubecracked</h1>` to `/work/index.html`
+  - the main container `nginx` (`nginx:1.27-alpine`) serves `/usr/share/nginx/html` from the same `emptyDir` volume
+
+  `wget -qO- localhost` inside the nginx container must return the page.
+hints:
+  - "Init containers go in `spec.initContainers` and must finish before the main containers start."
+  - "Mount the same emptyDir at `/work` in the init container and at `/usr/share/nginx/html` in nginx."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: site
+    spec:
+      volumes:
+        - name: html
+          emptyDir: {}
+      initContainers:
+        - name: render
+          image: busybox:1.37
+          command: [sh, -c, 'echo "<h1>built by kubecracked</h1>" > /work/index.html']
+          volumeMounts: [{name: html, mountPath: /work}]
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          volumeMounts: [{name: html, mountPath: /usr/share/nginx/html}]
+checks:
+  - name: Init container render exists
+    resource: pods
+    objName: site
+    assert:
+      - path: .spec.initContainers[*].name
+        contains: render
+  - name: Pod site is Running
+    resource: pods
+    objName: site
+    timeout: 45s
+    assert:
+      - path: .status.phase
+        equals: Running
+  - name: nginx serves the generated page
+    type: exec
+    pod: site
+    container: nginx
+    command: [wget, -qO-, http://localhost]
+    output:
+      contains: built by kubecracked

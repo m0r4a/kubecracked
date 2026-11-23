@@ -1,0 +1,36 @@
+id: helm-005
+title: Uninstall, but remember
+category: helm
+resource: releases
+type: cleanup
+difficulty: 2
+requires: [helm]
+prereqs: [helm-001]
+description: |
+  Release `legacy` in `kc-helm-005` must go away, but auditors want its **history kept** so it can be
+  inspected (and even rolled back) later.
+
+  Uninstall it accordingly. Its Kubernetes resources must be gone.
+hints:
+  - "`helm uninstall --help`"
+setup:
+  script: |
+    helm install legacy ./kc-web -n "$KC_NS" --wait
+solution:
+  script: |
+    helm uninstall legacy -n "$KC_NS" --keep-history
+checks:
+  - name: legacy is uninstalled but its record remains
+    type: helm
+    release: legacy
+    assert:
+      - path: .info.status
+        equals: uninstalled
+  - name: The Deployment is gone
+    resource: deployments
+    objName: legacy-kc-web
+    absent: true
+    timeout: 30s
+cleanup:
+  helm:
+    - release: legacy

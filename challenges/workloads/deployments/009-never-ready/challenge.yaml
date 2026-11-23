@@ -1,0 +1,56 @@
+id: deploy-009
+title: Running but never Ready
+category: workloads
+resource: deployments
+type: troubleshoot
+difficulty: 4
+description: |
+  Deployment `checkout` in `kc-deploy-009` shows `0/2` ready. The containers are *Running*, there are no crashes,
+  and the logs look fine.
+
+  Find the cause and fix the Deployment so both replicas become available. Keep the readiness probe, because it's there for a reason.
+hints:
+  - "`kubectl describe pod` shows probe failures in the Events."
+  - "What port does nginx listen on? What port is the probe hitting?"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: checkout
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: checkout}
+      template:
+        metadata:
+          labels: {app: checkout}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - containerPort: 80
+              readinessProbe:
+                httpGet: {path: /, port: 8080}
+                periodSeconds: 3
+solution:
+  script: |
+    kubectl patch deployment checkout -n "$KC_NS" --type=json \
+      -p='[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/port","value":80}]'
+checks:
+  - name: readinessProbe is still configured
+    resource: deployments
+    objName: checkout
+    assert:
+      - path: .spec.template.spec.containers[0].readinessProbe
+        exists: true
+  - name: 2 replicas available
+    resource: deployments
+    objName: checkout
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.updatedReplicas
+        equals: 2

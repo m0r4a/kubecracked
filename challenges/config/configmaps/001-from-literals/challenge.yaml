@@ -1,0 +1,29 @@
+id: cm-001
+title: ConfigMap from literals
+category: config
+resource: configmaps
+type: imperative
+difficulty: 1
+description: |
+  In `kc-cm-001`, create ConfigMap `app-config` **imperatively** with two keys:
+
+  - `LOG_LEVEL=debug`
+  - `MODE=development`
+hints:
+  - "`kubectl create configmap app-config --from-literal=KEY=VALUE ...`"
+solution:
+  script: |
+    kubectl create configmap app-config -n "$KC_NS" --from-literal=LOG_LEVEL=debug --from-literal=MODE=development
+checks:
+  - name: app-config has LOG_LEVEL=debug
+    resource: configmaps
+    objName: app-config
+    assert:
+      - path: .data.LOG_LEVEL
+        equals: debug
+  - name: app-config has MODE=development
+    resource: configmaps
+    objName: app-config
+    assert:
+      - path: .data.MODE
+        equals: development

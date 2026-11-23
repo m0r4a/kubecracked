@@ -1,0 +1,47 @@
+id: cj-002
+title: Don't wait for the schedule
+category: workloads
+resource: cronjobs
+type: imperative
+difficulty: 2
+description: |
+  CronJob `invoices` in `kc-cj-002` only runs on the 1st of each month, but finance needs a run **now**.
+
+  Trigger it manually by creating a Job named `invoices-manual` **from the CronJob** (don't copy the YAML by hand).
+hints:
+  - "`kubectl create job --help` and look for `--from`."
+setup:
+  manifests: |
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: invoices
+    spec:
+      schedule: "0 6 1 * *"
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: OnFailure
+              containers:
+                - name: invoices
+                  image: busybox:1.37
+                  command: [sh, -c, 'echo "generating invoices"']
+solution:
+  script: |
+    kubectl create job invoices-manual -n "$KC_NS" --from=cronjob/invoices
+checks:
+  - name: invoices-manual was created from the CronJob
+    resource: jobs
+    objName: invoices-manual
+    assert:
+      - path: '.metadata.annotations.cronjob\.kubernetes\.io/instantiate'
+        equals: manual
+        message: create the Job with `kubectl create job ... --from=cronjob/invoices`
+  - name: invoices-manual succeeded
+    resource: jobs
+    objName: invoices-manual
+    timeout: 60s
+    assert:
+      - path: .status.succeeded
+        equals: 1

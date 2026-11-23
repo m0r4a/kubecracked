@@ -1,0 +1,46 @@
+id: pods-006
+title: ImagePullBackOff
+category: workloads
+resource: pods
+type: fix
+difficulty: 2
+description: |
+  Pod `storefront` in `kc-pods-006` never starts.
+
+  1. Find out **why** (`kubectl get`, `kubectl describe`, events…).
+  2. Fix it so the Pod runs `nginx:1.27-alpine`.
+
+  Bonus: images are one of the few Pod fields you can change in place. Try `kubectl set image` or `kubectl edit`.
+hints:
+  - "`kubectl describe pod storefront -n kc-pods-006` and read the Events at the bottom."
+  - "Look very carefully at the image tag."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: storefront
+      labels: {app: storefront}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpinee
+solution:
+  script: |
+    kubectl set image pod/storefront web=nginx:1.27-alpine -n "$KC_NS"
+checks:
+  - name: storefront uses nginx:1.27-alpine
+    resource: pods
+    objName: storefront
+    assert:
+      - path: .spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: storefront is Running and Ready
+    resource: pods
+    objName: storefront
+    timeout: 45s
+    assert:
+      - path: .status.phase
+        equals: Running
+      - path: '.status.conditions[?(@.type=="Ready")].status'
+        equals: "True"

@@ -1,0 +1,144 @@
+# Data, scoring and configuration
+
+## Files on disk
+
+| what | default path | override |
+|---|---|---|
+| config | `~/.config/kubecracked/config.yaml` | `--config`, `$KC_CONFIG`, `$XDG_CONFIG_HOME` |
+| progress DB | `~/.local/share/kubecracked/progress.db` | `--db`, `$KC_DB`, `database:` in config, `$XDG_DATA_HOME` |
+| workspaces | `~/kubecracked/workspace/<id>/` | `--workspace`, `$KC_WORKSPACE`, `workspace:` in config |
+| catalog | embedded in the binary | `--challenges`, `$KC_CHALLENGES`, `challengesDir:` in config |
+| managed cluster kubeconfig | `~/.local/share/kubecracked/kind-<name>.kubeconfig` (kind mode) | `kc cluster up --write-kubeconfig` |
+| kubeconfig (existing mode) | kubectl's rules (`$KUBECONFIG`, `~/.kube/config`) | `--kubeconfig`, `kubeconfig:` in config |
+| context (existing mode) | kubeconfig's current-context | `--context`, `context:` in config |
+
+**Cluster mode**: `cluster.mode: kind` (default) makes kc use its managed kind cluster and ignore `kubeconfig:` /
+`context:`. Passing `--kubeconfig` or `--context` on the command line always switches to existing mode for that run.
+
+**Precedence**: flag → environment variable → config file → default. It's implemented by `first(...)` in
+`cli/app.go`.
+
+## SQLite schema
+
+```sql
+CREATE TABLE attempts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  challenge_id  TEXT NOT NULL,
+  passed        INTEGER NOT NULL,      -- 0/1
+  failed_checks INTEGER NOT NULL,
+  total_checks  INTEGER NOT NULL,
+  at            TIMESTAMP NOT NULL     -- UTC, second precision
+);
+CREATE INDEX attempts_challenge ON attempts(challenge_id);
+
+CREATE TABLE progress (
+  challenge_id    TEXT PRIMARY KEY,
+  started_at      TIMESTAMP,           -- first `start`
+  completed_at    TIMESTAMP,           -- first passing verify
+  cleaned_at      TIMESTAMP,           -- first passing cleanup check after completion
+  hints_used      INTEGER NOT NULL DEFAULT 0,   -- highest hint index revealed
+  solution_viewed INTEGER NOT NULL DEFAULT 0,
+  points          INTEGER NOT NULL DEFAULT 0,   -- frozen at completion
+  cleanup_points  INTEGER NOT NULL DEFAULT 0
+);
+```
+
+- Timestamps are stored in UTC and converted to local time when read (`tp()`), so dates in the dashboard are local.
+- Rows in `progress` are created lazily (`ensure`) by the first start, hint, solution view or passing attempt.
+- Every verification adds an `attempts` row, passing or not. `Progress.Attempts` counts them.
+- The schema is applied with `CREATE ... IF NOT EXISTS` on open. There's no migration framework yet; see
+  [maintenance.md](maintenance.md#changing-the-database-schema) before changing tables.
+
+Inspect it any time:
+
+```bash
+sqlite3 ~/.local/share/kubecracked/progress.db \
+  "select challenge_id, completed_at, points, hints_used from progress where completed_at is not null order by completed_at"
+```
+
+## Scoring
+
+Defined in `runner.Points` and `runner.CleanupBonus`:
+
+```
+base    = difficulty × 10
+factor  = max(1 − 0.15 × hints_used, 0.4)
+factor  = 0.2                  if the solution was viewed before completing
+points  = max(1, round(base × factor))       stored at completion, never recomputed
+
+cleanup bonus = difficulty × 2  (once, only after completion, via `kc cleaned` / TUI "c")
+```
+
+Hints and solutions viewed **after** completion cost nothing (the TUI and CLI skip the confirmation then).
+
+## Streaks
+
+`store.streaks(perDay, today)`:
+
+- **current**: consecutive days with at least one completion, counting back from today. If today has none yet, it
+  counts from yesterday, so the streak doesn't drop to 0 in the morning.
+- **best**: the longest run of consecutive days ever.
+
+Only completions count, not attempts.
+
+## The config file
+
+Created with `kc config init` (template in `config.Template`), changed with `kc config set <key> <value>` or
+`kc config edit`, printed with `kc config show`. `kc config` alone errors with the list of subcommands.
+
+`kc config set` (`config.Set` in `internal/config/set.go`):
+
+- Accepts the keys in `config.Keys` (dotted paths: `cluster.mode`, `filters.maxDifficulty`, …), each with a type:
+  strings, ints, booleans (`true`/`false`), lists (comma-separated, `""` for empty).
+- Edits the YAML **node tree** with `go.yaml.in/yaml/v3`, so comments in the file survive, then tidies blank lines
+  (`spaceSections`).
+- Validates the result with the same rules as `Load` (strict keys, `cluster.mode` values) **before** replacing the
+  file; a rejected value leaves the file untouched.
+- Creates the file from the template if it doesn't exist.
+
+The `config` subcommands don't load the rest of the app (catalog, DB, cluster), so they work even when the config
+file is invalid: that's how you fix it with `set` or `edit`. All of them honour `--config`.
+
+```yaml
+cluster:
+  mode: kind                   # kind (default, managed by kc) | existing
+  name: kubecracked
+  workers: 2
+  # nodeImage: kindest/node:v1.34.0   # empty = default of your kind version
+  # ciliumVersion: 1.20.5             # empty = latest chart
+kubeconfig: ""                 # existing mode only; empty = same as kubectl
+context: ""
+workspace: ~/kubecracked/workspace
+# database: ~/.local/share/kubecracked/progress.db
+# challengesDir: ~/src/kubecracked/challenges
+# editor: nvim
+locks: true                    # prereqs lock challenges (soft)
+filters:
+  minDifficulty: 1
+  maxDifficulty: 10
+  types: []                    # only these types
+  excludeTypes: []
+  categories: []               # only these categories
+  excludeCategories: []
+  hideCompleted: false
+  hideUnavailable: true        # hide challenges needing things the cluster lacks
+```
+
+It's decoded with `UnmarshalStrict`, so unknown keys are errors. `~` and `$VARS` are expanded in path fields.
+
+How filters apply:
+
+- **TUI**: all of them, including availability (needs the cluster probe). `F` toggles them off; `f` adds a status
+  filter on top.
+- **`kc list`**: all except availability (it stays offline). `--min/--max` override the difficulty range, `--all`
+  ignores the config.
+
+## Context overrides and child processes
+
+When `context:` (or `--context`) is set:
+
+- client-go uses it through `ConfigOverrides`.
+- `kube.Kubectl` / `kube.Helm` add `--context` / `--kube-context`.
+- Scripts get `KC_CONTEXT`, and the bash prelude wraps `kubectl`/`helm` to pass it.
+- The TUI's shell (`t`) gets `KUBECONFIG` but **not** the context, so the user's own kubectl uses their current
+  context. This is documented as a known limitation.

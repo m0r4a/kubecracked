@@ -1,0 +1,28 @@
+id: ssr-001
+title: Who am I?
+category: security
+resource: selfsubjectreviews
+type: imperative
+difficulty: 1
+namespace: ""
+description: |
+  Behind `kubectl auth whoami` there's a `SelfSubjectReview` sent to the API server.
+
+  Find out **which user** your kubeconfig authenticates as and write the username into `answer.txt`
+  (in `~/kubecracked/workspace/ssr-001`). Also look at your groups. Are you `system:masters`?
+hints:
+  - "`kubectl auth whoami`"
+  - "`kubectl auth whoami -o jsonpath='{.status.userInfo.username}'`"
+files:
+  answer.txt: ""
+solution:
+  script: |
+    kubectl auth whoami -o jsonpath='{.status.userInfo.username}' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt has your username
+    type: script
+    run: |
+      want=$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')
+      got=$(grep -v '^[[:space:]]*#' "$KC_WORKSPACE/answer.txt" 2>/dev/null | tr -d '[:space:]' || true)
+      [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+      [ "$got" = "$(echo "$want" | tr -d '[:space:]')" ] || { echo "that is not the right answer"; exit 1; }

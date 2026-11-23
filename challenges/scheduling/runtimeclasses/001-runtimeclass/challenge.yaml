@@ -1,0 +1,52 @@
+id: rtc-001
+title: Choose a container runtime handler
+category: scheduling
+resource: runtimeclasses
+type: build
+difficulty: 4
+description: |
+  RuntimeClasses map a name to a container runtime **handler** configured on the nodes (runc, gVisor, Kata…).
+
+  1. Create RuntimeClass `kc-runc` (cluster-scoped) with handler `runc` (the default handler in containerd).
+  2. In `kc-rtc-001`, create Pod `sandboxed` (`nginx:1.27-alpine`) that uses it.
+
+  If the handler didn't exist on the node, what would the Pod's events say?
+hints:
+  - "`apiVersion: node.k8s.io/v1`, `handler` is a top-level field."
+  - "`spec.runtimeClassName` on the Pod."
+solution:
+  manifests: |
+    apiVersion: node.k8s.io/v1
+    kind: RuntimeClass
+    metadata:
+      name: kc-runc
+    handler: runc
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: sandboxed
+    spec:
+      runtimeClassName: kc-runc
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+checks:
+  - name: RuntimeClass kc-runc uses handler runc
+    resource: runtimeclasses
+    objName: kc-runc
+    assert:
+      - path: .handler
+        equals: runc
+  - name: sandboxed uses kc-runc and runs
+    resource: pods
+    objName: sandboxed
+    timeout: 45s
+    assert:
+      - path: .spec.runtimeClassName
+        equals: kc-runc
+      - path: .status.phase
+        equals: Running
+cleanup:
+  resources:
+    - {resource: runtimeclasses, name: kc-runc}

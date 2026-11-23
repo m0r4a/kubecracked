@@ -1,0 +1,71 @@
+id: ing-001
+title: Route a hostname to a Service
+category: networking
+resource: ingresses
+type: build
+difficulty: 3
+prereqs: [svc-001]
+description: |
+  Service `web` (port 80) runs in `kc-ing-001`.
+
+  Create Ingress `web` that routes **all paths** of host `web.kubecracked.local` to Service `web` port 80.
+  Use your cluster's IngressClass (`kubectl get ingressclass`).
+hints:
+  - "`pathType: Prefix` with `path: /` matches everything."
+  - "`spec.ingressClassName` selects the controller."
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - containerPort: 80
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+solution:
+  script: |
+    class=$(kubectl get ingressclass -o jsonpath='{.items[0].metadata.name}')
+    kubectl create ingress web -n "$KC_NS" --class="$class" --rule="web.kubecracked.local/*=web:80"
+checks:
+  - name: Rule for web.kubecracked.local
+    resource: ingresses
+    objName: web
+    assert:
+      - path: .spec.rules[0].host
+        equals: web.kubecracked.local
+  - name: / (Prefix) goes to web:80
+    resource: ingresses
+    objName: web
+    assert:
+      - path: .spec.rules[0].http.paths[0].path
+        equals: /
+      - path: .spec.rules[0].http.paths[0].pathType
+        equals: Prefix
+      - path: .spec.rules[0].http.paths[0].backend.service.name
+        equals: web
+      - path: .spec.rules[0].http.paths[0].backend.service.port.number
+        equals: 80
+  - name: An ingressClassName is set
+    resource: ingresses
+    objName: web
+    assert:
+      - path: .spec.ingressClassName
+        exists: true

@@ -1,0 +1,42 @@
+# Order and titles used by the TUI. Challenges live in
+# <category>/<resource>/<NNN-slug>/challenge.yaml
+categories:
+  - id: workloads
+    title: Workloads
+    resources: [pods, deployments, replicasets, statefulsets, daemonsets, jobs, cronjobs, replicationcontrollers, podtemplates, controllerrevisions]
+  - id: config
+    title: Configuration
+    resources: [configmaps, secrets]
+  - id: networking
+    title: Networking
+    resources: [services, endpoints, endpointslices, ingresses, ingressclasses, networkpolicies]
+  - id: storage
+    title: Storage
+    resources: [persistentvolumeclaims, persistentvolumes, storageclasses, csidrivers, volumeattributesclasses]
+  - id: security
+    title: Security & RBAC
+    resources: [serviceaccounts, roles, rolebindings, clusterroles, clusterrolebindings, selfsubjectreviews, certificatesigningrequests]
+  - id: policy
+    title: Policy & Limits
+    resources: [resourcequotas, limitranges, poddisruptionbudgets, priorityclasses, validatingadmissionpolicies]
+  - id: scheduling
+    title: Scheduling & Nodes
+    resources: [nodes, runtimeclasses]
+  - id: autoscaling
+    title: Autoscaling
+    resources: [horizontalpodautoscalers]
+  - id: helm
+    title: Helm
+    resources: [releases, charts]
+  - id: cilium
+    title: Cilium
+    resources: [ciliumnetworkpolicies, ciliumclusterwidenetworkpolicies, ciliumendpoints, ciliumidentities, ciliumloadbalancerippools]
+  - id: extensibility
+    title: Extensibility
+    resources: [customresourcedefinitions, apiservices]
+  - id: cluster
+    title: Cluster
+    resources: [namespaces, events, leases, flowschemas, componentstatuses]
+  - id: capstone
+    title: Capstone
+    resources: [apps]

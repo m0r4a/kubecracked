@@ -1,0 +1,54 @@
+id: crole-003
+title: Reuse a ClusterRole in one namespace
+category: security
+resource: rolebindings
+type: rbac
+difficulty: 4
+prereqs: [role-001]
+description: |
+  Kubernetes ships ClusterRoles like `view`, `edit` and `admin`. You can grant them **in a single namespace**
+  by referencing them from a *RoleBinding*.
+
+  Give ServiceAccount `auditor` (in `kc-crole-003`) the built-in `view` permissions **only in
+  `kc-crole-003`**. Name the binding `auditor-view`.
+hints:
+  - "A RoleBinding's `roleRef.kind` can be `ClusterRole`."
+  - "`kubectl create rolebinding auditor-view --clusterrole=view ...`"
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: auditor
+solution:
+  script: |
+    kubectl create rolebinding auditor-view -n "$KC_NS" --clusterrole=view --serviceaccount="$KC_NS:auditor"
+checks:
+  - name: auditor-view is a RoleBinding to ClusterRole view
+    resource: rolebindings
+    objName: auditor-view
+    assert:
+      - path: .roleRef.kind
+        equals: ClusterRole
+      - path: .roleRef.name
+        equals: view
+  - name: auditor can list deployments here
+    type: can-i
+    as: system:serviceaccount:kc-crole-003:auditor
+    verb: list
+    group: apps
+    resource: deployments
+    expect: true
+  - name: auditor cannot list pods in kube-system
+    type: can-i
+    as: system:serviceaccount:kc-crole-003:auditor
+    verb: list
+    resource: pods
+    namespace: kube-system
+    expect: false
+  - name: view does not include secrets
+    type: can-i
+    as: system:serviceaccount:kc-crole-003:auditor
+    verb: get
+    resource: secrets
+    expect: false

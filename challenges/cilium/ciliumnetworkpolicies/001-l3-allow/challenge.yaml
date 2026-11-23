@@ -1,0 +1,101 @@
+id: cnp-001
+title: Your first CiliumNetworkPolicy
+category: cilium
+resource: ciliumnetworkpolicies
+type: network
+difficulty: 5
+requires: [cilium]
+prereqs: [netpol-002]
+description: |
+  Cilium enforces policies by **identity** (derived from labels), not by IP.
+
+  In `kc-cnp-001`, create CiliumNetworkPolicy `backend-from-frontend` so that Pods `app=backend`
+  only accept traffic from Pods labeled `app=frontend` on TCP 80. `stranger` must be dropped.
+
+  Watch the drops live with `hubble observe -n kc-cnp-001 --verdict DROPPED` if you have Hubble.
+hints:
+  - "`apiVersion: cilium.io/v2`, `spec.endpointSelector` selects the protected Pods."
+  - "`ingress: [{fromEndpoints: [{matchLabels: ...}], toPorts: [{ports: [{port: \"80\", protocol: TCP}]}]}]`"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: backend
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: backend}
+      template:
+        metadata:
+          labels: {app: backend}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: backend
+    spec:
+      selector: {app: backend}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: frontend
+      labels: {app: frontend}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: stranger
+      labels: {app: stranger}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/backend, pod/frontend, pod/stranger]
+solution:
+  manifests: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      name: backend-from-frontend
+    spec:
+      endpointSelector:
+        matchLabels: {app: backend}
+      ingress:
+        - fromEndpoints:
+            - matchLabels: {app: frontend}
+          toPorts:
+            - ports:
+                - {port: "80", protocol: TCP}
+checks:
+  - name: Policy protects app=backend
+    resource: ciliumnetworkpolicies
+    objName: backend-from-frontend
+    assert:
+      - path: .spec.endpointSelector.matchLabels.app
+        equals: backend
+  - name: frontend reaches backend
+    type: exec
+    pod: frontend
+    timeout: 30s
+    command: [wget, -qO-, -T, "3", http://backend]
+    output:
+      contains: Welcome to nginx
+  - name: stranger is dropped
+    type: exec
+    pod: stranger
+    timeout: 30s
+    fail: true
+    command: [wget, -qO-, -T, "3", http://backend]

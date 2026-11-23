@@ -1,0 +1,59 @@
+id: ing-003
+title: Terminate TLS at the Ingress
+category: networking
+resource: ingresses
+type: build
+difficulty: 4
+prereqs: [ing-001, secret-003]
+description: |
+  In `kc-ing-003`, a TLS Secret `secure-tls` (for `secure.kubecracked.local`) and a Service `web` already exist.
+
+  Create Ingress `secure` that:
+
+  - serves `secure.kubecracked.local` over **TLS** using `secure-tls`
+  - routes `/` (Prefix) to `web:80`
+hints:
+  - "`spec.tls[]` takes `hosts` and `secretName`; the host must also appear in a rule."
+setup:
+  script: |
+    d=$(mktemp -d)
+    openssl req -x509 -nodes -newkey rsa:2048 -days 30 -subj "/CN=secure.kubecracked.local" \
+      -keyout $d/tls.key -out $d/tls.crt >/dev/null 2>&1
+    kubectl create secret tls secure-tls -n "$KC_NS" --cert=$d/tls.crt --key=$d/tls.key
+    kubectl create service clusterip web -n "$KC_NS" --tcp=80:80
+    rm -rf $d
+solution:
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: secure
+    spec:
+      tls:
+        - hosts: [secure.kubecracked.local]
+          secretName: secure-tls
+      rules:
+        - host: secure.kubecracked.local
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service: {name: web, port: {number: 80}}
+checks:
+  - name: TLS for secure.kubecracked.local uses secure-tls
+    resource: ingresses
+    objName: secure
+    assert:
+      - path: .spec.tls[0].secretName
+        equals: secure-tls
+      - path: .spec.tls[0].hosts
+        contains: secure.kubecracked.local
+  - name: Rule routes / to web:80
+    resource: ingresses
+    objName: secure
+    assert:
+      - path: .spec.rules[0].host
+        equals: secure.kubecracked.local
+      - path: .spec.rules[0].http.paths[0].backend.service.name
+        equals: web

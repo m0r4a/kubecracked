@@ -1,0 +1,41 @@
+id: ingclass-001
+title: Define an IngressClass
+category: networking
+resource: ingressclasses
+type: build
+difficulty: 2
+namespace: ""
+description: |
+  IngressClasses are **cluster-scoped** and tell Kubernetes which controller handles which Ingresses.
+
+  Create IngressClass `kc-internal` whose controller is `example.com/internal-ingress`.
+  It must **not** be the default class. Check with `kubectl get ingressclass` that your existing default is untouched.
+
+  This one has no namespace: remember to delete it when you're done.
+hints:
+  - "`apiVersion: networking.k8s.io/v1`, `kind: IngressClass`, `spec.controller`."
+  - "The default class is marked with the annotation `ingressclass.kubernetes.io/is-default-class`."
+solution:
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: IngressClass
+    metadata:
+      name: kc-internal
+    spec:
+      controller: example.com/internal-ingress
+checks:
+  - name: kc-internal uses example.com/internal-ingress
+    resource: ingressclasses
+    objName: kc-internal
+    assert:
+      - path: .spec.controller
+        equals: example.com/internal-ingress
+  - name: kc-internal is not the default
+    resource: ingressclasses
+    objName: kc-internal
+    assert:
+      - path: '.metadata.annotations.ingressclass\.kubernetes\.io/is-default-class'
+        notEquals: "true"
+cleanup:
+  resources:
+    - {resource: ingressclasses, name: kc-internal}

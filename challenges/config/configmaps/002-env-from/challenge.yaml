@@ -1,0 +1,52 @@
+id: cm-002
+title: Inject a whole ConfigMap as env
+category: config
+resource: configmaps
+type: build
+difficulty: 2
+prereqs: [cm-001]
+description: |
+  ConfigMap `settings` already exists in `kc-cm-002`.
+
+  Create Pod `configured` (`busybox:1.37`, `sleep 3600`) that gets **every key** of `settings` as environment
+  variables, without listing the keys one by one.
+hints:
+  - "`envFrom` with a `configMapRef`."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: settings
+    data:
+      LOG_LEVEL: debug
+      FEATURE_X: "on"
+      REGION: mx-central
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: configured
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sleep, "3600"]
+          envFrom:
+            - configMapRef:
+                name: settings
+checks:
+  - name: Uses envFrom with configMap settings
+    resource: pods
+    objName: configured
+    assert:
+      - path: .spec.containers[0].envFrom[*].configMapRef.name
+        contains: settings
+  - name: REGION is visible inside the container
+    type: exec
+    pod: configured
+    timeout: 45s
+    command: [printenv, REGION]
+    output:
+      equals: mx-central

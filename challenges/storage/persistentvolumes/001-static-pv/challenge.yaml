@@ -1,0 +1,66 @@
+id: pv-001
+title: Static provisioning
+category: storage
+resource: persistentvolumes
+type: build
+difficulty: 4
+prereqs: [pvc-001]
+description: |
+  No dynamic provisioner this time: an admin creates volumes by hand.
+
+  1. Create a **PersistentVolume** `kc-pv-manual` (cluster-scoped): `250Mi`, `ReadWriteOnce`,
+     `storageClassName: kc-manual`, `hostPath` at `/tmp/kc-pv-manual`.
+  2. In `kc-pv-001`, create PVC `claim-manual` that binds **to that PV**.
+
+  The PV is cluster-scoped and survives deleting the namespace. Clean it up afterwards!
+hints:
+  - "The PVC must ask for the same `storageClassName` and a size <= the PV's capacity."
+  - "`spec.volumeName` on the PVC pins it to a specific PV."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-pv-manual
+    spec:
+      capacity:
+        storage: 250Mi
+      accessModes: [ReadWriteOnce]
+      storageClassName: kc-manual
+      hostPath:
+        path: /tmp/kc-pv-manual
+    ---
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: claim-manual
+    spec:
+      storageClassName: kc-manual
+      volumeName: kc-pv-manual
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 250Mi
+checks:
+  - name: PV kc-pv-manual is 250Mi hostPath
+    resource: persistentvolumes
+    objName: kc-pv-manual
+    assert:
+      - path: .spec.capacity.storage
+        equals: 250Mi
+      - path: .spec.hostPath.path
+        equals: /tmp/kc-pv-manual
+      - path: .spec.storageClassName
+        equals: kc-manual
+  - name: claim-manual is bound to kc-pv-manual
+    resource: persistentvolumeclaims
+    objName: claim-manual
+    timeout: 30s
+    assert:
+      - path: .status.phase
+        equals: Bound
+      - path: .spec.volumeName
+        equals: kc-pv-manual
+cleanup:
+  resources:
+    - {resource: persistentvolumes, name: kc-pv-manual}

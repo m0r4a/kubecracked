@@ -1,0 +1,53 @@
+id: job-004
+title: Jobs that clean up after themselves
+category: workloads
+resource: jobs
+type: build
+difficulty: 3
+description: |
+  Create Job `report` in `kc-job-004` (`busybox:1.37`, `echo done`) that:
+
+  - is killed if it runs longer than **60 seconds** in total
+  - retries at most **2** times
+  - is deleted automatically **600 seconds** after it finishes
+hints:
+  - "`activeDeadlineSeconds`, `backoffLimit`, `ttlSecondsAfterFinished`. All in the Job spec, not the Pod spec."
+solution:
+  manifests: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: report
+    spec:
+      activeDeadlineSeconds: 60
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 600
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: report
+              image: busybox:1.37
+              command: [echo, done]
+checks:
+  - name: activeDeadlineSeconds 60, backoffLimit 2
+    resource: jobs
+    objName: report
+    assert:
+      - path: .spec.activeDeadlineSeconds
+        equals: 60
+      - path: .spec.backoffLimit
+        equals: 2
+  - name: TTL after finished is 600s
+    resource: jobs
+    objName: report
+    assert:
+      - path: .spec.ttlSecondsAfterFinished
+        equals: 600
+  - name: report succeeded
+    resource: jobs
+    objName: report
+    timeout: 60s
+    assert:
+      - path: .status.succeeded
+        equals: 1

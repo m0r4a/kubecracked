@@ -1,0 +1,58 @@
+id: pods-001
+title: Your first Pod
+category: workloads
+resource: pods
+type: build
+difficulty: 1
+description: |
+  Write a manifest and create a Pod in namespace `kc-pods-001`:
+
+  - name: `web`
+  - image: `nginx:1.27-alpine`
+  - label: `app=web`
+  - container port `80`
+
+  The Pod must reach the **Running** phase.
+hints:
+  - "`kubectl apply -f solution.yaml -n kc-pods-001` (or put `namespace:` in the metadata)."
+  - "Labels go under `metadata.labels`, ports under `spec.containers[].ports[].containerPort`."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          ports:
+            - containerPort: 80
+checks:
+  - name: Pod web uses nginx:1.27-alpine
+    resource: pods
+    objName: web
+    assert:
+      - path: .spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: Pod web is labeled app=web
+    resource: pods
+    objName: web
+    assert:
+      - path: .metadata.labels.app
+        equals: web
+  - name: Container port 80 is declared
+    resource: pods
+    objName: web
+    assert:
+      - path: .spec.containers[*].ports[*].containerPort
+        contains: 80
+  - name: Pod web is Running
+    resource: pods
+    objName: web
+    timeout: 30s
+    assert:
+      - path: .status.phase
+        equals: Running

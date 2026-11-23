@@ -1,0 +1,65 @@
+id: pods-008
+title: Sidecar sharing a volume
+category: workloads
+resource: pods
+type: build
+difficulty: 4
+description: |
+  Create Pod `logger` in `kc-pods-008` with two containers that share an `emptyDir` volume named `logs`, mounted at `/data` in both:
+
+  - `writer` (`busybox:1.37`): appends the date to `/data/out.log` every 2 seconds
+    (`while true; do date >> /data/out.log; sleep 2; done`)
+  - `reader` (`busybox:1.37`): runs `tail -F /data/out.log`
+
+  Then check that `kubectl logs logger -c reader` streams dates.
+hints:
+  - "Declare the volume once in `spec.volumes` and add a `volumeMounts` entry to each container."
+  - "Run the loop with `command: [sh, -c, '...']`."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: logger
+    spec:
+      volumes:
+        - name: logs
+          emptyDir: {}
+      containers:
+        - name: writer
+          image: busybox:1.37
+          command: [sh, -c, 'while true; do date >> /data/out.log; sleep 2; done']
+          volumeMounts: [{name: logs, mountPath: /data}]
+        - name: reader
+          image: busybox:1.37
+          command: [sh, -c, 'tail -F /data/out.log']
+          volumeMounts: [{name: logs, mountPath: /data}]
+checks:
+  - name: Volume logs is an emptyDir
+    resource: pods
+    objName: logger
+    assert:
+      - path: '.spec.volumes[?(@.name=="logs")].emptyDir'
+        exists: true
+  - name: Both containers mount logs at /data
+    resource: pods
+    objName: logger
+    assert:
+      - path: '.spec.containers[?(@.name=="writer")].volumeMounts[?(@.name=="logs")].mountPath'
+        equals: /data
+      - path: '.spec.containers[?(@.name=="reader")].volumeMounts[?(@.name=="logs")].mountPath'
+        equals: /data
+  - name: Both containers are ready
+    resource: pods
+    objName: logger
+    timeout: 45s
+    assert:
+      - path: .status.containerStatuses[*].ready
+        each: true
+        equals: true
+  - name: reader can see what writer writes
+    type: exec
+    pod: logger
+    container: reader
+    timeout: 15s
+    command: [sh, -c, 'test -s /data/out.log']

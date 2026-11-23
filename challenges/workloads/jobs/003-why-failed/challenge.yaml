@@ -1,0 +1,41 @@
+id: job-003
+title: Why did the Job give up?
+category: workloads
+resource: jobs
+type: troubleshoot
+difficulty: 3
+description: |
+  Job `importer` in `kc-job-003` failed for good.
+
+  Write the **reason** of its `Failed` condition (a single CamelCase word) into `answer.txt`.
+hints:
+  - "`kubectl describe job importer` or `kubectl get job importer -o yaml` and look at `status.conditions`."
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: importer
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: import
+              image: busybox:1.37
+              command: [sh, -c, 'echo "connecting to db..."; exit 1']
+solution:
+  script: |
+    kubectl wait job/importer -n "$KC_NS" --for=condition=Failed --timeout=120s
+    echo BackoffLimitExceeded > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt has the failure reason
+    type: answer
+    path: answer.txt
+    fromResource:
+      resource: jobs
+      objName: importer
+      path: '.status.conditions[?(@.type=="Failed")].reason'

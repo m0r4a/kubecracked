@@ -1,0 +1,65 @@
+id: deploy-008
+title: The manifest that won't apply
+category: workloads
+resource: deployments
+type: fix
+difficulty: 2
+description: |
+  `solution.yaml` in your workspace holds a Deployment called `inventory`, but `kubectl apply` rejects it.
+
+  Read the error, fix the manifest and apply it to `kc-deploy-008`. The Deployment must end up with 2 available replicas.
+hints:
+  - "Run `kubectl apply -f solution.yaml -n kc-deploy-008` and read the whole error."
+  - "The selector has to match the Pod template's labels."
+files:
+  solution.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: inventory
+    spec:
+      replicas: 2
+      selector:
+        matchLabels:
+          app: inventory
+      template:
+        metadata:
+          labels:
+            app: inventroy
+        spec:
+          containers:
+            - name: app
+              image: nginx:1.27-alpine
+solution:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: inventory
+    spec:
+      replicas: 2
+      selector:
+        matchLabels:
+          app: inventory
+      template:
+        metadata:
+          labels:
+            app: inventory
+        spec:
+          containers:
+            - name: app
+              image: nginx:1.27-alpine
+checks:
+  - name: inventory exists and selects app=inventory
+    resource: deployments
+    objName: inventory
+    assert:
+      - path: .spec.selector.matchLabels.app
+        equals: inventory
+  - name: 2 replicas available
+    resource: deployments
+    objName: inventory
+    timeout: 60s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2

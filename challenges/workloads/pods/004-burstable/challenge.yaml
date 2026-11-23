@@ -1,0 +1,58 @@
+id: pods-004
+title: Requests and limits
+category: workloads
+resource: pods
+type: build
+difficulty: 2
+description: |
+  Create a Pod `bounded` in `kc-pods-004` (image `nginx:1.27-alpine`) whose container has:
+
+  | | cpu | memory |
+  |---|---|---|
+  | requests | `100m` | `64Mi` |
+  | limits | `250m` | `128Mi` |
+
+  Then look at `.status.qosClass` — which QoS class did Kubernetes assign, and why?
+hints:
+  - "`resources.requests` and `resources.limits` sit inside the container spec."
+  - "Requests lower than limits => Burstable."
+solution:
+  notes: Requests below limits give the **Burstable** QoS class.
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: bounded
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+checks:
+  - name: CPU request 100m / limit 250m
+    resource: pods
+    objName: bounded
+    assert:
+      - path: .spec.containers[0].resources.requests.cpu
+        equals: 100m
+      - path: .spec.containers[0].resources.limits.cpu
+        equals: 250m
+  - name: Memory request 64Mi / limit 128Mi
+    resource: pods
+    objName: bounded
+    assert:
+      - path: .spec.containers[0].resources.requests.memory
+        equals: 64Mi
+      - path: .spec.containers[0].resources.limits.memory
+        equals: 128Mi
+  - name: QoS class is Burstable and the Pod runs
+    resource: pods
+    objName: bounded
+    timeout: 30s
+    assert:
+      - path: .status.qosClass
+        equals: Burstable
+      - path: .status.phase
+        equals: Running

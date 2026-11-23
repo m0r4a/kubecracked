@@ -1,0 +1,56 @@
+id: cj-001
+title: A heartbeat CronJob
+category: workloads
+resource: cronjobs
+type: build
+difficulty: 2
+prereqs: [job-001]
+description: |
+  Create CronJob `heartbeat` in `kc-cj-001` that:
+
+  - runs **every 5 minutes**
+  - executes `busybox:1.37` with `date`
+  - keeps only the last **2** successful and **1** failed Jobs
+hints:
+  - "Cron syntax: minute hour day-of-month month day-of-week."
+  - "`successfulJobsHistoryLimit` / `failedJobsHistoryLimit`; the Pod template lives in `spec.jobTemplate.spec.template`."
+solution:
+  manifests: |
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: heartbeat
+    spec:
+      schedule: "*/5 * * * *"
+      successfulJobsHistoryLimit: 2
+      failedJobsHistoryLimit: 1
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: OnFailure
+              containers:
+                - name: beat
+                  image: busybox:1.37
+                  command: [date]
+checks:
+  - name: Runs every 5 minutes
+    resource: cronjobs
+    objName: heartbeat
+    assert:
+      - path: .spec.schedule
+        in: ["*/5 * * * *", "0/5 * * * *", "0,5,10,15,20,25,30,35,40,45,50,55 * * * *"]
+  - name: History limits 2/1
+    resource: cronjobs
+    objName: heartbeat
+    assert:
+      - path: .spec.successfulJobsHistoryLimit
+        equals: 2
+      - path: .spec.failedJobsHistoryLimit
+        equals: 1
+  - name: Uses busybox:1.37
+    resource: cronjobs
+    objName: heartbeat
+    assert:
+      - path: .spec.jobTemplate.spec.template.spec.containers[0].image
+        equals: busybox:1.37

@@ -1,0 +1,63 @@
+id: node-004
+title: Spread replicas across nodes
+category: scheduling
+resource: nodes
+type: build
+difficulty: 5
+prereqs: [node-002]
+description: |
+  Create Deployment `spread` in `kc-node-004` (4 replicas, `nginx:1.27-alpine`, label `app=spread`) whose Pods are
+  spread evenly across nodes using a **topology spread constraint**:
+
+  - topology key `kubernetes.io/hostname`
+  - max skew `1`
+  - if it can't be satisfied, schedule anyway (so it also works on a single-node cluster)
+hints:
+  - "`spec.template.spec.topologySpreadConstraints[]`: `maxSkew`, `topologyKey`, `whenUnsatisfiable`, `labelSelector`."
+solution:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: spread
+    spec:
+      replicas: 4
+      selector:
+        matchLabels: {app: spread}
+      template:
+        metadata:
+          labels: {app: spread}
+        spec:
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels: {app: spread}
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+checks:
+  - name: Spread by hostname with maxSkew 1
+    resource: deployments
+    objName: spread
+    assert:
+      - path: .spec.template.spec.topologySpreadConstraints[0].topologyKey
+        equals: kubernetes.io/hostname
+      - path: .spec.template.spec.topologySpreadConstraints[0].maxSkew
+        equals: 1
+      - path: .spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable
+        equals: ScheduleAnyway
+  - name: The constraint selects the Deployment's own Pods
+    resource: deployments
+    objName: spread
+    assert:
+      - path: .spec.template.spec.topologySpreadConstraints[0].labelSelector.matchLabels.app
+        equals: spread
+  - name: 4 replicas available
+    resource: deployments
+    objName: spread
+    timeout: 60s
+    assert:
+      - path: .status.availableReplicas
+        equals: 4

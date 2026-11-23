@@ -1,0 +1,79 @@
+# ⎈ kubecracked
+
+Learn Kubernetes by doing. `kc` gives you hands-on challenges (with difficulty from 1 to 10), sets them up in a real
+cluster (a local **kind** cluster it creates for you, or your own), and verifies the live state of the cluster automatically: resources, RBAC permissions (SubjectAccessReview),
+traffic allowed or dropped between Pods, Helm releases, and more.
+
+- 133 challenges across workloads, config, networking, storage, RBAC, policy, scheduling, autoscaling, Helm, Cilium,
+  CRDs, cluster internals, cleanup and capstones
+- Types: build · fix · troubleshoot · imperative · rbac · network · rollback · helm · cleanup
+- TUI (Bubble Tea) + CLI, progress in SQLite with completion dates, streaks, an activity heatmap and points
+- Hints (cost points), reference solutions, cleanup verification (bonus points)
+
+## Install
+
+```bash
+just install      # builds ./kc and installs it to ~/.local/bin (PREFIX=... to change)
+# or: go install github.com/m0r4a/kubecracked/cmd/kc@latest
+```
+
+Needs `docker`, `kind`, `kubectl` and `helm` on your PATH. That's it: kc builds its own cluster.
+
+```bash
+kc cluster up      # kind: 1 control plane + 2 workers, Cilium (CNI, ingress, LB IPAM), metrics-server (~3 min)
+kc                 # or just run kc: it offers to create the cluster the first time
+eval "$(kc cluster env)"   # point kubectl in your shell at it
+kc cluster down    # delete it (your progress is kept)
+```
+
+Prefer your own cluster? Set `cluster: {mode: existing}` in the config (or pass `--kubeconfig/--context`). Network
+challenges need a CNI that enforces NetworkPolicies, and Cilium challenges need Cilium.
+
+## Use
+
+```bash
+kc                 # open the TUI
+kc doctor          # what your cluster supports (cilium, helm, metrics, ingress, default storage)
+kc list --min 3 --max 6
+kc start pods-001  # creates kc-pods-001 and ~/kubecracked/workspace/pods-001
+kc verify pods-001 --watch
+kc hint pods-001
+kc reset pods-001  # delete everything the challenge created
+kc cleaned pods-001  # did you clean up yourself? (bonus)
+kc stats
+```
+
+After starting a challenge, the **How to solve** box in the detail pane tells you what to do: which file to write
+(`e`), how to apply it from a shell (`t`) and how to verify (`v`).
+
+TUI keys: `s` start · `e` open the file to write · `t` shell in workspace · `v` verify · `w` watch · `h` hint · `S` solution ·
+`r` reset · `c` cleanup check · `/` search · `f` status filter · `F` toggle config filters · `tab` views.
+
+## Configure
+
+Settings live in `~/.config/kubecracked/config.yaml`: cluster mode (managed kind cluster or an existing one),
+kubeconfig and context, workspace, editor, prerequisite locks, and filters (difficulty range, types, categories, hide
+completed, hide what your cluster can't run).
+
+```bash
+kc config set cluster.mode existing                 # use your own cluster instead of kind
+kc config set kubeconfig ~/.kube/homelab.yaml
+kc config set context kubernetes-admin@homelab      # a context NAME from that file
+kc config set filters.maxDifficulty 4
+kc config set filters.excludeTypes helm,cleanup
+kc config set --help                                # every key
+kc config show                                      # effective config
+kc config edit                                      # open the (commented) file in your editor
+```
+
+`--kubeconfig` / `--context` / `--config` are global flags that apply to a single run; they don't change the file.
+
+## Documentation
+
+[docs/](docs/README.md) explains the architecture, walks through the code, and documents the challenge format,
+the verification engine, the TUI, the data model, testing and maintenance.
+
+## Contributing challenges
+
+See [docs/challenges.md](docs/challenges.md) and [docs/testing.md](docs/testing.md)
+(`just kind-up`, `just check`, `just dev-test` / `just dev-test-negative`).

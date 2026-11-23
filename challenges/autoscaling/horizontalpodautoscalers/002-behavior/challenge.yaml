@@ -1,0 +1,99 @@
+id: hpa-002
+title: autoscaling/v2 with behavior
+category: autoscaling
+resource: horizontalpodautoscalers
+type: build
+difficulty: 5
+requires: [metrics]
+prereqs: [hpa-001]
+description: |
+  Write an `autoscaling/v2` HPA `web` in `kc-hpa-002` for Deployment `web`:
+
+  - 1 to 10 replicas
+  - CPU average utilization target **60%** *and* memory average utilization target **70%**
+  - scale-down **stabilization window of 120 seconds**
+  - scale up by at most **2 Pods per 60 seconds**
+hints:
+  - "`spec.metrics` takes a list; each is `type: Resource` with `resource.name` and `target.averageUtilization`."
+  - "`spec.behavior.scaleDown.stabilizationWindowSeconds`; `spec.behavior.scaleUp.policies: [{type: Pods, value: 2, periodSeconds: 60}]`"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 50m, memory: 32Mi}
+                limits: {cpu: 200m, memory: 64Mi}
+solution:
+  manifests: |
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: web
+    spec:
+      scaleTargetRef:
+        apiVersion: apps/v1
+        kind: Deployment
+        name: web
+      minReplicas: 1
+      maxReplicas: 10
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target: {type: Utilization, averageUtilization: 60}
+        - type: Resource
+          resource:
+            name: memory
+            target: {type: Utilization, averageUtilization: 70}
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 120
+        scaleUp:
+          policies:
+            - type: Pods
+              value: 2
+              periodSeconds: 60
+checks:
+  - name: 1 to 10 replicas
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: web
+    assert:
+      - path: .spec.minReplicas
+        equals: 1
+      - path: .spec.maxReplicas
+        equals: 10
+  - name: CPU 60% and memory 70%
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: web
+    assert:
+      - path: '.spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization'
+        equals: 60
+      - path: '.spec.metrics[?(@.resource.name=="memory")].resource.target.averageUtilization'
+        equals: 70
+  - name: Scale-down stabilization 120s
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: web
+    assert:
+      - path: .spec.behavior.scaleDown.stabilizationWindowSeconds
+        equals: 120
+  - name: Scale up max 2 Pods / 60s
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: web
+    assert:
+      - path: '.spec.behavior.scaleUp.policies[?(@.type=="Pods")].value'
+        equals: 2
+      - path: '.spec.behavior.scaleUp.policies[?(@.type=="Pods")].periodSeconds'
+        equals: 60

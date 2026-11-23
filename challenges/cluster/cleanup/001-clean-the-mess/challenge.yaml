@@ -1,0 +1,147 @@
+id: cleanup-001
+title: Clean up the mess (but keep one thing)
+category: cluster
+resource: namespaces
+type: cleanup
+difficulty: 3
+description: |
+  A previous experiment left a lot behind:
+
+  - in `kc-cleanup-001`: a Deployment, a Service, a Job, a CronJob, a Secret and some ConfigMaps
+  - **outside** the namespace: ClusterRole `kc-mess-reader` and PersistentVolume `kc-mess-pv`
+
+  Delete **everything** listed above, **except** the ConfigMap `keep-me`. Don't delete the namespace itself.
+hints:
+  - "`kubectl get all -n kc-cleanup-001` doesn't show everything: ConfigMaps, Secrets and cluster-scoped objects are missing."
+  - "`kubectl delete deploy,svc,job,cronjob -n kc-cleanup-001 --all`, then pick ConfigMaps by name."
+  - "Every namespace has a `kube-root-ca.crt` ConfigMap managed by Kubernetes; it can stay."
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: old-api
+    spec:
+      replicas: 1
+      selector: {matchLabels: {app: old-api}}
+      template:
+        metadata: {labels: {app: old-api}}
+        spec:
+          containers: [{name: a, image: busybox:1.37, command: [sleep, "86400"]}]
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: old-api
+    spec:
+      selector: {app: old-api}
+      ports: [{port: 80}]
+    ---
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: migration
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers: [{name: m, image: busybox:1.37, command: [echo, migrated]}]
+    ---
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: nightly
+    spec:
+      schedule: "0 3 * * *"
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: Never
+              containers: [{name: nightly, image: busybox:1.37, command: [echo, hi]}]
+    ---
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: old-token
+    stringData: {token: abc}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: experiment-a
+    data: {x: "1"}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: experiment-b
+    data: {x: "2"}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: keep-me
+    data: {important: "yes"}
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: kc-mess-reader
+    rules:
+      - {apiGroups: [""], resources: [pods], verbs: [get]}
+    ---
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-mess-pv
+    spec:
+      capacity: {storage: 10Mi}
+      accessModes: [ReadWriteOnce]
+      storageClassName: kc-mess
+      hostPath: {path: /tmp/kc-mess}
+solution:
+  script: |
+    kubectl delete deploy,svc,job,cronjob,secret -n "$KC_NS" --all --wait=true
+    kubectl delete configmap experiment-a experiment-b -n "$KC_NS"
+    kubectl delete clusterrole kc-mess-reader
+    kubectl delete pv kc-mess-pv
+checks:
+  - name: Workloads are gone
+    resource: deployments
+    count: {equals: 0}
+  - name: Services are gone
+    resource: services
+    count: {equals: 0}
+  - name: Jobs and CronJobs are gone
+    type: script
+    run: |
+      n=$(kubectl get jobs,cronjobs -n "$KC_NS" --no-headers 2>/dev/null | wc -l)
+      [ "$n" = 0 ] || { echo "$n jobs/cronjobs left"; exit 1; }
+  - name: Secret old-token is gone
+    resource: secrets
+    objName: old-token
+    absent: true
+  - name: Only keep-me (and kube-root-ca.crt) remain as ConfigMaps
+    resource: configmaps
+    count: {equals: 2}
+    assert:
+      - path: .metadata.name
+        in: [keep-me, kube-root-ca.crt]
+  - name: ClusterRole kc-mess-reader is gone
+    resource: clusterroles
+    objName: kc-mess-reader
+    absent: true
+  - name: PersistentVolume kc-mess-pv is gone
+    resource: persistentvolumes
+    objName: kc-mess-pv
+    absent: true
+    timeout: 20s
+  - name: The namespace itself is still there
+    resource: namespaces
+    objName: kc-cleanup-001
+    namespace: ""
+cleanup:
+  resources:
+    - {resource: clusterroles, name: kc-mess-reader}
+    - {resource: persistentvolumes, name: kc-mess-pv}

@@ -1,0 +1,68 @@
+id: svc-006
+title: Headless Service and DNS
+category: networking
+resource: services
+type: build
+difficulty: 3
+description: |
+  Deployment `peers` in `kc-svc-006` runs 3 Pods (`app=peers`).
+
+  Create a **headless** Service `peers` (port 80) so that a DNS lookup of
+  `peers.kc-svc-006.svc.cluster.local` returns the **individual Pod IPs** (3 A records) instead of a single virtual IP.
+  Check it with `nslookup` from `client`.
+hints:
+  - "`clusterIP: None`"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: peers
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: peers}
+      template:
+        metadata:
+          labels: {app: peers}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - containerPort: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: peers
+    spec:
+      clusterIP: None
+      selector: {app: peers}
+      ports:
+        - port: 80
+checks:
+  - name: peers is headless
+    resource: services
+    objName: peers
+    assert:
+      - path: .spec.clusterIP
+        equals: None
+  - name: DNS returns 3 Pod IPs
+    type: script
+    timeout: 60s
+    run: |
+      n=$(kubectl exec -n "$KC_NS" client -- nslookup peers.$KC_NS.svc.cluster.local 2>/dev/null | grep -A10 '^Name:' | grep -c '^Address' || true)
+      [ "$n" -ge 3 ] || { echo "nslookup returned $n addresses"; exit 1; }

@@ -1,0 +1,116 @@
+id: netpol-005
+title: Who is dropping my packets?
+category: networking
+resource: networkpolicies
+type: troubleshoot
+difficulty: 5
+prereqs: [netpol-002]
+description: |
+  In `kc-netpol-005` the `gateway` Pod must reach Service `payments`, but requests time out.
+  The security team insists both NetworkPolicies stay in place.
+
+  Fix the policies (don't delete them, and don't open `payments` to everyone) so that:
+
+  - `gateway` → `http://payments` works
+  - `random` → `http://payments` stays blocked
+hints:
+  - "`kubectl get netpol -o yaml`: read every selector and port carefully."
+  - "Compare the labels in the policy with `kubectl get pods --show-labels`. And which port does nginx listen on?"
+setup:
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: default-deny-ingress
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: payments-from-gateway
+    spec:
+      podSelector:
+        matchLabels: {app: payments}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {role: gw}
+          ports:
+            - protocol: TCP
+              port: 8080
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: payments
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: payments}
+      template:
+        metadata:
+          labels: {app: payments}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: payments
+    spec:
+      selector: {app: payments}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: gateway
+      labels: {role: gateway}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: random
+      labels: {role: random}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/payments, pod/gateway, pod/random]
+solution:
+  script: |
+    kubectl patch netpol payments-from-gateway -n "$KC_NS" --type=json -p='[
+      {"op":"replace","path":"/spec/ingress/0/from/0/podSelector/matchLabels","value":{"role":"gateway"}},
+      {"op":"replace","path":"/spec/ingress/0/ports/0/port","value":80}]'
+checks:
+  - name: Both policies still exist
+    resource: networkpolicies
+    count:
+      gte: 2
+    assert:
+      - path: .metadata.name
+        in: [default-deny-ingress, payments-from-gateway]
+  - name: gateway reaches payments
+    type: exec
+    pod: gateway
+    timeout: 30s
+    command: [wget, -qO-, -T, "3", http://payments]
+    output:
+      contains: Welcome to nginx
+  - name: random is still blocked
+    type: exec
+    pod: random
+    timeout: 30s
+    fail: true
+    command: [wget, -qO-, -T, "3", http://payments]

@@ -1,0 +1,58 @@
+id: pods-007
+title: Liveness and readiness probes
+category: workloads
+resource: pods
+type: build
+difficulty: 3
+description: |
+  Create Pod `healthy` in `kc-pods-007` running `nginx:1.27-alpine` with:
+
+  - a **readinessProbe**: HTTP GET `/` on port `80`, every `5s`
+  - a **livenessProbe**: TCP socket on port `80`, starting after `10s`
+
+  The Pod must become **Ready**.
+hints:
+  - "`readinessProbe.httpGet` takes `path` and `port`; `periodSeconds` sets the interval."
+  - "`livenessProbe.tcpSocket.port` and `initialDelaySeconds`."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: healthy
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          readinessProbe:
+            httpGet: {path: /, port: 80}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 80}
+            initialDelaySeconds: 10
+checks:
+  - name: readinessProbe is an HTTP GET on / port 80 every 5s
+    resource: pods
+    objName: healthy
+    assert:
+      - path: .spec.containers[0].readinessProbe.httpGet.path
+        equals: /
+      - path: .spec.containers[0].readinessProbe.httpGet.port
+        equals: 80
+      - path: .spec.containers[0].readinessProbe.periodSeconds
+        equals: 5
+  - name: livenessProbe is a TCP check on 80 after 10s
+    resource: pods
+    objName: healthy
+    assert:
+      - path: .spec.containers[0].livenessProbe.tcpSocket.port
+        equals: 80
+      - path: .spec.containers[0].livenessProbe.initialDelaySeconds
+        equals: 10
+  - name: healthy is Ready
+    resource: pods
+    objName: healthy
+    timeout: 45s
+    assert:
+      - path: '.status.conditions[?(@.type=="Ready")].status'
+        equals: "True"

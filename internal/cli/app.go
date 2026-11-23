@@ -1,0 +1,142 @@
+// Package cli implements the kc command.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"io/fs"
+	"os"
+
+	"github.com/m0r4a/kubecracked/challenges"
+	"github.com/m0r4a/kubecracked/internal/challenge"
+	"github.com/m0r4a/kubecracked/internal/cluster"
+	"github.com/m0r4a/kubecracked/internal/config"
+	"github.com/m0r4a/kubecracked/internal/kube"
+	"github.com/m0r4a/kubecracked/internal/runner"
+	"github.com/m0r4a/kubecracked/internal/store"
+)
+
+// App bundles everything a command needs. The Kubernetes client is created
+// lazily so offline commands (list, show, stats, lint) work without a cluster.
+type App struct {
+	Config  config.Config
+	// KindName is the managed kind cluster's name; empty in "existing" mode.
+	KindName string
+	Catalog *challenge.Catalog
+	Store   *store.Store
+	WSRoot  string
+	kube    *kube.Client
+	runner  *runner.Runner
+}
+
+type options struct {
+	configPath    string
+	challengesDir string
+	dbPath        string
+	wsRoot        string
+	kubeconfig    string
+	context       string
+}
+
+// first returns the first non-empty value: flag, env, config, default.
+func first(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func newApp(o options) (*App, error) {
+	cfgPath := first(o.configPath, config.Path())
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return nil, fmt.Errorf("config %s: %w", cfgPath, err)
+	}
+	// --kubeconfig / --context on the command line always mean "use this
+	// existing cluster", whatever the config says.
+	kindName := ""
+	if cfg.KindMode() && o.kubeconfig == "" && o.context == "" {
+		kindName = first(cfg.Cluster.Name, cluster.DefaultName)
+		kube.Kubeconfig = cluster.KubeconfigPath(kindName)
+		kube.Context = cluster.Context(kindName)
+	} else if o.kubeconfig != "" {
+		// The config's context belongs to the config's kubeconfig, not to
+		// the file given on the command line.
+		kube.Kubeconfig, kube.Context = o.kubeconfig, o.context
+	} else {
+		kube.Kubeconfig = cfg.Kubeconfig
+		kube.Context = first(o.context, cfg.Context)
+	}
+
+	var fsys fs.FS = challenges.FS
+	if dir := first(o.challengesDir, os.Getenv("KC_CHALLENGES"), cfg.ChallengesDir); dir != "" {
+		fsys = os.DirFS(dir)
+	}
+	cat, err := challenge.Load(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("loading challenges: %w", err)
+	}
+	st, err := store.Open(first(o.dbPath, os.Getenv("KC_DB"), cfg.Database, store.DefaultPath()))
+	if err != nil {
+		return nil, err
+	}
+	ws := first(o.wsRoot, os.Getenv("KC_WORKSPACE"), cfg.Workspace, runner.DefaultWorkspaceRoot())
+	return &App{Config: cfg, KindName: kindName, Catalog: cat, Store: st, WSRoot: ws}, nil
+}
+
+// ErrNoCluster means kc is in kind mode but the managed cluster doesn't exist.
+var ErrNoCluster = errors.New("the kubecracked kind cluster doesn't exist yet")
+
+func (a *App) Kube() (*kube.Client, error) {
+	if a.kube == nil {
+		if a.KindName != "" {
+			if err := a.checkKind(); err != nil {
+				return nil, err
+			}
+		}
+		k, err := kube.New()
+		if err != nil {
+			return nil, err
+		}
+		a.kube = k
+	}
+	return a.kube, nil
+}
+
+func (a *App) checkKind() error {
+	hint := `create it with "kc cluster up", or set "cluster: {mode: existing}" in the config to use your own cluster`
+	if _, err := exec.LookPath("kind"); err != nil {
+		return fmt.Errorf("kind is not installed (%s)", hint)
+	}
+	ok, err := cluster.Exists(context.Background(), a.KindName)
+	if err != nil {
+		return err
+	}
+	if _, statErr := os.Stat(kube.Kubeconfig); !ok || statErr != nil {
+		return fmt.Errorf("%w: %s", ErrNoCluster, hint)
+	}
+	return nil
+}
+
+func (a *App) Runner() (*runner.Runner, error) {
+	if a.runner == nil {
+		k, err := a.Kube()
+		if err != nil {
+			return nil, err
+		}
+		a.runner = runner.New(a.Catalog, k, a.Store, a.WSRoot)
+	}
+	return a.runner, nil
+}
+
+func (a *App) Challenge(id string) (*challenge.Challenge, error) {
+	ch, ok := a.Catalog.Get(id)
+	if !ok {
+		return nil, fmt.Errorf("unknown challenge %q (try `kc list`)", id)
+	}
+	return ch, nil
+}

@@ -1,0 +1,58 @@
+id: limits-001
+title: Sensible defaults for every container
+category: policy
+resource: limitranges
+type: build
+difficulty: 4
+prereqs: [quota-001]
+description: |
+  In `kc-limits-001`, create LimitRange `container-defaults` so that containers **without** resources get:
+
+  - requests: `cpu 100m`, `memory 64Mi`
+  - limits: `cpu 200m`, `memory 128Mi`
+
+  Then create Pod `inherit` (`nginx:1.27-alpine`) **without** any `resources` block and check what it got.
+hints:
+  - "`spec.limits[]` with `type: Container`, `default` (limits) and `defaultRequest`."
+  - "Defaults are applied at admission: create the LimitRange *before* the Pod."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: container-defaults
+    spec:
+      limits:
+        - type: Container
+          default: {cpu: 200m, memory: 128Mi}
+          defaultRequest: {cpu: 100m, memory: 64Mi}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: inherit
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+checks:
+  - name: LimitRange defaults
+    resource: limitranges
+    objName: container-defaults
+    assert:
+      - path: '.spec.limits[?(@.type=="Container")].default.cpu'
+        equals: 200m
+      - path: '.spec.limits[?(@.type=="Container")].default.memory'
+        equals: 128Mi
+      - path: '.spec.limits[?(@.type=="Container")].defaultRequest.cpu'
+        equals: 100m
+      - path: '.spec.limits[?(@.type=="Container")].defaultRequest.memory'
+        equals: 64Mi
+  - name: Pod inherit received the defaults
+    resource: pods
+    objName: inherit
+    assert:
+      - path: .spec.containers[0].resources.requests.cpu
+        equals: 100m
+      - path: .spec.containers[0].resources.limits.memory
+        equals: 128Mi

@@ -1,0 +1,501 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"github.com/spf13/cobra"
+
+	"github.com/m0r4a/kubecracked/internal/challenge"
+	"github.com/m0r4a/kubecracked/internal/cluster"
+	"github.com/m0r4a/kubecracked/internal/config"
+	"github.com/m0r4a/kubecracked/internal/runner"
+	"github.com/m0r4a/kubecracked/internal/store"
+	"github.com/m0r4a/kubecracked/internal/theme"
+	"github.com/m0r4a/kubecracked/internal/tui"
+	"github.com/m0r4a/kubecracked/internal/verify"
+)
+
+var version = "dev"
+
+func Execute() error {
+	var o options
+	var app *App
+	load := func(cmd *cobra.Command, _ []string) error {
+		var err error
+		app, err = newApp(o)
+		return err
+	}
+
+	root := &cobra.Command{
+		Use:           "kc",
+		Short:         "kubecracked — learn Kubernetes by doing",
+		Long:          "kubecracked: hands-on Kubernetes challenges verified against your real cluster.\nRun without arguments to open the TUI.",
+		Version:       version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRunE: load,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			r, err := app.Runner()
+			if errors.Is(err, ErrNoCluster) && confirm("No kubecracked cluster yet. Create it now with kind? (takes a few minutes)") {
+				if err := clusterUp(app, cluster.Options{}); err != nil {
+					return err
+				}
+				r, err = app.Runner()
+			}
+			if err != nil {
+				return err
+			}
+			return tui.Run(r, app.Config)
+		},
+	}
+	root.PersistentFlags().StringVar(&o.configPath, "config", "", "config file (env KC_CONFIG, default ~/.config/kubecracked/config.yaml)")
+	root.PersistentFlags().StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig file (overrides config)")
+	root.PersistentFlags().StringVar(&o.context, "context", "", "kubeconfig context (overrides config)")
+	root.PersistentFlags().StringVar(&o.challengesDir, "challenges", "", "load challenges from this directory instead of the embedded catalog (env KC_CHALLENGES)")
+	root.PersistentFlags().StringVar(&o.dbPath, "db", "", "progress database path (env KC_DB)")
+	root.PersistentFlags().StringVar(&o.wsRoot, "workspace", "", "workspace root (env KC_WORKSPACE, default ~/kubecracked/workspace)")
+	root.PersistentPostRun = func(*cobra.Command, []string) {
+		if app != nil && app.Store != nil {
+			app.Store.Close()
+		}
+	}
+
+	withChallenge := func(fn func(ch *challenge.Challenge, args []string) error) func(*cobra.Command, []string) error {
+		return func(_ *cobra.Command, args []string) error {
+			ch, err := app.Challenge(args[0])
+			if err != nil {
+				return err
+			}
+			return fn(ch, args[1:])
+		}
+	}
+
+	// list
+	var listCat, listStatus, listType string
+	var listMin, listMax int
+	var listAll bool
+	list := &cobra.Command{
+		Use:     "list",
+		Aliases: []string{"ls"},
+		Short:   "List challenges",
+		RunE: func(*cobra.Command, []string) error {
+			prog, err := app.Store.All()
+			if err != nil {
+				return err
+			}
+			f := app.Config.Filters
+			if listAll {
+				f = config.Filters{}
+			}
+			if listMin > 0 {
+				f.MinDifficulty = listMin
+			}
+			if listMax > 0 {
+				f.MaxDifficulty = listMax
+			}
+			lastCat := ""
+			shown := 0
+			for _, ch := range app.Catalog.Challenges {
+				p := prog[ch.ID]
+				// Availability needs the cluster; list stays offline.
+				if !f.Visible(ch, p.Done(), nil) {
+					continue
+				}
+				if listCat != "" && ch.Category != listCat {
+					continue
+				}
+				if listType != "" && ch.Type != listType {
+					continue
+				}
+				switch listStatus {
+				case "done":
+					if !p.Done() {
+						continue
+					}
+				case "todo":
+					if p.Done() {
+						continue
+					}
+				}
+				if ch.Category != lastCat {
+					lastCat = ch.Category
+					lipgloss.Println("\n" + theme.Accent.Render(app.Catalog.CategoryTitle(ch.Category)))
+				}
+				shown++
+				lipgloss.Printf("  %s %-26s %s %s %s\n", statusIcon(p), theme.Soft.Render(ch.ID), theme.Difficulty(ch.Difficulty),
+					theme.Dim.Render(fmt.Sprintf("%-12s", ch.Type)), ch.Title)
+			}
+			hidden := len(app.Catalog.Challenges) - shown
+			if hidden > 0 && f.Active() {
+				lipgloss.Println(theme.Dim.Render(fmt.Sprintf("\n%d shown, %d hidden by filters (--all to show everything)", shown, hidden)))
+			}
+			return nil
+		},
+	}
+	list.Flags().StringVarP(&listCat, "category", "c", "", "filter by category")
+	list.Flags().StringVarP(&listStatus, "status", "s", "", "done | todo")
+	list.Flags().StringVarP(&listType, "type", "t", "", "filter by challenge type")
+	list.Flags().IntVar(&listMin, "min", 0, "minimum difficulty")
+	list.Flags().IntVar(&listMax, "max", 0, "maximum difficulty")
+	list.Flags().BoolVarP(&listAll, "all", "a", false, "ignore filters from the config file")
+
+	show := &cobra.Command{
+		Use:   "show <id>",
+		Short: "Show a challenge description",
+		Args:  cobra.ExactArgs(1),
+		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
+			p, _ := app.Store.Get(ch.ID)
+			lipgloss.Println(theme.Markdown(ch.Markdown(p.HintsUsed, false), termWidth()))
+			lipgloss.Println("\n" + theme.Dim.Render("difficulty ") + theme.Difficulty(ch.Difficulty) + theme.Dim.Render(fmt.Sprintf("  %d pts", ch.Points())))
+			return nil
+		}),
+	}
+
+	start := &cobra.Command{
+		Use:   "start <id>",
+		Short: "Set up a challenge in the cluster and create its workspace",
+		Args:  cobra.ExactArgs(1),
+		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
+			r, err := app.Runner()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := signalCtx(5 * time.Minute)
+			defer cancel()
+			if err := checkRequirements(ctx, r, ch); err != nil {
+				return err
+			}
+			if err := r.Start(ctx, ch, stepLog); err != nil {
+				return err
+			}
+			lipgloss.Println(theme.Ok.Render("✓ ready") + "  workspace: " + theme.Soft.Render(r.Workspace(ch)))
+			lipgloss.Println(theme.Accent.Render("\nHow to solve"))
+			lipgloss.Println("  cd " + r.Workspace(ch))
+			for _, st := range r.Steps(ch) {
+				text := st.Text
+				switch st.Key {
+				case "t":
+					text = strings.Replace(text, "open a shell in the workspace and ", "", 1)
+				case "v":
+					text = "kc verify " + ch.ID + "   (--watch to keep verifying)"
+				case "e":
+					text = "$EDITOR " + filepath.Base(r.MainFile(ch)) + " — " + text
+				}
+				lipgloss.Println("  " + theme.Soft.Render("• ") + text)
+			}
+			return nil
+		}),
+	}
+
+	var wait time.Duration
+	var watch bool
+	verifyCmd := &cobra.Command{
+		Use:     "verify <id>",
+		Aliases: []string{"v", "check"},
+		Short:   "Verify a challenge against the cluster",
+		Args:    cobra.ExactArgs(1),
+		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
+			r, err := app.Runner()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := signalCtx(0)
+			defer cancel()
+			for {
+				res, err := r.Verify(ctx, ch, verify.Options{MinTimeout: wait, NoWait: wait == 0})
+				if err != nil {
+					return err
+				}
+				printReport(res.Report)
+				if res.Report.Passed() {
+					if res.JustCompleted {
+						lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n★ challenge complete! +%d pts", res.Points)))
+						lipgloss.Println(theme.Dim.Render("  now clean up and run `kc cleaned " + ch.ID + "` for a bonus"))
+					}
+					return nil
+				}
+				if !watch {
+					return errors.New("not there yet")
+				}
+				lipgloss.Println(theme.Dim.Render("watching… (ctrl+c to stop)\n"))
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-time.After(5 * time.Second):
+				}
+			}
+		}),
+	}
+	verifyCmd.Flags().DurationVarP(&wait, "wait", "w", 0, "retry each check for up to this long")
+	verifyCmd.Flags().BoolVar(&watch, "watch", false, "re-verify every 5s until it passes")
+
+	hint := &cobra.Command{
+		Use:   "hint <id>",
+		Short: "Reveal the next hint (costs points)",
+		Args:  cobra.ExactArgs(1),
+		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
+			p, err := app.Store.Get(ch.ID)
+			if err != nil {
+				return err
+			}
+			if len(ch.Hints) == 0 {
+				lipgloss.Println(theme.Dim.Render("this challenge has no hints"))
+				return nil
+			}
+			n := min(p.HintsUsed+1, len(ch.Hints))
+			if err := app.Store.UseHint(ch.ID, n); err != nil {
+				return err
+			}
+			for i := 0; i < n; i++ {
+				lipgloss.Println(theme.Accent.Render(fmt.Sprintf("hint %d/%d ", i+1, len(ch.Hints))) + ch.Hints[i])
+			}
+			return nil
+		}),
+	}
+
+	var yes bool
+	solution := &cobra.Command{
+		Use:   "solution <id>",
+		Short: "Show the reference solution (reduces points)",
+		Args:  cobra.ExactArgs(1),
+		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
+			p, _ := app.Store.Get(ch.ID)
+			if !yes && !p.Done() {
+				return errors.New("this lowers the points for this challenge to 20%; re-run with --yes")
+			}
+			if !p.Done() {
+				if err := app.Store.ViewSolution(ch.ID); err != nil {
+					return err
+				}
+			}
+			md := "## Solution\n\n"
+			if n := strings.TrimSpace(ch.Solution.Notes); n != "" {
+				md += n + "\n\n"
+			}
+			if m := strings.TrimSpace(ch.Solution.Manifests); m != "" {
+				md += "```yaml\n" + m + "\n```\n\n"
+			}
+			if s := strings.TrimSpace(ch.Solution.Script); s != "" {
+				md += "```bash\n" + s + "\n```\n"
+			}
+			lipgloss.Println(theme.Markdown(md, termWidth()))
+			return nil
+		}),
+	}
+	solution.Flags().BoolVarP(&yes, "yes", "y", false, "I know it costs points")
+
+	var wipe bool
+	reset := &cobra.Command{
+		Use:   "reset <id>",
+		Short: "Delete everything the challenge created (namespace, cluster objects, releases)",
+		Args:  cobra.ExactArgs(1),
+		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
+			r, err := app.Runner()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := signalCtx(5 * time.Minute)
+			defer cancel()
+			if err := r.Reset(ctx, ch, wipe, stepLog); err != nil {
+				return err
+			}
+			lipgloss.Println(theme.Ok.Render("✓ reset"))
+			return nil
+		}),
+	}
+	reset.Flags().BoolVar(&wipe, "wipe-workspace", false, "also delete the workspace directory")
+
+	cleaned := &cobra.Command{
+		Use:     "cleaned <id>",
+		Aliases: []string{"clean-check"},
+		Short:   "Verify you cleaned up after a completed challenge (bonus points)",
+		Args:    cobra.ExactArgs(1),
+		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
+			r, err := app.Runner()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := signalCtx(time.Minute)
+			defer cancel()
+			rep, awarded, err := r.VerifyCleanup(ctx, ch)
+			if err != nil {
+				return err
+			}
+			printReport(rep)
+			if awarded {
+				lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n✦ spotless! +%d cleanup pts", runner.CleanupBonus(ch))))
+			} else if rep.Passed() {
+				lipgloss.Println(theme.Dim.Render("\nclean (bonus only counts once, after completing the challenge)"))
+			}
+			if !rep.Passed() {
+				return errors.New("there are leftovers")
+			}
+			return nil
+		}),
+	}
+
+	path := &cobra.Command{
+		Use:   "path <id>",
+		Short: "Print the workspace directory of a challenge (cd $(kc path <id>))",
+		Args:  cobra.ExactArgs(1),
+		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
+			fmt.Println(filepath.Join(app.WSRoot, ch.ID))
+			return nil
+		}),
+	}
+
+	forget := &cobra.Command{
+		Use:   "forget <id>",
+		Short: "Erase recorded progress for a challenge",
+		Args:  cobra.ExactArgs(1),
+		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
+			return app.Store.ResetProgress(ch.ID)
+		}),
+	}
+
+	stats := &cobra.Command{
+		Use:   "stats",
+		Short: "Show your progress",
+		RunE: func(*cobra.Command, []string) error {
+			prog, err := app.Store.All()
+			if err != nil {
+				return err
+			}
+			st, err := app.Store.Stats()
+			if err != nil {
+				return err
+			}
+			lipgloss.Println(tui.RenderStats(app.Catalog, prog, st, termWidth()))
+			return nil
+		},
+	}
+
+	doctor := &cobra.Command{
+		Use:   "doctor",
+		Short: "Check the cluster and tools",
+		RunE: func(*cobra.Command, []string) error {
+			k, err := app.Kube()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := signalCtx(30 * time.Second)
+			defer cancel()
+			env := k.Probe(ctx)
+			if env.Err != nil {
+				return fmt.Errorf("cluster unreachable: %w", env.Err)
+			}
+			mode := "existing cluster"
+			if app.KindName != "" {
+				mode = "kind cluster " + app.KindName + " (managed by kc)"
+			}
+			lipgloss.Printf("%s %s\n", theme.Accent.Render("mode"), mode)
+			lipgloss.Printf("%s %s  %s\n", theme.Accent.Render("context"), env.Context, theme.Dim.Render(env.Server))
+			lipgloss.Printf("%s %s  (%d nodes)\n", theme.Accent.Render("version"), env.ServerVersion, env.Nodes)
+			for _, req := range challenge.KnownRequirements {
+				icon := theme.Bad.Render("✗")
+				if env.Has[req] {
+					icon = theme.Ok.Render("✓")
+				}
+				n := 0
+				for _, ch := range app.Catalog.Challenges {
+					for _, r := range ch.Requires {
+						if r == req {
+							n++
+						}
+					}
+				}
+				lipgloss.Printf("  %s %-16s %s\n", icon, req, theme.Dim.Render(fmt.Sprintf("needed by %d challenges", n)))
+			}
+			return nil
+		},
+	}
+
+	lint := &cobra.Command{
+		Use:   "lint",
+		Short: "Validate the challenge catalog",
+		RunE: func(*cobra.Command, []string) error {
+			errs := app.Catalog.Lint()
+			for _, e := range errs {
+				lipgloss.Println(theme.Bad.Render("✗ ") + e.Error())
+			}
+			byType := map[string]int{}
+			for _, ch := range app.Catalog.Challenges {
+				byType[ch.Type]++
+			}
+			lipgloss.Printf("%d challenges, %d problems\n", len(app.Catalog.Challenges), len(errs))
+			for _, t := range challenge.KnownTypes {
+				lipgloss.Printf("  %-13s %d\n", t, byType[t])
+			}
+			if len(errs) > 0 {
+				return errors.New("lint failed")
+			}
+			return nil
+		},
+	}
+
+	root.AddCommand(configCmd(&app, &o), clusterCmd(&app), list, show, start, verifyCmd, hint, solution, reset, cleaned, path, forget, stats, doctor, lint, devCmd(&app))
+	return root.Execute()
+}
+
+func statusIcon(p store.Progress) string {
+	switch {
+	case p.Done():
+		return theme.Ok.Render("✓")
+	case p.Started():
+		return theme.Accent.Render("●")
+	}
+	return theme.Dim.Render("○")
+}
+
+func stepLog(format string, args ...any) {
+	lipgloss.Println(theme.Dim.Render("  › " + fmt.Sprintf(format, args...)))
+}
+
+func printReport(rep verify.Report) {
+	for _, r := range rep.Results {
+		if r.Passed {
+			lipgloss.Println(theme.Ok.Render("  ✓ ") + r.Name)
+		} else {
+			lipgloss.Println(theme.Bad.Render("  ✗ ") + r.Name)
+			lipgloss.Println("    " + theme.Dim.Render(r.Message))
+		}
+	}
+}
+
+func checkRequirements(ctx context.Context, r *runner.Runner, ch *challenge.Challenge) error {
+	if len(ch.Requires) == 0 {
+		return nil
+	}
+	env := r.Kube.Probe(ctx)
+	if env.Err != nil {
+		return env.Err
+	}
+	if miss := env.Missing(ch.Requires); len(miss) > 0 {
+		return fmt.Errorf("this challenge needs: %s (see `kc doctor`)", strings.Join(miss, ", "))
+	}
+	return nil
+}
+
+func signalCtx(timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	if timeout == 0 {
+		return ctx, stop
+	}
+	tctx, cancel := context.WithTimeout(ctx, timeout)
+	return tctx, func() { cancel(); stop() }
+}
+
+func termWidth() int {
+	if w, err := lipglossWidth(); err == nil && w > 0 {
+		return min(w, 110)
+	}
+	return 100
+}

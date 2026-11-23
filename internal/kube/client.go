@@ -1,0 +1,249 @@
+// Package kube wraps client-go plus the kubectl/helm binaries.
+package kube
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/discovery/cached/memory"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/restmapper"
+	"k8s.io/client-go/tools/clientcmd"
+)
+
+type Client struct {
+	Config    *rest.Config
+	Context   string
+	Server    string
+	Dynamic   dynamic.Interface
+	Typed     kubernetes.Interface
+	Discovery discovery.CachedDiscoveryInterface
+
+	mu     sync.Mutex
+	mapper meta.ResettableRESTMapper
+	short  meta.RESTMapper
+}
+
+// Kubeconfig and Context, when set, are also exported as KUBECONFIG and
+// passed to kubectl/helm so every tool talks to the same cluster.
+var (
+	Kubeconfig string
+	Context    string
+)
+
+// New builds a client from the default kubeconfig loading rules (the same
+// cluster kubectl talks to), honouring Kubeconfig/Context overrides.
+func New() (*Client, error) {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	if Kubeconfig != "" {
+		rules.ExplicitPath = Kubeconfig
+	}
+	cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{CurrentContext: Context})
+	raw, err := cc.RawConfig()
+	if err != nil {
+		return nil, fmt.Errorf("loading kubeconfig: %w", err)
+	}
+	current := raw.CurrentContext
+	if Context != "" {
+		current = Context
+	}
+	if err := checkContext(raw.Contexts, current, rules); err != nil {
+		return nil, err
+	}
+	cfg, err := cc.ClientConfig()
+	if err != nil {
+		return nil, fmt.Errorf("building client config: %w", err)
+	}
+	cfg.QPS, cfg.Burst = 50, 100
+	cfg.WarningHandler = rest.NoWarnings{}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	typed, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	disc := memory.NewMemCacheClient(typed.Discovery())
+	mapper := restmapper.NewDeferredDiscoveryRESTMapper(disc)
+	return &Client{
+		Config:    cfg,
+		Context:   current,
+		Server:    cfg.Host,
+		Dynamic:   dyn,
+		Typed:     typed,
+		Discovery: disc,
+		mapper:    mapper,
+		short:     restmapper.NewShortcutExpander(mapper, disc, func(string) {}),
+	}, nil
+}
+
+// checkContext turns client-go's cryptic "no configuration has been provided"
+// into an actionable message when no usable context is selected.
+func checkContext[T any](contexts map[string]T, current string, rules *clientcmd.ClientConfigLoadingRules) error {
+	files := rules.ExplicitPath
+	if files == "" {
+		files = strings.Join(rules.GetLoadingPrecedence(), ":")
+	}
+	names := make([]string, 0, len(contexts))
+	for n := range contexts {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	available := "it has no contexts at all"
+	if len(names) > 0 {
+		available = "available: " + strings.Join(names, ", ")
+	}
+	switch {
+	case current == "":
+		return fmt.Errorf("kubeconfig %s has no current-context; set `context:` in the kc config (kc config path) or pass --context (%s)", files, available)
+	case len(contexts) > 0:
+		if _, ok := contexts[current]; !ok {
+			return fmt.Errorf("context %q not found in kubeconfig %s (%s); note that --context takes a context name, not a file path", current, files, available)
+		}
+	}
+	return nil
+}
+
+// Mapping describes a resolved resource.
+type Mapping struct {
+	GVR        schema.GroupVersionResource
+	Kind       string
+	Namespaced bool
+}
+
+// Resolve turns "pods", "po", "deploy", "deployments.apps" or
+// "ciliumnetworkpolicies.cilium.io" into a GVR. Discovery is refreshed once
+// on a miss so freshly created CRDs are found.
+func (c *Client) Resolve(resource string) (Mapping, error) {
+	m, err := c.resolve(resource)
+	if err != nil {
+		c.mu.Lock()
+		c.Discovery.Invalidate()
+		c.mapper.Reset()
+		c.mu.Unlock()
+		m, err = c.resolve(resource)
+	}
+	return m, err
+}
+
+func (c *Client) resolve(resource string) (Mapping, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	gvr, gr := schema.ParseResourceArg(strings.ToLower(resource))
+	var in schema.GroupVersionResource
+	if gvr != nil {
+		in = *gvr
+	} else {
+		in = gr.WithVersion("")
+	}
+	full, err := c.short.ResourceFor(in)
+	if err != nil {
+		if gvr != nil {
+			if full, err = c.short.ResourceFor(gr.WithVersion("")); err != nil {
+				return Mapping{}, err
+			}
+		} else {
+			return Mapping{}, err
+		}
+	}
+	gvk, err := c.short.KindFor(full)
+	if err != nil {
+		return Mapping{}, err
+	}
+	rm, err := c.short.RESTMapping(gvk.GroupKind(), gvk.Version)
+	if err != nil {
+		return Mapping{}, err
+	}
+	return Mapping{GVR: rm.Resource, Kind: gvk.Kind, Namespaced: rm.Scope.Name() == meta.RESTScopeNameNamespace}, nil
+}
+
+func (c *Client) ri(m Mapping, ns string) dynamic.ResourceInterface {
+	if m.Namespaced {
+		return c.Dynamic.Resource(m.GVR).Namespace(ns)
+	}
+	return c.Dynamic.Resource(m.GVR)
+}
+
+func (c *Client) Get(ctx context.Context, m Mapping, ns, name string) (*unstructured.Unstructured, error) {
+	return c.ri(m, ns).Get(ctx, name, metav1.GetOptions{})
+}
+
+func (c *Client) List(ctx context.Context, m Mapping, ns, labelSel, fieldSel string) ([]unstructured.Unstructured, error) {
+	l, err := c.ri(m, ns).List(ctx, metav1.ListOptions{LabelSelector: labelSel, FieldSelector: fieldSel})
+	if err != nil {
+		return nil, err
+	}
+	return l.Items, nil
+}
+
+// Env describes what the cluster and host provide.
+type Env struct {
+	Context       string
+	Server        string
+	ServerVersion string
+	Nodes         int
+	Has           map[string]bool
+	Err           error
+}
+
+// Probe inspects the cluster for features challenges may require.
+func (c *Client) Probe(ctx context.Context) Env {
+	env := Env{Context: c.Context, Server: c.Server, Has: map[string]bool{}}
+	v, err := c.Typed.Discovery().ServerVersion()
+	if err != nil {
+		env.Err = err
+		return env
+	}
+	env.ServerVersion = v.GitVersion
+	groups, _ := c.Discovery.ServerGroups()
+	if groups != nil {
+		for _, g := range groups.Groups {
+			switch g.Name {
+			case "cilium.io":
+				env.Has["cilium"] = true
+			case "metrics.k8s.io":
+				env.Has["metrics"] = true
+			}
+		}
+	}
+	if nodes, err := c.Typed.CoreV1().Nodes().List(ctx, metav1.ListOptions{}); err == nil {
+		env.Nodes = len(nodes.Items)
+	}
+	if ics, err := c.Typed.NetworkingV1().IngressClasses().List(ctx, metav1.ListOptions{}); err == nil && len(ics.Items) > 0 {
+		env.Has["ingress"] = true
+	}
+	if scs, err := c.Typed.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{}); err == nil {
+		for _, sc := range scs.Items {
+			if sc.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" {
+				env.Has["default-storage"] = true
+			}
+		}
+	}
+	if _, err := exec.LookPath("helm"); err == nil {
+		env.Has["helm"] = true
+	}
+	return env
+}
+
+// Missing returns the requirements not satisfied by env.
+func (e Env) Missing(reqs []string) []string {
+	var out []string
+	for _, r := range reqs {
+		if !e.Has[r] {
+			out = append(out, r)
+		}
+	}
+	return out
+}

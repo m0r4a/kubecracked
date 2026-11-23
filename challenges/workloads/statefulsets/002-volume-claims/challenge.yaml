@@ -1,0 +1,81 @@
+id: sts-002
+title: One volume per replica
+category: workloads
+resource: statefulsets
+type: build
+difficulty: 5
+requires: [default-storage]
+prereqs: [sts-001]
+description: |
+  Create StatefulSet `store` in `kc-sts-002` (with headless Service `store`) so that **each** replica gets
+  its own persistent volume:
+
+  - 2 replicas, image `nginx:1.27-alpine`, label `app=store`
+  - a volume claim template named `data`, `ReadWriteOnce`, `100Mi`, default StorageClass
+  - mounted at `/usr/share/nginx/html`
+
+  Then write something different into each replica's volume, delete the Pods, and check that the data survived.
+hints:
+  - "`spec.volumeClaimTemplates` creates PVCs named `<template>-<statefulset>-<ordinal>`."
+  - "You still need a `volumeMounts` entry in the container with the template's name."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: store
+    spec:
+      clusterIP: None
+      selector: {app: store}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: store
+    spec:
+      serviceName: store
+      replicas: 2
+      selector:
+        matchLabels: {app: store}
+      template:
+        metadata:
+          labels: {app: store}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: data
+                  mountPath: /usr/share/nginx/html
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 100Mi
+checks:
+  - name: volumeClaimTemplate data requests 100Mi
+    resource: statefulsets
+    objName: store
+    assert:
+      - path: '.spec.volumeClaimTemplates[?(@.metadata.name=="data")].spec.resources.requests.storage'
+        equals: 100Mi
+  - name: PVCs data-store-0 and data-store-1 are Bound
+    resource: persistentvolumeclaims
+    selector: app=store
+    timeout: 120s
+    count:
+      equals: 2
+    assert:
+      - path: .status.phase
+        equals: Bound
+  - name: 2 ready replicas
+    resource: statefulsets
+    objName: store
+    timeout: 120s
+    assert:
+      - path: .status.readyReplicas
+        equals: 2

@@ -1,0 +1,71 @@
+id: node-003
+title: Taints and tolerations
+category: scheduling
+resource: nodes
+type: build
+difficulty: 4
+prereqs: [node-001]
+description: |
+  Reserve a node for GPU work:
+
+  1. Taint **one** node with `kubecracked.dev/dedicated=gpu:NoSchedule`.
+  2. In `kc-node-003`, create Pod `gpu-worker` (`busybox:1.37`, `sleep 3600`) that **tolerates** the taint and
+     is pinned to that node (use `nodeName` or a nodeSelector on `kubernetes.io/hostname`).
+
+  ⚠ While the taint exists, nothing else can schedule on that node. Remove it when you're done:
+  `kubectl taint node NAME kubecracked.dev/dedicated-`
+hints:
+  - "`kubectl taint node <name> key=value:Effect`"
+  - "A toleration matches on `key`, `operator`, `value` and `effect`."
+solution:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+    kubectl taint node "$node" kubecracked.dev/dedicated=gpu:NoSchedule --overwrite
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: gpu-worker
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: $node
+      tolerations:
+        - key: kubecracked.dev/dedicated
+          operator: Equal
+          value: gpu
+          effect: NoSchedule
+      containers:
+        - name: w
+          image: busybox:1.37
+          command: [sleep, "3600"]
+    YAML
+checks:
+  - name: A node is tainted kubecracked.dev/dedicated=gpu:NoSchedule
+    type: script
+    run: |
+      kubectl get nodes -o jsonpath='{range .items[*]}{.spec.taints}{"\n"}{end}' | grep -q '"key":"kubecracked.dev/dedicated"' || { echo "no node has the taint"; exit 1; }
+  - name: gpu-worker tolerates it
+    resource: pods
+    objName: gpu-worker
+    assert:
+      - path: '.spec.tolerations[?(@.key=="kubecracked.dev/dedicated")].effect'
+        equals: NoSchedule
+  - name: gpu-worker runs on the tainted node
+    type: script
+    timeout: 60s
+    run: |
+      node=$(kubectl get pod gpu-worker -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+      [ -n "$node" ] || { echo "gpu-worker is not scheduled"; exit 1; }
+      kubectl get node "$node" -o jsonpath='{.spec.taints}' | grep -q 'kubecracked.dev/dedicated' || { echo "$node is not the tainted node"; exit 1; }
+      [ "$(kubectl get pod gpu-worker -n "$KC_NS" -o jsonpath='{.status.phase}')" = Running ] || { echo "gpu-worker is not Running"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl taint nodes "$n" kubecracked.dev/dedicated- >/dev/null 2>&1 || true
+    done
+  checks:
+    - name: No node keeps the kubecracked.dev/dedicated taint
+      type: script
+      run: |
+        ! kubectl get nodes -o jsonpath='{.items[*].spec.taints}' | grep -q kubecracked.dev/dedicated || { echo "a node is still tainted"; exit 1; }

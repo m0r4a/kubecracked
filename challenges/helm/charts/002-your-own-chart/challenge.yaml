@@ -1,0 +1,65 @@
+id: helm-008
+title: Write your own chart
+category: helm
+resource: charts
+type: helm
+difficulty: 6
+requires: [helm]
+prereqs: [helm-007]
+description: |
+  Create a chart **`kc-api`** in your workspace (`helm create kc-api` is a fine start) that, besides whatever else
+  it deploys, includes a **ConfigMap** template:
+
+  - name: `<release name>-message`
+  - key `message`, whose value comes from `.Values.message`
+  - default `message` in `values.yaml`: `hello from helm`
+
+  Install it as release **`api`** in `kc-helm-008` overriding `message` to `kubecracked rocks`.
+hints:
+  - "Add `templates/configmap.yaml` using `{{ .Release.Name }}-message` and `{{ .Values.message | quote }}`."
+  - "`helm lint ./kc-api` and `helm template api ./kc-api` before installing."
+solution:
+  script: |
+    helm create kc-api >/dev/null
+    printf '\nmessage: hello from helm\n' >> kc-api/values.yaml
+    cat > kc-api/templates/configmap.yaml <<'TPL'
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: {{ .Release.Name }}-message
+    data:
+      message: {{ .Values.message | quote }}
+    TPL
+    helm install api ./kc-api -n "$KC_NS" --set message="kubecracked rocks" --wait
+checks:
+  - name: Release api comes from chart kc-api
+    type: helm
+    release: api
+    query: history
+    assert:
+      - path: '.items[-1:].chart'
+        matches: ^kc-api-
+      - path: '.items[-1:].status'
+        equals: deployed
+  - name: The release overrides message
+    type: helm
+    release: api
+    query: allValues
+    assert:
+      - path: .message
+        equals: kubecracked rocks
+  - name: kc-api/values.yaml defaults message to "hello from helm"
+    type: file
+    path: kc-api/values.yaml
+    assert:
+      - path: .message
+        equals: hello from helm
+  - name: ConfigMap api-message carries the overridden message
+    resource: configmaps
+    objName: api-message
+    assert:
+      - path: .data.message
+        equals: kubecracked rocks
+cleanup:
+  helm:
+    - release: api

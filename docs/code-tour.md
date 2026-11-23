@@ -1,0 +1,253 @@
+# Code tour
+
+A walk through the code in reading order, from the leaves (no internal dependencies) up to the front ends. For each
+file: what it's for, the important functions, and the details that aren't obvious.
+
+Suggested pace: one package per sitting. `challenge` → `kube` → `verify` → `store` → `runner` → `config` →
+`cluster` → `cli` → `tui`.
+
+---
+
+## 1. `internal/challenge`: the data model
+
+### `model.go`
+
+Defines the YAML schema as Go structs. Field names map 1:1 to YAML keys through `json:` tags, because
+`sigs.k8s.io/yaml` converts YAML to JSON and then uses `encoding/json`.
+
+- **Constants** for challenge types (`TypeBuild`, `TypeFix`…), requirements (`ReqCilium`…) and check types
+  (`CheckResource`, `CheckCanI`…), plus `Known*` slices used by validation.
+- **`Challenge`**: one challenge. `Namespace` is a `*string` so we can tell "not set" (→ `kc-<id>`) apart from
+  `""` (no namespace). `NS()` resolves it. `Dir` and `Order` are filled by the loader, not by YAML (`json:"-"`).
+- **`Setup`, `Solution`, `Cleanup`, `ObjectRef`, `HelmRef`**: the optional blocks.
+- **`Check`**: a single flat struct for *all* check types. Which fields matter depends on `Type` (empty means
+  `resource`). Flat is uglier than one struct per type, but it keeps the YAML simple and the strict decoder still
+  catches typos. Note `ObjName`: the object name is `objName` because `name` is the human description of the check.
+- **`Assertion`**: path + exactly one operator. Operators are `any` (for `equals`, `contains`…) or pointers (for
+  `exists`, `gt`…) so "unset" is distinguishable from `false`/`0`.
+- **`NamespaceFor(override, ch)`**: check-level namespace override vs challenge namespace. `namespace: ""` on a
+  check means "cluster scope".
+- **`Validate()`**: structural lint for one challenge (required fields, known types, per-check-type required
+  fields, parsable timeouts, solution present).
+
+### `loader.go`
+
+- **`Load(fsys)`** walks any `fs.FS` (the embedded FS or `os.DirFS`) looking for files named `challenge.yaml`, and
+  decodes each with `yaml.UnmarshalStrict`. Strict matters: a typo like `objname:` fails loudly instead of being ignored.
+  Duplicate IDs are an error.
+- **`categories.yaml`** (the `Index`) gives category titles and the order of categories and resources.
+  `sort()` orders challenges by category rank → resource rank → difficulty → id. Unknown categories/resources go last.
+- **`Lint()`** = `Validate()` on everything + checks that `prereqs` point to existing IDs.
+- **`ExtraFiles(ch)`** returns the challenge's `files/` subdirectory as an `fs.FS` if present (used for Helm charts).
+
+### `markdown.go`
+
+`Challenge.Markdown(hints, solution)` builds the markdown shown in the TUI detail pane and by `kc show`: title,
+meta line, description, the first N hints, and optionally the solution.
+
+---
+
+## 2. `internal/kube`: talking to the cluster
+
+### `client.go`
+
+- **Package variables `Kubeconfig` and `Context`** are set once by `cli.newApp` from flags/config. They're global
+  because both client-go *and* the exec helpers need them, and threading them through every call wasn't worth it.
+- **`New()`** uses the standard kubeconfig loading rules (`$KUBECONFIG`, `~/.kube/config`) so kc talks to the same
+  cluster as kubectl. It builds three clients: dynamic (for any resource), typed (SubjectAccessReview, discovery,
+  nodes…) and a memory-cached discovery client feeding a `DeferredDiscoveryRESTMapper` wrapped in a
+  `ShortcutExpander` (so `deploy`, `po`, `netpol` work).
+- **`Resolve(resource)`** → `Mapping{GVR, Kind, Namespaced}`. Accepts `pods`, `po`, `deployments.apps`,
+  `horizontalpodautoscalers.v2.autoscaling`, `ciliumnetworkpolicies.cilium.io`. On failure it invalidates discovery
+  and retries once (new CRDs). A mutex guards the mapper because the TUI may verify while probing.
+- **`Get` / `List`**: thin wrappers that pick namespaced vs cluster scope from the mapping.
+- **`Probe(ctx)`** → `Env`: server version, node count and capabilities. `cilium.io` group → cilium,
+  `metrics.k8s.io` group → metrics, any IngressClass → ingress, a default StorageClass → default-storage, `helm` on
+  PATH → helm. `Env.Missing(reqs)` lists what a challenge needs but the cluster lacks.
+
+### `exec.go`
+
+- **`Run`** executes a command with stdin, extra env and an optional working directory (ignored if it doesn't
+  exist; this matters after a reset deleted the workspace). It returns `Result{Stdout, Stderr, ExitCode}` and never
+  an error type, so callers just look at the exit code.
+- **`Kubectl` / `Helm`** prepend `--context` / `--kube-context` when a context override is set.
+- **`Bash`** prepends `bashPrelude`: `set -euo pipefail`, plus `kubectl`/`helm` shell functions that add the context
+  flag. That's how challenge scripts honour the override without knowing about it.
+
+---
+
+## 3. `internal/verify`: the engine
+
+The heart of the project, and the piece most worth reading carefully. Full details in [verification.md](verification.md).
+
+### `assert.go`
+
+- **`Extract(obj, path)`** runs a kubectl-style JSONPath (`k8s.io/client-go/util/jsonpath`, with
+  `AllowMissingKeys`) and flattens the results into `[]any`. Braces are optional.
+- **`Evaluate(obj, a)`** = `Extract` + `EvaluateValues`.
+- **`EvaluateValues(vals, a)`** drops nils, then handles `exists`, `each`, and finally delegates to `op`.
+- **`op`** implements the operators. Values are compared through `str()` (so `int64(3)`, `float64(3)` and `"3"`
+  are all `"3"`). Multiple results are aggregated by `agg()`: one value stays a scalar, several become a list,
+  which `joined()` turns into a space-separated string for `equals`/`matches`, and `containsVal()` treats as a list.
+- Every failure message starts with the path label so the user knows *what* is wrong. `Assertion.Message` replaces it.
+
+### `engine.go`
+
+- **`Engine{K, Workspace}`**: the kube client plus a function that maps a challenge to its workspace dir (provided
+  by the runner, so the engine doesn't depend on runner).
+- **`Verify`** runs `ch.Checks`. **`VerifyCleanup`** builds a list of "absent" checks on the fly (namespace,
+  `cleanup.resources`, `cleanup.helm`) and appends `cleanup.checks`.
+- **`run`** loops over the checks. Each check is retried every 2s until it passes or its timeout expires.
+  `Options.MinTimeout` raises timeouts (used by self-tests), and `Options.NoWait` disables retries (interactive use).
+  `StopOnFail` and `Progress` are optional.
+- **`runOne`** dispatches on `Check.Kind()`, with a 30s context per attempt and a `recover()`, so a bug in one check
+  can't crash the TUI.
+- **One method per check type**: `checkResource`, `checkCanI`, `checkExec`, `checkHelm`, `checkScript`,
+  `checkFile`, `checkAnswer`. Each returns `""` on success or a human-readable reason.
+
+---
+
+## 4. `internal/store`: progress in SQLite
+
+### `store.go`
+
+- Uses `modernc.org/sqlite`, a pure-Go SQLite driver, so the binary needs no CGO. The DB opens with WAL and a busy
+  timeout.
+- **Schema** (created with `CREATE TABLE IF NOT EXISTS` on every open): `attempts` (one row per verification) and
+  `progress` (one row per challenge with started/completed/cleaned timestamps, hints, solution flag, points).
+  Details in [data-and-config.md](data-and-config.md).
+- **`RecordAttempt(id, passed, failed, total, points)`** inserts the attempt. If it passed and the challenge wasn't
+  done, it sets `completed_at` and stores the result of the `points` callback, which receives the current
+  `Progress` (hints, solution flag). It returns `true` exactly once: when this attempt completed the challenge.
+- **`MarkCleaned`** awards the cleanup bonus once, and only after completion.
+- **`Stats()`** aggregates totals, per-day completion counts (for the heatmap) and streaks. `streaks()` counts the
+  current streak (ending today or yesterday) and the best one.
+
+---
+
+## 5. `internal/runner`: lifecycle and scoring
+
+### `runner.go`
+
+Glues catalog + kube + store + engine. Read this right after the engine.
+
+- **`New`** creates the `verify.Engine` with `r.Workspace` as its workspace function.
+- **`Start`** follows the order in [architecture.md](architecture.md#lifecycle-of-a-challenge). The namespace is
+  created with `kubectl apply` (idempotent, so starting twice is fine) and labelled `kubecracked.dev/challenge=<id>`.
+- **`writeWorkspace`** always rewrites `README.md`, but **never overwrites** existing starter files, so the user's
+  work survives a restart.
+- **`MainFile`** picks what the TUI's `e` key opens: `solution.yaml`, `answer.txt` or `values.yaml` if declared,
+  else the first starter file (sorted by name), else `solution.yaml`.
+- **`solutionHeader`** / **`answerHeader`**: the instructions written at the top of a generated `solution.yaml` or an
+  empty `answer.txt`. `commandDriven(ch)` (imperative, helm, rollback, cleanup) switches the wording to "solve it
+  with commands".
+- **`Steps(ch)`** returns the "How to solve" guide (key + text) shown in the TUI detail pane and by `kc start`.
+- **`Reset`** follows the documented order and collects errors with `errors.Join` instead of stopping at the first.
+- **`ApplySolution`** applies `solution.manifests` and runs `solution.script` (self-tests only).
+- **`Points` / `CleanupBonus`** hold the scoring rules (see [data-and-config.md](data-and-config.md#scoring)).
+- **`Verify`** = engine verify + `store.RecordAttempt`. **`VerifyCleanup`** = engine cleanup verify + `MarkCleaned`.
+- **`SelfTest`**: reset → start → apply solution → verify with long timeouts → reset → check the cleanup really
+  cleaned. In `negative` mode it skips the solution and verifies once with `NoWait`.
+
+---
+
+## 6. `internal/config`: the config file
+
+### `config.go`
+
+- **`Config`**: kubeconfig, context, workspace, database, challengesDir, editor, locks, filters.
+  `UnmarshalStrict` again, so typos in the user's config are reported.
+- **`Path()`**: `$KC_CONFIG`, else `$XDG_CONFIG_HOME/kubecracked/config.yaml`, else `~/.config/...`.
+- **`Expand`** handles `~` and `$VARS` in paths.
+- **`Filters.Allows`** (static: difficulty/type/category) and **`Filters.Visible`** (adds completion and
+  availability). Both the TUI and `kc list` use them.
+- **`EditorCmd`**: config → `$VISUAL` → `$EDITOR` → `vi`. Split on spaces, so `code --wait` works.
+- **`Template`** is the commented file written by `kc config init`.
+
+### `set.go`
+
+- **`Keys`** maps every settable dotted key to its type. **A new config field needs an entry here** to be settable.
+- **`Set(path, key, value)`**: parse the file (or the template) into a `yaml.Node`, `setPath` walks/creates the
+  mappings and replaces the leaf (keeping its line comment), re-encode, `spaceSections`, validate with `Load` on a
+  temp file, then atomically rename it over the original.
+- `set_test.go` covers creation from the template, each value type, and that rejected values don't modify the file.
+
+---
+
+## 7. `internal/cluster`: the managed kind cluster
+
+### `kind.go`
+
+- **`Options`** (name, kubeconfig path, node image, Cilium version, workers) with `defaults()`.
+- **`KubeconfigPath(name)`** → `~/.local/share/kubecracked/kind-<name>.kubeconfig`; **`Context(name)`** →
+  `kind-<name>`.
+- **`Up`**: tool checks, `kind create cluster --config -` (config generated by `kindConfig`) or `kind export
+  kubeconfig`, then Cilium and metrics-server with `helm upgrade --install --repo …`. Every external call passes
+  `--kubeconfig/--kube-context` explicitly, so it never depends on the user's current context.
+- **`Down`**, **`Exists`** (`kind get clusters`), **`MissingTools`**.
+
+---
+
+## 8. `internal/theme`: look and feel
+
+- **`theme.go`**: the palette (violet/indigo/lavender, green and pink for pass/fail) and reusable styles. `Difficulty(d)`
+  draws the 10-cell bar, `Bar` a progress bar, `Heat(n)` one cell of the activity heatmap.
+- **`markdown.go`**: a glamour style derived from Dracula with the accents moved to violet/indigo, and
+  `Markdown(md, width)` to render.
+
+---
+
+## 9. `internal/cli`: commands
+
+### `app.go`
+
+`App` + `newApp` (described in [architecture.md](architecture.md#startup-and-wiring)). `first(...)` implements the
+precedence "flag → env → config → default" in one line per setting.
+
+### `commands.go`
+
+`Execute()` builds the cobra tree. Patterns worth knowing:
+
+- `withChallenge(fn)` wraps commands taking `<id>`: it looks up the challenge and passes it in.
+- `signalCtx(timeout)` gives a context cancelled by Ctrl+C (and optionally by a timeout).
+- `verify --watch` loops every 5s until it passes. `verify --wait D` sets `MinTimeout`, otherwise `NoWait`.
+- `solution` requires `--yes` before completion, because it costs points.
+- `doctor` prints `Probe()` results and how many challenges need each requirement.
+- `lint` prints problems plus a count per type.
+
+### `config_cmd.go`
+
+`kc config init|path|show|edit|set`. The group has its own `PersistentPreRunE` that only loads the config (leniently),
+so it works without a cluster or DB and even with a broken config file. `cfgPath()` honours `--config`.
+
+### `cluster_cmd.go`
+
+`kc cluster up|down|status|env`. `clusterUp(app, opts)` merges flags with the `cluster:` config section and prints
+timed progress; it's also called from the root command when the cluster is missing. `confirm()` asks y/N only on a
+terminal (non-interactive means "no").
+
+### `dev.go`
+
+`kc dev test`, hidden from `--help`. It creates a **temporary workspace root and DB**, so self-tests never touch
+your real progress, then runs `SelfTest` for each target with a semaphore for parallelism. Challenges whose
+requirements are missing (or listed in `--skip`) are skipped.
+
+---
+
+## 10. `internal/tui`: the interactive app
+
+Covered in detail in [tui.md](tui.md). Two files:
+
+- **`tui.go`** (~1,200 lines): the model, `Update`, key handling, async commands, all the `view*` functions and the
+  help text.
+- **`stats.go`**: `RenderStats`, the progress dashboard. It's a plain function returning a string, so `kc stats`
+  reuses it outside the TUI.
+
+---
+
+## 11. `challenges/` and `cmd/kc`
+
+- **`challenges/embed.go`** embeds `categories.yaml` and every category directory with `//go:embed all:<dir>`.
+  `all:` includes files starting with `.` or `_` (the helm chart's `_helpers.tpl` needs it). **A new top-level
+  category directory must be added to this list**, or it won't be in the binary.
+- **`cmd/kc/main.go`** calls `cli.Execute()` and prints errors in the theme's error style.

@@ -1,0 +1,79 @@
+id: csr-001
+title: Onboard a user with a client certificate
+category: security
+resource: certificatesigningrequests
+type: imperative
+difficulty: 7
+prereqs: [role-002]
+description: |
+  Create a client certificate for a new user **`kc-dev`** (group `kc-devs`) signed by the cluster CA.
+  Work in the workspace (`~/kubecracked/workspace/csr-001`):
+
+  1. Generate a private key `kc-dev.key` and a CSR for `CN=kc-dev, O=kc-devs` (openssl).
+  2. Submit it as a `CertificateSigningRequest` named **`kc-dev`** with signer
+     `kubernetes.io/kube-apiserver-client`, usage `client auth`, and `expirationSeconds: 86400`.
+  3. **Approve** it.
+  4. Save the issued certificate to `kc-dev.crt`.
+
+  Bonus: build a kubeconfig with it and run `kubectl auth whoami`.
+hints:
+  - "`openssl genrsa -out kc-dev.key 2048` and `openssl req -new -key kc-dev.key -subj \"/CN=kc-dev/O=kc-devs\" -out kc-dev.csr`"
+  - "`spec.request` is the base64 of the CSR file (`base64 -w0 kc-dev.csr`). Approve with `kubectl certificate approve kc-dev`."
+  - "`kubectl get csr kc-dev -o jsonpath='{.status.certificate}' | base64 -d > kc-dev.crt`"
+namespace: ""
+solution:
+  script: |
+    cd "$KC_WORKSPACE"
+    openssl genrsa -out kc-dev.key 2048 2>/dev/null
+    openssl req -new -key kc-dev.key -subj "/CN=kc-dev/O=kc-devs" -out kc-dev.csr
+    kubectl apply -f - <<YAML
+    apiVersion: certificates.k8s.io/v1
+    kind: CertificateSigningRequest
+    metadata:
+      name: kc-dev
+    spec:
+      request: $(base64 -w0 kc-dev.csr)
+      signerName: kubernetes.io/kube-apiserver-client
+      expirationSeconds: 86400
+      usages: [client auth]
+    YAML
+    kubectl certificate approve kc-dev
+    for i in $(seq 30); do
+      c=$(kubectl get csr kc-dev -o jsonpath='{.status.certificate}')
+      [ -n "$c" ] && break; sleep 1
+    done
+    echo "$c" | base64 -d > kc-dev.crt
+checks:
+  - name: CSR kc-dev uses the kube-apiserver-client signer
+    resource: certificatesigningrequests
+    objName: kc-dev
+    assert:
+      - path: .spec.signerName
+        equals: kubernetes.io/kube-apiserver-client
+      - path: .spec.usages
+        contains: client auth
+  - name: The request is for CN=kc-dev, O=kc-devs
+    resource: certificatesigningrequests
+    objName: kc-dev
+    assert:
+      - path: .spec.username
+        exists: true
+  - name: CSR is Approved and a certificate was issued
+    resource: certificatesigningrequests
+    objName: kc-dev
+    timeout: 30s
+    assert:
+      - path: '.status.conditions[?(@.type=="Approved")].status'
+        equals: "True"
+      - path: .status.certificate
+        exists: true
+  - name: kc-dev.crt is the issued certificate for kc-dev
+    type: script
+    run: |
+      test -s kc-dev.crt || { echo "kc-dev.crt not found in the workspace"; exit 1; }
+      subj=$(openssl x509 -in kc-dev.crt -noout -subject 2>/dev/null) || { echo "kc-dev.crt is not a PEM certificate"; exit 1; }
+      echo "$subj" | grep -q "CN *= *kc-dev" || { echo "subject is $subj"; exit 1; }
+      echo "$subj" | grep -q "O *= *kc-devs" || { echo "missing O=kc-devs: $subj"; exit 1; }
+cleanup:
+  resources:
+    - {resource: certificatesigningrequests, name: kc-dev}

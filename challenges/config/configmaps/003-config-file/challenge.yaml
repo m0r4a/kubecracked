@@ -1,0 +1,78 @@
+id: cm-003
+title: Ship a config file with a ConfigMap
+category: config
+resource: configmaps
+type: build
+difficulty: 4
+description: |
+  Make nginx answer `/healthz` with the body `ok`, using a custom config delivered through a ConfigMap.
+
+  In `kc-cm-003`:
+
+  1. ConfigMap `nginx-conf` with a key `default.conf` containing a server block that listens on 80, returns
+     `200 ok` on `/healthz`, and serves the default page otherwise.
+  2. Pod `custom-nginx` (`nginx:1.27-alpine`) mounting that ConfigMap at `/etc/nginx/conf.d`.
+hints:
+  - "`kubectl create configmap nginx-conf --from-file=default.conf` (write the file in your workspace first)."
+  - "In nginx: `location /healthz { return 200 'ok'; }`"
+files:
+  default.conf: |
+    server {
+        listen 80;
+        # add a /healthz location here
+
+        location / {
+            root /usr/share/nginx/html;
+        }
+    }
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: nginx-conf
+    data:
+      default.conf: |
+        server {
+            listen 80;
+            location /healthz { return 200 'ok'; }
+            location / { root /usr/share/nginx/html; }
+        }
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: custom-nginx
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+      volumes:
+        - name: conf
+          configMap:
+            name: nginx-conf
+checks:
+  - name: ConfigMap nginx-conf has default.conf
+    resource: configmaps
+    objName: nginx-conf
+    assert:
+      - path: '.data.default\.conf'
+        contains: healthz
+  - name: custom-nginx mounts it at /etc/nginx/conf.d
+    resource: pods
+    objName: custom-nginx
+    assert:
+      - path: .spec.volumes[*].configMap.name
+        contains: nginx-conf
+      - path: .spec.containers[0].volumeMounts[*].mountPath
+        contains: /etc/nginx/conf.d
+  - name: /healthz answers ok
+    type: exec
+    pod: custom-nginx
+    timeout: 45s
+    command: [wget, -qO-, http://127.0.0.1/healthz]
+    output:
+      equals: ok

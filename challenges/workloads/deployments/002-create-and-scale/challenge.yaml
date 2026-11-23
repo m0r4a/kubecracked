@@ -1,0 +1,34 @@
+id: deploy-002
+title: Create and scale imperatively
+category: workloads
+resource: deployments
+type: imperative
+difficulty: 1
+description: |
+  Using only `kubectl create` and `kubectl scale` in `kc-deploy-002`:
+
+  1. Create Deployment `api` with image `nginx:1.27-alpine` and 2 replicas.
+  2. Scale it to **4** replicas.
+hints:
+  - "`kubectl create deployment --help`"
+  - "`kubectl scale deployment api --replicas=4`"
+solution:
+  script: |
+    kubectl create deployment api -n "$KC_NS" --image=nginx:1.27-alpine --replicas=2
+    kubectl scale deployment api -n "$KC_NS" --replicas=4
+checks:
+  - name: Deployment api runs nginx:1.27-alpine
+    resource: deployments
+    objName: api
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: api is scaled to 4 and all are available
+    resource: deployments
+    objName: api
+    timeout: 60s
+    assert:
+      - path: .spec.replicas
+        equals: 4
+      - path: .status.availableReplicas
+        equals: 4

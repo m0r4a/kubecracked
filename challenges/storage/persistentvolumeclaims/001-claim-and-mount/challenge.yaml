@@ -1,0 +1,75 @@
+id: pvc-001
+title: Claim storage and use it
+category: storage
+resource: persistentvolumeclaims
+type: build
+difficulty: 3
+requires: [default-storage]
+description: |
+  In `kc-pvc-001`:
+
+  1. Create PVC `data` requesting `200Mi`, `ReadWriteOnce`, using the cluster's **default** StorageClass.
+  2. Create Pod `writer` (`busybox:1.37`) that mounts it at `/data` and runs
+     `sh -c 'echo persisted > /data/hello.txt; sleep 3600'`.
+
+  Delete and recreate the Pod: the file should still be there.
+hints:
+  - "Leave `storageClassName` out to get the default class."
+  - "Some provisioners only bind once a Pod uses the claim (`WaitForFirstConsumer`)."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: data
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 200Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: writer
+    spec:
+      containers:
+        - name: writer
+          image: busybox:1.37
+          command: [sh, -c, 'echo persisted > /data/hello.txt; sleep 3600']
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+checks:
+  - name: PVC data requests 200Mi RWO
+    resource: persistentvolumeclaims
+    objName: data
+    assert:
+      - path: .spec.resources.requests.storage
+        equals: 200Mi
+      - path: .spec.accessModes
+        contains: ReadWriteOnce
+  - name: PVC data is Bound
+    resource: persistentvolumeclaims
+    objName: data
+    timeout: 90s
+    assert:
+      - path: .status.phase
+        equals: Bound
+  - name: writer mounts the claim
+    resource: pods
+    objName: writer
+    assert:
+      - path: .spec.volumes[*].persistentVolumeClaim.claimName
+        contains: data
+  - name: /data/hello.txt was written
+    type: exec
+    pod: writer
+    timeout: 60s
+    command: [cat, /data/hello.txt]
+    output:
+      equals: persisted

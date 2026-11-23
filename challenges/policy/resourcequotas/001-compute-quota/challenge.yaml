@@ -1,0 +1,58 @@
+id: quota-001
+title: Put a budget on a namespace
+category: policy
+resource: resourcequotas
+type: build
+difficulty: 3
+description: |
+  Create ResourceQuota `compute` in `kc-quota-001` limiting the namespace to:
+
+  | | value |
+  |---|---|
+  | pods | 10 |
+  | requests.cpu | 2 |
+  | requests.memory | 2Gi |
+  | limits.cpu | 4 |
+  | limits.memory | 4Gi |
+
+  Then try `kubectl run x --image=nginx` in that namespace. Why is it rejected?
+hints:
+  - "`spec.hard` holds the limits."
+  - "Once a quota covers cpu/memory, every Pod must declare those requests/limits."
+solution:
+  notes: With a compute quota in place, Pods without requests/limits are rejected. Pair quotas with a LimitRange that sets defaults.
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: compute
+    spec:
+      hard:
+        pods: "10"
+        requests.cpu: "2"
+        requests.memory: 2Gi
+        limits.cpu: "4"
+        limits.memory: 4Gi
+checks:
+  - name: pods 10
+    resource: resourcequotas
+    objName: compute
+    assert:
+      - path: .spec.hard.pods
+        equals: "10"
+  - name: requests 2 CPU / 2Gi
+    resource: resourcequotas
+    objName: compute
+    assert:
+      - path: '.spec.hard.requests\.cpu'
+        equals: "2"
+      - path: '.spec.hard.requests\.memory'
+        equals: 2Gi
+  - name: limits 4 CPU / 4Gi
+    resource: resourcequotas
+    objName: compute
+    assert:
+      - path: '.spec.hard.limits\.cpu'
+        equals: "4"
+      - path: '.spec.hard.limits\.memory'
+        equals: 4Gi

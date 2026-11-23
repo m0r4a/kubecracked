@@ -1,0 +1,44 @@
+id: ds-003
+title: The DaemonSet that runs nowhere
+category: workloads
+resource: daemonsets
+type: troubleshoot
+difficulty: 3
+description: |
+  DaemonSet `monitor` in `kc-ds-003` reports `DESIRED 0`. There are no errors and no Pods.
+
+  Find out why and fix it so it runs on every **Linux worker** node it can be scheduled on (at least one).
+hints:
+  - "Compare the DaemonSet's Pod template with the labels on your nodes: `kubectl get nodes --show-labels`."
+  - "Every node carries `kubernetes.io/os=linux`."
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: monitor
+    spec:
+      selector:
+        matchLabels: {app: monitor}
+      template:
+        metadata:
+          labels: {app: monitor}
+        spec:
+          nodeSelector:
+            disk: nvme-ultra
+          containers:
+            - name: agent
+              image: busybox:1.37
+              command: [sleep, "86400"]
+solution:
+  script: |
+    kubectl patch ds monitor -n "$KC_NS" --type=json -p='[{"op":"replace","path":"/spec/template/spec/nodeSelector","value":{"kubernetes.io/os":"linux"}}]'
+checks:
+  - name: monitor is scheduled somewhere and fully ready
+    type: script
+    timeout: 90s
+    run: |
+      desired=$(kubectl get ds monitor -n "$KC_NS" -o jsonpath='{.status.desiredNumberScheduled}')
+      ready=$(kubectl get ds monitor -n "$KC_NS" -o jsonpath='{.status.numberReady}')
+      [ "${desired:-0}" -ge 1 ] || { echo "desired is still ${desired:-0}"; exit 1; }
+      [ "$desired" = "$ready" ] || { echo "ready $ready of $desired"; exit 1; }

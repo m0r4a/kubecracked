@@ -1,0 +1,63 @@
+id: cm-005
+title: CreateContainerConfigError
+category: config
+resource: configmaps
+type: troubleshoot
+difficulty: 3
+description: |
+  Pod `api` in `kc-cm-005` is stuck and never starts its container.
+
+  Get it running **without modifying the Pod**. Its definition is correct; something it depends on isn't.
+  The value it expects for the API URL is `https://api.kubecracked.dev`.
+hints:
+  - "`kubectl get pod api` shows the status; `kubectl describe pod api` tells you exactly what's missing."
+  - "Compare the ConfigMap the Pod references with the ones that exist (`kubectl get cm`)."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: api-setting
+    data:
+      url: https://api.kubecracked.dev
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: api
+    spec:
+      containers:
+        - name: api
+          image: busybox:1.37
+          command: [sh, -c, 'echo "using $API_URL"; sleep 3600']
+          env:
+            - name: API_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: api-settings
+                  key: url
+solution:
+  script: |
+    kubectl create configmap api-settings -n "$KC_NS" --from-literal=url=https://api.kubecracked.dev
+checks:
+  - name: Pod api still references ConfigMap api-settings
+    resource: pods
+    objName: api
+    assert:
+      - path: .spec.containers[0].env[0].valueFrom.configMapKeyRef.name
+        equals: api-settings
+  - name: Pod api is Running
+    resource: pods
+    objName: api
+    timeout: 60s
+    assert:
+      - path: .status.phase
+        equals: Running
+      - path: .status.containerStatuses[0].ready
+        equals: true
+  - name: API_URL is correct inside the container
+    type: exec
+    pod: api
+    command: [printenv, API_URL]
+    output:
+      equals: https://api.kubecracked.dev

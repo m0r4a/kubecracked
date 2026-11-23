@@ -1,0 +1,43 @@
+id: cep-001
+title: What's my security identity?
+category: cilium
+resource: ciliumendpoints
+type: troubleshoot
+difficulty: 3
+requires: [cilium]
+description: |
+  Cilium gives every set of labels a numeric **security identity** and tracks each Pod in a `CiliumEndpoint`.
+
+  Find the security identity **ID** of Pod `payments` in `kc-cep-001` and write it into `answer.txt`.
+  Then look up the same identity with `kubectl get ciliumidentities` and check which labels it represents.
+hints:
+  - "`kubectl get ciliumendpoints -n kc-cep-001`"
+  - "`.status.identity.id`"
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: payments
+      labels: {app: payments, tier: backend}
+    spec:
+      containers:
+        - {name: web, image: nginx:1.27-alpine}
+  waitFor: [pod/payments]
+solution:
+  script: |
+    for i in $(seq 30); do
+      id=$(kubectl get cep payments -n "$KC_NS" -o jsonpath='{.status.identity.id}' 2>/dev/null) && [ -n "$id" ] && break
+      sleep 1
+    done
+    echo "$id" > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt has the identity ID
+    type: answer
+    path: answer.txt
+    fromResource:
+      resource: ciliumendpoints
+      objName: payments
+      path: .status.identity.id

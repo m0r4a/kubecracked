@@ -1,0 +1,61 @@
+id: role-001
+title: Read-only access to Pods
+category: security
+resource: roles
+type: rbac
+difficulty: 3
+description: |
+  In `kc-role-001`, ServiceAccount `viewer` exists. Give it permission to **get, list and watch Pods**
+  in this namespace, and nothing else:
+
+  - Role `pod-reader`
+  - RoleBinding `viewer-reads-pods`
+
+  Test with `kubectl auth can-i list pods -n kc-role-001 --as=system:serviceaccount:kc-role-001:viewer`.
+hints:
+  - "Pods are in the core API group: `apiGroups: [\"\"]`."
+  - "A RoleBinding's `subjects` entry for a ServiceAccount needs `kind`, `name` and `namespace`."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: viewer
+solution:
+  script: |
+    kubectl create role pod-reader -n "$KC_NS" --verb=get,list,watch --resource=pods
+    kubectl create rolebinding viewer-reads-pods -n "$KC_NS" --role=pod-reader --serviceaccount="$KC_NS:viewer"
+checks:
+  - name: Role pod-reader exists
+    resource: roles
+    objName: pod-reader
+  - name: RoleBinding viewer-reads-pods uses pod-reader
+    resource: rolebindings
+    objName: viewer-reads-pods
+    assert:
+      - path: .roleRef.name
+        equals: pod-reader
+  - name: viewer can list pods
+    type: can-i
+    as: system:serviceaccount:kc-role-001:viewer
+    verb: list
+    resource: pods
+    expect: true
+  - name: viewer can watch pods
+    type: can-i
+    as: system:serviceaccount:kc-role-001:viewer
+    verb: watch
+    resource: pods
+    expect: true
+  - name: viewer cannot delete pods
+    type: can-i
+    as: system:serviceaccount:kc-role-001:viewer
+    verb: delete
+    resource: pods
+    expect: false
+  - name: viewer cannot read secrets
+    type: can-i
+    as: system:serviceaccount:kc-role-001:viewer
+    verb: get
+    resource: secrets
+    expect: false

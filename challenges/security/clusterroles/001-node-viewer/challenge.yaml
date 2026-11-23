@@ -1,0 +1,55 @@
+id: crole-001
+title: Cluster-wide read access to nodes
+category: security
+resource: clusterroles
+type: rbac
+difficulty: 4
+prereqs: [role-001]
+description: |
+  Nodes are cluster-scoped, so a Role can't grant access to them.
+
+  ServiceAccount `monitoring` lives in `kc-crole-001`. Create:
+
+  - ClusterRole `kc-node-viewer`: get, list, watch **nodes**
+  - ClusterRoleBinding `kc-node-viewer` binding it to that ServiceAccount
+
+  Both are cluster-scoped: they survive deleting the namespace, so clean them up afterwards.
+hints:
+  - "`kubectl create clusterrole ... --verb=get,list,watch --resource=nodes`"
+  - "`kubectl create clusterrolebinding ... --serviceaccount=NAMESPACE:NAME`"
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: monitoring
+solution:
+  script: |
+    kubectl create clusterrole kc-node-viewer --verb=get,list,watch --resource=nodes
+    kubectl create clusterrolebinding kc-node-viewer --clusterrole=kc-node-viewer --serviceaccount="$KC_NS:monitoring"
+checks:
+  - name: monitoring can list nodes
+    type: can-i
+    as: system:serviceaccount:kc-crole-001:monitoring
+    verb: list
+    resource: nodes
+    namespace: ""
+    expect: true
+  - name: monitoring cannot delete nodes
+    type: can-i
+    as: system:serviceaccount:kc-crole-001:monitoring
+    verb: delete
+    resource: nodes
+    namespace: ""
+    expect: false
+  - name: monitoring cannot list secrets cluster-wide
+    type: can-i
+    as: system:serviceaccount:kc-crole-001:monitoring
+    verb: list
+    resource: secrets
+    namespace: ""
+    expect: false
+cleanup:
+  resources:
+    - {resource: clusterrolebindings, name: kc-node-viewer}
+    - {resource: clusterroles, name: kc-node-viewer}

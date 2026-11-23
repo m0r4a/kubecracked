@@ -1,0 +1,30 @@
+id: cleanup-002
+title: Delete by label selector
+category: cluster
+resource: pods
+type: cleanup
+difficulty: 2
+description: |
+  `kc-cleanup-002` has 8 Pods. The ones labeled `temporary=true` were for a test and must go; the rest are real.
+
+  Delete **only** the temporary ones, with a **single** command using a label selector.
+hints:
+  - "`kubectl get pods --show-labels` or `-l temporary=true`"
+  - "`kubectl delete pods -l ...`"
+setup:
+  script: |
+    for i in 1 2 3 4 5; do kubectl run tmp-$i -n "$KC_NS" --image=busybox:1.37 --labels=temporary=true,app=load-test -- sleep 86400 >/dev/null; done
+    for n in api worker cache; do kubectl run $n -n "$KC_NS" --image=busybox:1.37 --labels=app=$n -- sleep 86400 >/dev/null; done
+solution:
+  script: |
+    kubectl delete pods -n "$KC_NS" -l temporary=true --wait=true
+checks:
+  - name: No temporary Pods remain
+    resource: pods
+    selector: temporary=true
+    timeout: 30s
+    count: {equals: 0}
+  - name: api, worker and cache are untouched
+    resource: pods
+    selector: app in (api,worker,cache)
+    count: {equals: 3}

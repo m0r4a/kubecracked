@@ -1,0 +1,48 @@
+id: role-002
+title: RBAC for a human user
+category: security
+resource: rolebindings
+type: rbac
+difficulty: 3
+prereqs: [role-001]
+description: |
+  User `jane` (authenticated by your cluster's certificates or SSO) needs to manage **Deployments** in
+  `kc-role-002`: get, list, create, update, patch and delete. Nothing else, nowhere else.
+
+  Do it with `kubectl create role` and `kubectl create rolebinding` (names `deployer` / `jane-deployer`).
+hints:
+  - "Deployments are in the `apps` group: `--resource=deployments.apps` (or `deployments`)."
+  - "Bind with `--user=jane`."
+solution:
+  script: |
+    kubectl create role deployer -n "$KC_NS" --verb=get,list,create,update,patch,delete --resource=deployments.apps
+    kubectl create rolebinding jane-deployer -n "$KC_NS" --role=deployer --user=jane
+checks:
+  - name: jane can create deployments
+    type: can-i
+    as: jane
+    verb: create
+    group: apps
+    resource: deployments
+    expect: true
+  - name: jane can delete deployments
+    type: can-i
+    as: jane
+    verb: delete
+    group: apps
+    resource: deployments
+    expect: true
+  - name: jane cannot touch pods directly
+    type: can-i
+    as: jane
+    verb: delete
+    resource: pods
+    expect: false
+  - name: jane has nothing in the default namespace
+    type: can-i
+    as: jane
+    verb: list
+    group: apps
+    resource: deployments
+    namespace: default
+    expect: false

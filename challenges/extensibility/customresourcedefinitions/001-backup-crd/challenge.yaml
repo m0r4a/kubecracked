@@ -1,0 +1,108 @@
+id: crd-001
+title: Teach Kubernetes a new resource
+category: extensibility
+resource: customresourcedefinitions
+type: build
+difficulty: 5
+description: |
+  Create a CustomResourceDefinition for **`backups.kubecracked.dev`**:
+
+  - group `kubecracked.dev`, version `v1` (served and stored), kind `Backup`, plural `backups`, short name `bk`
+  - **namespaced**
+  - schema: `spec.schedule` (string, required) and `spec.retentionDays` (integer, 1 to 90)
+
+  Then create a `Backup` named `nightly` in `kc-crd-001` with schedule `0 2 * * *` and retentionDays `14`, and try
+  `kubectl get bk -n kc-crd-001`.
+
+  CRDs are cluster-scoped: delete it when you're done (that also deletes every Backup!).
+hints:
+  - "`apiVersion: apiextensions.k8s.io/v1`; the name must be `<plural>.<group>`."
+  - "`versions[].schema.openAPIV3Schema` with `type: object`, `properties`, `required`, `minimum`, `maximum`."
+solution:
+  manifests: |
+    apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: backups.kubecracked.dev
+    spec:
+      group: kubecracked.dev
+      scope: Namespaced
+      names:
+        kind: Backup
+        plural: backups
+        singular: backup
+        shortNames: [bk]
+      versions:
+        - name: v1
+          served: true
+          storage: true
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  required: [schedule]
+                  properties:
+                    schedule: {type: string}
+                    retentionDays: {type: integer, minimum: 1, maximum: 90}
+  script: |
+    kubectl wait --for=condition=Established crd/backups.kubecracked.dev --timeout=60s
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: kubecracked.dev/v1
+    kind: Backup
+    metadata:
+      name: nightly
+    spec:
+      schedule: "0 2 * * *"
+      retentionDays: 14
+    YAML
+checks:
+  - name: CRD backups.kubecracked.dev is established and namespaced
+    resource: customresourcedefinitions
+    objName: backups.kubecracked.dev
+    namespace: ""
+    assert:
+      - path: .spec.scope
+        equals: Namespaced
+      - path: '.status.conditions[?(@.type=="Established")].status'
+        equals: "True"
+  - name: Kind Backup with short name bk
+    resource: customresourcedefinitions
+    objName: backups.kubecracked.dev
+    namespace: ""
+    assert:
+      - path: .spec.names.kind
+        equals: Backup
+      - path: .spec.names.shortNames
+        contains: bk
+  - name: schedule is required, retentionDays is 1..90
+    resource: customresourcedefinitions
+    objName: backups.kubecracked.dev
+    namespace: ""
+    assert:
+      - path: '.spec.versions[?(@.name=="v1")].schema.openAPIV3Schema.properties.spec.required'
+        contains: schedule
+      - path: '.spec.versions[?(@.name=="v1")].schema.openAPIV3Schema.properties.spec.properties.retentionDays.maximum'
+        equals: 90
+  - name: The schema rejects retentionDays 365
+    type: script
+    run: |
+      if kubectl apply -n "$KC_NS" --dry-run=server -f - >/dev/null 2>&1 <<YAML
+      apiVersion: kubecracked.dev/v1
+      kind: Backup
+      metadata: {name: kc-probe}
+      spec: {schedule: "* * * * *", retentionDays: 365}
+      YAML
+      then echo "retentionDays: 365 was accepted"; exit 1; fi
+  - name: Backup nightly exists
+    resource: backups.kubecracked.dev
+    objName: nightly
+    assert:
+      - path: .spec.schedule
+        equals: 0 2 * * *
+      - path: .spec.retentionDays
+        equals: 14
+cleanup:
+  resources:
+    - {resource: customresourcedefinitions, name: backups.kubecracked.dev}

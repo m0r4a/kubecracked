@@ -1,0 +1,61 @@
+id: deploy-006
+title: Zero-downtime rollout strategy
+category: workloads
+resource: deployments
+type: build
+difficulty: 3
+description: |
+  Create Deployment `careful` in `kc-deploy-006` (4 replicas, `nginx:1.27-alpine`, label `app=careful`) tuned for zero downtime:
+
+  - `RollingUpdate` with **maxSurge 1** and **maxUnavailable 0**
+  - a new Pod only counts as available after being ready for **5 seconds**
+  - keep only **3** old ReplicaSets around
+hints:
+  - "`spec.strategy.rollingUpdate.{maxSurge,maxUnavailable}`"
+  - "`spec.minReadySeconds` and `spec.revisionHistoryLimit`"
+solution:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: careful
+    spec:
+      replicas: 4
+      minReadySeconds: 5
+      revisionHistoryLimit: 3
+      strategy:
+        type: RollingUpdate
+        rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+      selector:
+        matchLabels: {app: careful}
+      template:
+        metadata:
+          labels: {app: careful}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+checks:
+  - name: maxSurge 1 / maxUnavailable 0
+    resource: deployments
+    objName: careful
+    assert:
+      - path: .spec.strategy.rollingUpdate.maxSurge
+        equals: 1
+      - path: .spec.strategy.rollingUpdate.maxUnavailable
+        equals: 0
+  - name: minReadySeconds 5, revisionHistoryLimit 3
+    resource: deployments
+    objName: careful
+    assert:
+      - path: .spec.minReadySeconds
+        equals: 5
+      - path: .spec.revisionHistoryLimit
+        equals: 3
+  - name: 4 replicas available
+    resource: deployments
+    objName: careful
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 4

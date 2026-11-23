@@ -1,0 +1,38 @@
+id: pods-010
+title: Why does it keep crashing?
+category: workloads
+resource: pods
+type: troubleshoot
+difficulty: 3
+description: |
+  Pod `cruncher` in `kc-pods-010` is in **CrashLoopBackOff**.
+
+  Find the **exit code** of its last terminated run and write just the number into `answer.txt` in the workspace.
+
+  Useful: `kubectl describe`, `kubectl logs --previous`, `kubectl get pod -o jsonpath=...`.
+hints:
+  - "Look under `Last State: Terminated` in `kubectl describe pod`."
+  - "`.status.containerStatuses[0].lastState.terminated.exitCode`"
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: cruncher
+    spec:
+      containers:
+        - name: cruncher
+          image: busybox:1.37
+          command: [sh, -c, 'echo "crunching numbers..."; sleep 2; echo "out of coffee" >&2; exit 42']
+solution:
+  script: |
+    kubectl wait pod/cruncher -n "$KC_NS" --for=jsonpath='{.status.containerStatuses[0].lastState.terminated.exitCode}'=42 --timeout=90s
+    echo 42 > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt holds the exit code
+    type: answer
+    path: answer.txt
+    assert:
+      - equals: "42"

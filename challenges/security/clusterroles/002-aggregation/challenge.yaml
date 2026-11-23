@@ -1,0 +1,80 @@
+id: crole-002
+title: Aggregated ClusterRoles
+category: security
+resource: clusterroles
+type: rbac
+difficulty: 7
+prereqs: [crole-001]
+description: |
+  Built-in roles like `view` and `edit` are **aggregated**: other ClusterRoles inject rules into them via labels.
+
+  Build your own:
+
+  1. ClusterRole `kc-monitoring`: an *aggregated* role that collects rules from every ClusterRole labeled
+     `kubecracked.dev/aggregate-to-monitoring: "true"` (it has no rules of its own).
+  2. ClusterRole `kc-monitoring-pods`, carrying that label, granting get/list/watch on **pods**.
+  3. ClusterRole `kc-monitoring-svc`, carrying that label, granting get/list/watch on **services**.
+
+  Then look at `kubectl get clusterrole kc-monitoring -o yaml`: the controller filled in the rules.
+hints:
+  - "`aggregationRule.clusterRoleSelectors[].matchLabels`"
+  - "Leave `rules` of the aggregated role empty; the controller manages it."
+solution:
+  manifests: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: kc-monitoring
+    aggregationRule:
+      clusterRoleSelectors:
+        - matchLabels:
+            kubecracked.dev/aggregate-to-monitoring: "true"
+    rules: []
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: kc-monitoring-pods
+      labels:
+        kubecracked.dev/aggregate-to-monitoring: "true"
+    rules:
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list, watch]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: kc-monitoring-svc
+      labels:
+        kubecracked.dev/aggregate-to-monitoring: "true"
+    rules:
+      - apiGroups: [""]
+        resources: [services]
+        verbs: [get, list, watch]
+checks:
+  - name: kc-monitoring aggregates by label
+    resource: clusterroles
+    objName: kc-monitoring
+    assert:
+      - path: '.aggregationRule.clusterRoleSelectors[*].matchLabels.kubecracked\.dev/aggregate-to-monitoring'
+        equals: "true"
+  - name: kc-monitoring now contains rules for pods and services
+    resource: clusterroles
+    objName: kc-monitoring
+    timeout: 20s
+    assert:
+      - path: .rules[*].resources[*]
+        contains: pods
+      - path: .rules[*].resources[*]
+        contains: services
+  - name: The source roles are labeled
+    resource: clusterroles
+    selector: kubecracked.dev/aggregate-to-monitoring=true
+    count:
+      gte: 2
+cleanup:
+  resources:
+    - {resource: clusterroles, name: kc-monitoring}
+    - {resource: clusterroles, name: kc-monitoring-pods}
+    - {resource: clusterroles, name: kc-monitoring-svc}

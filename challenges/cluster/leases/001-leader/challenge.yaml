@@ -1,0 +1,32 @@
+id: lease-001
+title: Who's the leader?
+category: cluster
+resource: leases
+type: troubleshoot
+difficulty: 3
+namespace: ""
+description: |
+  Control-plane components with several replicas use **Leases** (`coordination.k8s.io`) for leader election, and
+  every node renews a Lease in `kube-node-lease` as its heartbeat.
+
+  Find the current **holder identity** of the `kube-scheduler` Lease in `kube-system` and write it into
+  `answer.txt` (in `~/kubecracked/workspace/lease-001`).
+
+  > Managed clusters (EKS, GKE, AKS) may hide control-plane Leases.
+hints:
+  - "`kubectl get leases -n kube-system`"
+  - "`.spec.holderIdentity`"
+files:
+  answer.txt: ""
+solution:
+  script: |
+    kubectl get lease kube-scheduler -n kube-system -o jsonpath='{.spec.holderIdentity}' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt names the scheduler leader
+    type: answer
+    path: answer.txt
+    fromResource:
+      resource: leases
+      objName: kube-scheduler
+      namespace: kube-system
+      path: .spec.holderIdentity

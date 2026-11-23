@@ -1,0 +1,67 @@
+id: pdb-002
+title: Evictions and unhealthy Pods
+category: policy
+resource: poddisruptionbudgets
+type: build
+difficulty: 4
+prereqs: [pdb-001]
+description: |
+  For StatefulSet-like workloads you often reason in "how many can be down" instead of "how many must be up".
+
+  In `kc-pdb-002` create PDB `queue-pdb` for Pods `app=queue` that:
+
+  - allows at most **1** Pod to be unavailable at a time
+  - always lets crash-looping (not Ready) Pods be evicted, so they don't block drains
+hints:
+  - "`maxUnavailable` instead of `minAvailable` (you can't set both)."
+  - "`unhealthyPodEvictionPolicy: AlwaysAllow`"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: queue
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: queue}
+      template:
+        metadata:
+          labels: {app: queue}
+        spec:
+          containers:
+            - name: q
+              image: busybox:1.37
+              command: [sleep, "86400"]
+solution:
+  manifests: |
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: queue-pdb
+    spec:
+      maxUnavailable: 1
+      unhealthyPodEvictionPolicy: AlwaysAllow
+      selector:
+        matchLabels: {app: queue}
+checks:
+  - name: maxUnavailable 1
+    resource: poddisruptionbudgets
+    objName: queue-pdb
+    assert:
+      - path: .spec.maxUnavailable
+        equals: 1
+      - path: .spec.minAvailable
+        exists: false
+  - name: Unhealthy Pods can always be evicted
+    resource: poddisruptionbudgets
+    objName: queue-pdb
+    assert:
+      - path: .spec.unhealthyPodEvictionPolicy
+        equals: AlwaysAllow
+  - name: Selects app=queue
+    resource: poddisruptionbudgets
+    objName: queue-pdb
+    assert:
+      - path: .spec.selector.matchLabels.app
+        equals: queue

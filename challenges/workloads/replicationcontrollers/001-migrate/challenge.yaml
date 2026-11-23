@@ -1,0 +1,61 @@
+id: rc-001
+title: Retire a ReplicationController
+category: workloads
+resource: replicationcontrollers
+type: fix
+difficulty: 3
+description: |
+  `legacy-web` in `kc-rc-001` is still a **ReplicationController**, the ancestor of ReplicaSets.
+
+  Migrate it:
+
+  1. Create a Deployment `legacy-web` with the same image, labels (`app=legacy-web`) and replica count.
+  2. Remove the ReplicationController.
+
+  At the end only the Deployment's Pods should exist, all available.
+hints:
+  - "`kubectl get rc legacy-web -o yaml` gives you the template to reuse."
+  - "If you orphan the RC's Pods, the new ReplicaSet may adopt them. Think about whether that's what you want."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ReplicationController
+    metadata:
+      name: legacy-web
+    spec:
+      replicas: 2
+      selector:
+        app: legacy-web
+      template:
+        metadata:
+          labels:
+            app: legacy-web
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+solution:
+  script: |
+    kubectl create deployment legacy-web -n "$KC_NS" --image=nginx:1.27-alpine --replicas=2 --dry-run=client -o yaml \
+      | sed 's/app: legacy-web/app: legacy-web/' | kubectl apply -f -
+    kubectl delete rc legacy-web -n "$KC_NS"
+checks:
+  - name: The ReplicationController is gone
+    resource: replicationcontrollers
+    objName: legacy-web
+    absent: true
+  - name: Deployment legacy-web runs 2 replicas of nginx:1.27-alpine
+    resource: deployments
+    objName: legacy-web
+    timeout: 60s
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+      - path: .status.availableReplicas
+        equals: 2
+  - name: Only 2 app=legacy-web Pods remain
+    resource: pods
+    selector: app=legacy-web
+    timeout: 60s
+    count:
+      equals: 2

@@ -1,0 +1,53 @@
+id: helm-003
+title: helm rollback
+category: helm
+resource: releases
+type: rollback
+difficulty: 3
+requires: [helm]
+prereqs: [helm-001]
+description: |
+  Release `api` in `kc-helm-003` was just upgraded to an image tag that doesn't exist. Pods are stuck in
+  `ImagePullBackOff`.
+
+  Use Helm to roll back to the **last working revision**. Inspect `helm history api` first.
+hints:
+  - "`helm history api -n kc-helm-003`"
+  - "`helm rollback api <revision>`"
+setup:
+  script: |
+    helm install api ./kc-web -n "$KC_NS" --wait
+    helm upgrade api ./kc-web -n "$KC_NS" --set image.tag=9.99-nope
+solution:
+  script: |
+    helm rollback api 1 -n "$KC_NS" --wait
+checks:
+  - name: History has a rollback as revision 3
+    type: helm
+    release: api
+    query: history
+    assert:
+      - path: '.items[-1:].revision'
+        equals: 3
+      - path: '.items[-1:].description'
+        matches: (?i)rollback
+  - name: Release is deployed
+    type: helm
+    release: api
+    assert:
+      - path: .info.status
+        equals: deployed
+  - name: Pods run the chart's default image again
+    resource: deployments
+    objName: api-kc-web
+    timeout: 90s
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+      - path: .status.availableReplicas
+        equals: 1
+      - path: .status.unavailableReplicas
+        exists: false
+cleanup:
+  helm:
+    - release: api

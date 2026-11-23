@@ -1,0 +1,52 @@
+id: sa-001
+title: A ServiceAccount without a token
+category: security
+resource: serviceaccounts
+type: build
+difficulty: 2
+description: |
+  Most workloads never talk to the Kubernetes API, so they shouldn't carry an API token.
+
+  In `kc-sa-001`:
+
+  1. Create ServiceAccount `builder`.
+  2. Create Pod `builder-pod` (`busybox:1.37`, `sleep 3600`) running as `builder`, with the API token **not mounted**.
+
+  Verify: `/var/run/secrets/kubernetes.io/serviceaccount` should not exist in the container.
+hints:
+  - "`spec.serviceAccountName` on the Pod."
+  - "`automountServiceAccountToken: false` works on the Pod (or on the ServiceAccount)."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: builder
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: builder-pod
+    spec:
+      serviceAccountName: builder
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sleep, "3600"]
+checks:
+  - name: ServiceAccount builder exists
+    resource: serviceaccounts
+    objName: builder
+  - name: builder-pod runs as builder
+    resource: pods
+    objName: builder-pod
+    assert:
+      - path: .spec.serviceAccountName
+        equals: builder
+  - name: No token inside the container
+    type: exec
+    pod: builder-pod
+    timeout: 45s
+    fail: true
+    command: [ls, /var/run/secrets/kubernetes.io/serviceaccount/token]

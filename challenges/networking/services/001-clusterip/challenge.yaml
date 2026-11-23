@@ -1,0 +1,71 @@
+id: svc-001
+title: A stable address for your Pods
+category: networking
+resource: services
+type: build
+difficulty: 2
+description: |
+  Deployment `web` (Pods labeled `app=web`, nginx on port 80) and a Pod `client` are running in `kc-svc-001`.
+
+  Create a **ClusterIP** Service named `web` on port `80` so that, from `client`,
+  `wget -qO- http://web` returns the nginx welcome page.
+hints:
+  - "The Service's `selector` must match the Pod labels."
+  - "Test it: `kubectl exec -n kc-svc-001 client -- wget -qO- http://web`"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - containerPort: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+          targetPort: 80
+checks:
+  - name: Service web is ClusterIP on port 80
+    resource: services
+    objName: web
+    assert:
+      - path: .spec.type
+        equals: ClusterIP
+      - path: .spec.ports[0].port
+        equals: 80
+  - name: client reaches http://web
+    type: exec
+    pod: client
+    timeout: 45s
+    command: [wget, -qO-, -T, "3", http://web]
+    output:
+      contains: Welcome to nginx

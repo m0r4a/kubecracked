@@ -1,0 +1,70 @@
+id: hpa-001
+title: Autoscale on CPU
+category: autoscaling
+resource: horizontalpodautoscalers
+type: imperative
+difficulty: 3
+requires: [metrics]
+description: |
+  Deployment `web` in `kc-hpa-001` declares CPU requests. Autoscale it with **`kubectl autoscale`**:
+
+  - target average CPU utilization **50%**
+  - between **2** and **6** replicas
+
+  Watch `kubectl get hpa -w`. The HPA should immediately scale `web` up to the minimum.
+hints:
+  - "`kubectl autoscale deployment web --cpu=50% --min=2 --max=6` (older kubectl: `--cpu-percent=50`)."
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 50m, memory: 32Mi}
+                limits: {cpu: 200m, memory: 64Mi}
+solution:
+  script: |
+    kubectl autoscale deployment web -n "$KC_NS" --cpu=50% --min=2 --max=6 2>/dev/null \
+      || kubectl autoscale deployment web -n "$KC_NS" --cpu-percent=50 --min=2 --max=6
+checks:
+  - name: HPA web targets Deployment web
+    resource: horizontalpodautoscalers
+    objName: web
+    assert:
+      - path: .spec.scaleTargetRef.kind
+        equals: Deployment
+      - path: .spec.scaleTargetRef.name
+        equals: web
+  - name: Between 2 and 6 replicas
+    resource: horizontalpodautoscalers
+    objName: web
+    assert:
+      - path: .spec.minReplicas
+        equals: 2
+      - path: .spec.maxReplicas
+        equals: 6
+  - name: Targets 50% average CPU
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: web
+    assert:
+      - path: '.spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization'
+        equals: 50
+  - name: web was scaled to at least 2
+    resource: deployments
+    objName: web
+    timeout: 60s
+    assert:
+      - path: .status.availableReplicas
+        gte: 2

@@ -1,0 +1,78 @@
+id: vap-002
+title: Ban the :latest tag
+category: policy
+resource: validatingadmissionpolicies
+type: build
+difficulty: 8
+prereqs: [vap-001]
+description: |
+  Images without a tag or with `:latest` make rollouts unreproducible. In namespaces labeled
+  `kubecracked.dev/strict-images: "true"`, reject Pods where **any container** uses an image that:
+
+  - ends with `:latest`, or
+  - has no tag at all (e.g. `nginx`)
+
+  Create ValidatingAdmissionPolicy `kc-no-latest` and binding `kc-no-latest` (Deny). Label `kc-vap-002` accordingly.
+
+  `nginx:1.27-alpine` must be allowed; `nginx` and `nginx:latest` must be denied.
+hints:
+  - "CEL macros: `object.spec.containers.all(c, ...)`."
+  - "A tag is whatever follows the last `:` after the last `/`. A simpler rule: `c.image.contains(':') && !c.image.endsWith(':latest')` (good enough here)."
+  - "Bind with `matchResources.namespaceSelector.matchLabels`."
+solution:
+  manifests: |
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: kc-no-latest
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+          - apiGroups: [""]
+            apiVersions: [v1]
+            operations: [CREATE, UPDATE]
+            resources: [pods]
+      validations:
+        - expression: >-
+            object.spec.containers.all(c, c.image.contains(':') && !c.image.endsWith(':latest'))
+          message: images must be pinned to a tag other than latest
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: kc-no-latest
+    spec:
+      policyName: kc-no-latest
+      validationActions: [Deny]
+      matchResources:
+        namespaceSelector:
+          matchLabels:
+            kubecracked.dev/strict-images: "true"
+  script: |
+    kubectl label namespace "$KC_NS" kubecracked.dev/strict-images=true --overwrite
+checks:
+  - name: kc-vap-002 is labeled strict
+    resource: namespaces
+    objName: kc-vap-002
+    namespace: ""
+    assert:
+      - path: '.metadata.labels.kubecracked\.dev/strict-images'
+        equals: "true"
+  - name: nginx:latest is rejected
+    type: script
+    timeout: 20s
+    run: |
+      ! kubectl run p1 -n "$KC_NS" --image=nginx:latest --dry-run=server >/dev/null 2>&1 || { echo "nginx:latest was accepted"; exit 1; }
+  - name: untagged nginx is rejected
+    type: script
+    run: |
+      ! kubectl run p2 -n "$KC_NS" --image=nginx --dry-run=server >/dev/null 2>&1 || { echo "untagged nginx was accepted"; exit 1; }
+  - name: nginx:1.27-alpine is accepted
+    type: script
+    run: |
+      kubectl run p3 -n "$KC_NS" --image=nginx:1.27-alpine --dry-run=server >/dev/null
+cleanup:
+  resources:
+    - {resource: validatingadmissionpolicybindings, name: kc-no-latest}
+    - {resource: validatingadmissionpolicies, name: kc-no-latest}

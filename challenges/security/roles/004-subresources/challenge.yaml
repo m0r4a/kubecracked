@@ -1,0 +1,87 @@
+id: role-004
+title: Logs and exec, but no deleting
+category: security
+resource: roles
+type: rbac
+difficulty: 5
+prereqs: [role-001]
+description: |
+  ServiceAccount `debugger` in `kc-role-004` is for on-call engineers. Create Role `debug` and RoleBinding
+  `debugger-debug` so that `debugger` can:
+
+  - get and list Pods
+  - read Pod **logs**
+  - **exec** into Pods
+
+  but cannot delete Pods or read Secrets.
+hints:
+  - "Logs and exec are subresources: `pods/log` and `pods/exec`."
+  - "`kubectl exec` uses the `create` verb on `pods/exec` (plus `get` for the websocket upgrade in newer clients)."
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: debugger
+solution:
+  manifests: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: debug
+    rules:
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list]
+      - apiGroups: [""]
+        resources: [pods/log]
+        verbs: [get]
+      - apiGroups: [""]
+        resources: [pods/exec]
+        verbs: [create, get]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: debugger-debug
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: debug
+    subjects:
+      - kind: ServiceAccount
+        name: debugger
+        namespace: kc-role-004
+checks:
+  - name: debugger can read pod logs
+    type: can-i
+    as: system:serviceaccount:kc-role-004:debugger
+    verb: get
+    resource: pods
+    subresource: log
+    expect: true
+  - name: debugger can exec into pods
+    type: can-i
+    as: system:serviceaccount:kc-role-004:debugger
+    verb: create
+    resource: pods
+    subresource: exec
+    expect: true
+  - name: debugger can list pods
+    type: can-i
+    as: system:serviceaccount:kc-role-004:debugger
+    verb: list
+    resource: pods
+    expect: true
+  - name: debugger cannot delete pods
+    type: can-i
+    as: system:serviceaccount:kc-role-004:debugger
+    verb: delete
+    resource: pods
+    expect: false
+  - name: debugger cannot read secrets
+    type: can-i
+    as: system:serviceaccount:kc-role-004:debugger
+    verb: get
+    resource: secrets
+    expect: false

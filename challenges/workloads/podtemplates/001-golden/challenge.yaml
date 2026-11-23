@@ -1,0 +1,47 @@
+id: podtemplate-001
+title: A standalone PodTemplate
+category: workloads
+resource: podtemplates
+type: build
+difficulty: 2
+description: |
+  `PodTemplate` is a little-known core resource: a stored Pod template that tools can stamp out.
+
+  Create PodTemplate `golden` in `kc-podtemplate-001` with:
+
+  - template label `app=golden`
+  - one container `app` running `nginx:1.27-alpine` with a memory limit of `128Mi`
+
+  Look at `kubectl explain podtemplate` while you're at it.
+hints:
+  - "The structure is `apiVersion: v1`, `kind: PodTemplate`, then `template:` (metadata + spec) at the top level, with no `spec:` wrapper."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: PodTemplate
+    metadata:
+      name: golden
+    template:
+      metadata:
+        labels: {app: golden}
+      spec:
+        containers:
+          - name: app
+            image: nginx:1.27-alpine
+            resources:
+              limits: {memory: 128Mi}
+checks:
+  - name: PodTemplate golden is labeled app=golden
+    resource: podtemplates
+    objName: golden
+    assert:
+      - path: .template.metadata.labels.app
+        equals: golden
+  - name: Container app runs nginx:1.27-alpine with 128Mi limit
+    resource: podtemplates
+    objName: golden
+    assert:
+      - path: '.template.spec.containers[?(@.name=="app")].image'
+        equals: nginx:1.27-alpine
+      - path: '.template.spec.containers[?(@.name=="app")].resources.limits.memory'
+        equals: 128Mi

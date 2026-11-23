@@ -1,0 +1,38 @@
+id: cm-004
+title: Frozen configuration
+category: config
+resource: configmaps
+type: build
+difficulty: 2
+description: |
+  Immutable ConfigMaps protect against accidental edits and take load off the API server.
+
+  Create ConfigMap `release-info` in `kc-cm-004` with `version=1.4.2` and `channel=stable` that can **never**
+  be modified. Then try `kubectl edit` on it and see what happens.
+hints:
+  - "There's a top-level boolean field for this. It's not in `metadata` or `data`."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: release-info
+    immutable: true
+    data:
+      version: 1.4.2
+      channel: stable
+checks:
+  - name: release-info is immutable
+    resource: configmaps
+    objName: release-info
+    assert:
+      - path: .immutable
+        equals: true
+  - name: Holds version and channel
+    resource: configmaps
+    objName: release-info
+    assert:
+      - path: .data.version
+        equals: 1.4.2
+      - path: .data.channel
+        equals: stable

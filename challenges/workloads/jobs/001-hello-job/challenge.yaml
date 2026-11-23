@@ -1,0 +1,29 @@
+id: job-001
+title: Run to completion
+category: workloads
+resource: jobs
+type: build
+difficulty: 2
+description: |
+  Create Job `hello` in `kc-job-001` that runs `busybox:1.37` with
+  `echo "hello from a job"` and then exits successfully.
+
+  The Job must complete. Afterwards, read its logs with `kubectl logs job/hello`.
+hints:
+  - "Jobs need `restartPolicy: Never` or `OnFailure` in the Pod template."
+  - "`kubectl create job hello --image=busybox:1.37 -- echo hello` also works."
+solution:
+  script: |
+    kubectl create job hello -n "$KC_NS" --image=busybox:1.37 -- sh -c 'echo "hello from a job"'
+checks:
+  - name: Job hello succeeded
+    resource: jobs
+    objName: hello
+    timeout: 60s
+    assert:
+      - path: .status.succeeded
+        equals: 1
+  - name: Its logs say hello
+    type: script
+    run: |
+      kubectl logs job/hello -n "$KC_NS" | grep -q "hello from a job" || { echo "logs don't contain the greeting"; exit 1; }

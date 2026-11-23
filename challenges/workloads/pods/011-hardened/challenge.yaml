@@ -1,0 +1,75 @@
+id: pods-011
+title: A hardened Pod
+category: workloads
+resource: pods
+type: build
+difficulty: 5
+description: |
+  Create Pod `hardened` in `kc-pods-011` (`busybox:1.37`, command `sleep 3600`) that follows the *restricted* Pod Security Standard:
+
+  - runs as non-root, user `10001`, group `10001`
+  - `allowPrivilegeEscalation: false`
+  - read-only root filesystem
+  - drops **ALL** capabilities
+  - seccomp profile `RuntimeDefault`
+
+  It must still run.
+hints:
+  - "Some fields go in the Pod-level `securityContext`, others only exist in the container-level one."
+  - "`readOnlyRootFilesystem`, `allowPrivilegeEscalation` and `capabilities` are container-level."
+solution:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: hardened
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sleep, "3600"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+checks:
+  - name: Runs as non-root user 10001
+    resource: pods
+    objName: hardened
+    assert:
+      - path: '{.spec.securityContext.runAsUser}{.spec.containers[0].securityContext.runAsUser}'
+        contains: 10001
+      - path: '{.spec.securityContext.runAsNonRoot}{.spec.containers[0].securityContext.runAsNonRoot}'
+        contains: "true"
+  - name: No privilege escalation, read-only root FS
+    resource: pods
+    objName: hardened
+    assert:
+      - path: .spec.containers[0].securityContext.allowPrivilegeEscalation
+        equals: false
+      - path: .spec.containers[0].securityContext.readOnlyRootFilesystem
+        equals: true
+  - name: All capabilities dropped
+    resource: pods
+    objName: hardened
+    assert:
+      - path: .spec.containers[0].securityContext.capabilities.drop
+        contains: ALL
+  - name: seccomp RuntimeDefault
+    resource: pods
+    objName: hardened
+    assert:
+      - path: '{.spec.securityContext.seccompProfile.type}{.spec.containers[0].securityContext.seccompProfile.type}'
+        contains: RuntimeDefault
+  - name: The process really is uid 10001
+    type: exec
+    pod: hardened
+    timeout: 30s
+    command: [id, -u]
+    output:
+      equals: "10001"

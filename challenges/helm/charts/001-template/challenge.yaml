@@ -1,0 +1,41 @@
+id: helm-007
+title: Render without installing
+category: helm
+resource: charts
+type: helm
+difficulty: 2
+requires: [helm]
+prereqs: [helm-001]
+description: |
+  Render `./kc-web` **locally** (nothing must be installed) as if it were release `preview` with
+  **4 replicas** and image tag `1.26-alpine`, and save the output to `rendered.yaml` in your workspace.
+
+  Great for code review and GitOps pipelines.
+hints:
+  - "`helm template <release> <chart> --set ... > rendered.yaml`"
+solution:
+  script: |
+    helm template preview ./kc-web --set replicaCount=4 --set image.tag=1.26-alpine > rendered.yaml
+checks:
+  - name: rendered.yaml has the Deployment with 4 replicas
+    type: file
+    path: rendered.yaml
+    select: {kind: Deployment}
+    assert:
+      - path: .metadata.name
+        equals: preview-kc-web
+      - path: .spec.replicas
+        equals: 4
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.26-alpine
+  - name: rendered.yaml has the Service
+    type: file
+    path: rendered.yaml
+    select: {kind: Service}
+    assert:
+      - path: .metadata.name
+        equals: preview-kc-web
+  - name: Nothing was installed
+    type: helm
+    release: preview
+    absent: true

@@ -1,0 +1,64 @@
+id: svc-002
+title: kubectl expose
+category: networking
+resource: services
+type: imperative
+difficulty: 1
+description: |
+  Expose Deployment `api` in `kc-svc-002` with **`kubectl expose`**:
+
+  - Service name `api`
+  - Service port `8080`, forwarding to container port `80`
+
+  `client` must be able to reach `http://api:8080`.
+hints:
+  - "`kubectl expose deployment api --port=... --target-port=...`"
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - containerPort: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+solution:
+  script: |
+    kubectl expose deployment api -n "$KC_NS" --port=8080 --target-port=80
+checks:
+  - name: Service api maps 8080 -> 80
+    resource: services
+    objName: api
+    assert:
+      - path: .spec.ports[0].port
+        equals: 8080
+      - path: .spec.ports[0].targetPort
+        equals: 80
+  - name: client reaches http://api:8080
+    type: exec
+    pod: client
+    timeout: 45s
+    command: [wget, -qO-, -T, "3", "http://api:8080"]
+    output:
+      contains: Welcome to nginx
