@@ -1,0 +1,129 @@
+id: svc-022
+title: An alias for another namespace
+category: networking
+resource: services
+type: build
+difficulty: 4
+tags:
+- cka
+- ckad
+prereqs:
+- svc-002
+description: |
+  The database team runs Service `db` in namespace `kc-svc-022-db`. Apps in `kc-svc-022` are configured to call
+  `http://database`, a name local to their own namespace.
+
+  Create Service `database` in `kc-svc-022` that makes `http://database` reach `db` in `kc-svc-022-db`, without copying
+  or moving anything: a pure DNS alias. Pod `client` must get the database's page.
+hints:
+- 'A Service type exists that has no Pods and no ClusterIP: DNS answers with a CNAME.'
+- '`type: ExternalName` with `externalName: db.kc-svc-022-db.svc.cluster.local`.'
+docs:
+- title: 'Service: ExternalName'
+  url: https://kubernetes.io/docs/concepts/services-networking/service/#externalname
+  summary: A Service that is only a DNS CNAME
+  explain: services.spec.externalName
+- title: DNS for Services and Pods
+  url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+  summary: The names Services get, across namespaces
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - pod/client
+  script: |
+    kubectl create namespace kc-svc-022-db --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl label namespace kc-svc-022-db kubecracked.dev/challenge=svc-022 --overwrite > /dev/null
+    kubectl apply -n kc-svc-022-db -f - > /dev/null <<'YAML'
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: db-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "db ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: db
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: db-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      selector: {app: db}
+      ports:
+        - port: 80
+    YAML
+    kubectl rollout status deployment/db -n kc-svc-022-db --timeout=120s > /dev/null
+solution:
+  notes: |
+    An ExternalName Service is only a DNS record: `database.kc-svc-022.svc.cluster.local` becomes a CNAME to the name
+    you give, here the other namespace's Service. Nothing proxies traffic, so ports come from the target. It works for
+    names outside the cluster too; for HTTPS the certificate must match the name the client dials.
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: database
+    spec:
+      type: ExternalName
+      externalName: db.kc-svc-022-db.svc.cluster.local
+checks:
+- name: client reaches the database at http://database
+  type: exec
+  pod: client
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://database
+  output:
+    equals: db ok
+- name: database is a DNS alias
+  resource: services
+  objName: database
+  assert:
+  - path: .spec.type
+    equals: ExternalName
+cleanup:
+  namespaces:
+  - kc-svc-022-db

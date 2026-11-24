@@ -1,0 +1,155 @@
+id: svc-017
+title: One Service, two ports
+category: networking
+resource: services
+type: build
+difficulty: 4
+tags:
+- cka
+- ckad
+prereqs:
+- svc-002
+description: |
+  In `kc-svc-017`, Deployment `api-v1` listens on port **80** and Deployment `api-v2` on port **8080**: the new version
+  moved its port. Both have the label `app: api`, and both name their port `http`.
+
+  Create Service `api` (port **80**) that sends traffic to **both** versions, without changing either Deployment.
+  Pod `client` must get answers from v1 and v2 at `http://api`.
+hints:
+- A Service has one `targetPort` per port, but it doesn't have to be a number.
+- '`targetPort` can be the **name** of a container port: each Pod resolves it to its own number.'
+docs:
+- title: Service
+  url: https://kubernetes.io/docs/concepts/services-networking/service/
+  summary: Selectors, ports and targetPort, and how a Service picks its endpoints
+  explain: services.spec.ports.targetPort
+- title: 'Service: port definitions'
+  url: https://kubernetes.io/docs/concepts/services-networking/service/#field-spec-ports
+  summary: Named ports, and how targetPort can refer to them
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: v1-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "api v1\n"; }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: v2-conf
+    data:
+      default.conf: |
+        server { listen 8080; default_type text/plain; return 200 "api v2\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api-v1
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api, version: v1}
+      template:
+        metadata:
+          labels: {app: api, version: v1}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: v1-conf
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api-v2
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api, version: v2}
+      template:
+        metadata:
+          labels: {app: api, version: v2}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 8080
+              readinessProbe:
+                tcpSocket: {port: 8080}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: v2-conf
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - deployment/api-v1
+  - deployment/api-v2
+  - pod/client
+solution:
+  notes: |
+    `targetPort: http` refers to the container port by **name**, and every endpoint resolves it on its own Pod: 80 for v1,
+    8080 for v2. With a number, the Service would send all traffic to the same port and one version would refuse it.
+    Naming ports is what lets a new version move its port without touching the Service.
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports:
+        - port: 80
+          targetPort: http
+checks:
+- name: client gets answers from v1 and v2
+  type: script
+  timeout: 60s
+  run: |
+    got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 20); do wget -qO- -T 2 http://api || echo failed; done' | sort -u | tr '\n' ' ')
+    [ "$got" = "api v1 api v2 " ] || { echo "answers: $got"; exit 1; }
+- name: Deployment api-v1 is unchanged
+  resource: deployments
+  objName: api-v1
+  assert:
+  - path: .metadata.generation
+    equals: 1
+    message: Deployment api-v1 was changed
+- name: Deployment api-v2 is unchanged
+  resource: deployments
+  objName: api-v2
+  assert:
+  - path: .metadata.generation
+    equals: 1
+    message: Deployment api-v2 was changed

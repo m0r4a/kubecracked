@@ -1,0 +1,116 @@
+id: svc-023
+title: The port name that doesn't exist
+category: networking
+resource: services
+type: troubleshoot
+difficulty: 4
+tags:
+- cka
+- ckad
+prereqs:
+- svc-002
+description: |
+  Pod `client` in `kc-svc-023` can't reach `http://web`. The Service selects the right Pods, and they're Ready.
+
+  Fix the Service so `client` gets the page. Don't change Deployment `web`.
+hints:
+- '`kubectl get endpointslices -l kubernetes.io/service-name=web -o yaml`: endpoints are there, but which port?'
+- The Service's `targetPort` is a name. Is there a container port with that name?
+docs:
+- title: Service
+  url: https://kubernetes.io/docs/concepts/services-networking/service/
+  summary: Selectors, ports and targetPort, and how a Service picks its endpoints
+  explain: services.spec.ports.targetPort
+- title: Debug Services
+  url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+  summary: 'Step by step: endpoints, selectors, ports and DNS'
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "web ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: web
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+          targetPort: http
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - deployment/web
+  - pod/client
+solution:
+  notes: |
+    A named `targetPort` is looked up in each Pod's container ports. The container names its port `web`, not `http`, so
+    the EndpointSlice has addresses but no port to send to, and nothing gets through. Pointing `targetPort` at the real
+    name (or the number) fixes it.
+  script: |
+    kubectl patch service web -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/ports/0/targetPort","value":"web"}]'
+checks:
+- name: client reaches http://web
+  type: exec
+  pod: client
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://web
+  output:
+    equals: web ok
+- name: Deployment web is unchanged
+  resource: deployments
+  objName: web
+  assert:
+  - path: .metadata.generation
+    equals: 1
+    message: Deployment web was changed

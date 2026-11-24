@@ -1,0 +1,199 @@
+id: svc-021
+title: Checkout is down
+category: networking
+resource: services
+resources:
+- deployments
+- configmaps
+type: incident
+difficulty: 6
+tags:
+- cka
+- ckad
+prereqs:
+- svc-002
+description: |
+  The checkout of the shop in `kc-svc-021` is down: every request from Pod `client` to `http://checkout` fails. The
+  team keeps a small **backup** checkout running (Deployment `checkout-backup`) for exactly this kind of day.
+
+  This incident has two tasks: restore checkout, then get the primary back.
+tasks:
+- title: Restore checkout
+  description: |
+    Get checkout answering **now**: every request to `http://checkout` must succeed, whichever Deployment answers. Don't
+    delete or recreate `checkout-primary`: the team needs it to find out what happened.
+  solution:
+    notes: 'The fastest safe fix is to send the Service''s traffic to the backup, which already runs: one change to the selector.'
+    script: |
+      kubectl patch service checkout -n "$KC_NS" -p '{"spec":{"selector":{"app":"checkout","track":"backup"}}}'
+  checks:
+  - name: every request to http://checkout succeeds
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://checkout || echo failed; done' | sort -u | tr '\n' ' ')
+      case "$got" in *failed*|"") echo "answers: $got"; exit 1;; esac
+  - name: checkout-primary is the original one
+    type: script
+    run: |
+      uid=$(kubectl get deployment checkout-primary -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "checkout-primary is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.primary-uid")" ] || { echo "checkout-primary was deleted and recreated"; exit 1; }
+- title: Back to the primary
+  description: |
+    Now find out why `checkout-primary` never starts and fix the cause (its configuration lives in ConfigMap
+    `primary-conf`). Then send all traffic back to the primary: every request must be answered by `checkout primary`, from
+    2 available replicas.
+  solution:
+    notes: |
+      `kubectl logs` on a primary Pod shows nginx refusing its config: the `return` line has no final `;`. Fixing the
+      ConfigMap doesn't restart the Pods by itself; a rollout restart does. Then the selector goes back to the primary.
+    script: |
+      kubectl apply -n "$KC_NS" -f - <<'YAML'
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: primary-conf
+      data:
+        default.conf: |
+          server { listen 80; default_type text/plain; return 200 "checkout primary\n"; }
+      YAML
+      kubectl rollout restart deployment/checkout-primary -n "$KC_NS"
+      kubectl rollout status deployment/checkout-primary -n "$KC_NS" --timeout=120s
+      kubectl patch service checkout -n "$KC_NS" -p '{"spec":{"selector":{"app":"checkout","track":"primary"}}}'
+  checks:
+  - name: every request is answered by the primary
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://checkout || echo failed; done' | sort -u | tr '\n' ' ')
+      [ "$got" = "checkout primary " ] || { echo "answers: $got"; exit 1; }
+  - name: checkout-primary has 2 available replicas
+    resource: deployments
+    objName: checkout-primary
+    timeout: 90s
+    assert:
+    - path: .status.availableReplicas
+      equals: 2
+  - name: checkout-primary is the original one
+    type: script
+    run: |
+      uid=$(kubectl get deployment checkout-primary -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "checkout-primary is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.primary-uid")" ] || { echo "checkout-primary was deleted and recreated"; exit 1; }
+hints:
+- '`kubectl get endpointslices -l kubernetes.io/service-name=checkout` and `kubectl get pods --show-labels`: who could answer, and who does?'
+- 'Restoring service doesn''t need the cause: the backup has `track: backup`. For the second task, `kubectl logs` on a primary Pod says what nginx dislikes.'
+- The `return` line in `primary-conf` lacks its final `;`. After fixing the ConfigMap, `kubectl rollout restart` the primary, then point the selector back.
+docs:
+- title: Service
+  url: https://kubernetes.io/docs/concepts/services-networking/service/
+  summary: Selectors, ports and targetPort, and how a Service picks its endpoints
+  explain: services.spec.ports.targetPort
+- title: Debug running Pods
+  url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+  summary: Logs, events and states of a Pod that doesn't run
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: primary-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "checkout primary\n" }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: backup-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "checkout backup\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: checkout-primary
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: checkout, track: primary}
+      template:
+        metadata:
+          labels: {app: checkout, track: primary}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: primary-conf
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: checkout-backup
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: checkout, track: backup}
+      template:
+        metadata:
+          labels: {app: checkout, track: backup}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: backup-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: checkout
+    spec:
+      selector: {app: checkout, track: primary}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - deployment/checkout-backup
+  - pod/client
+  script: |
+    kubectl get deployment checkout-primary -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.primary-uid"
+solution:
+  notes: |
+    Mitigate first, then fix: a Service's selector can move traffic to a standby in one command, which buys time to
+    debug the primary without customers waiting. The primary's config had a syntax error, so nginx exited at start and
+    the Pods never became Ready.

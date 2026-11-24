@@ -1,0 +1,140 @@
+id: svc-016
+title: One request in three fails
+category: networking
+resource: services
+resources:
+- endpointslices
+type: troubleshoot
+difficulty: 5
+tags:
+- cka
+- ckad
+prereqs:
+- svc-002
+description: |
+  Since this morning about **one request in three** from Pod `client` to `http://shop` in `kc-svc-016` fails, and
+  the rest work. Nothing in Deployment `web` changed.
+
+  Make every request to `http://shop` succeed. Deployment `debug` is a tool the team still uses: keep it running,
+  and don't change or delete it.
+hints:
+- '`kubectl get endpointslices -l kubernetes.io/service-name=shop -o wide`: which Pods does the Service send traffic to?'
+- Compare the labels of the `web` and `debug` Pods (`kubectl get pods --show-labels`) with the Service's selector.
+- 'Make the Service''s selector specific enough to pick only the `web` Pods, for example by adding `tier: web`.'
+docs:
+- title: Service
+  url: https://kubernetes.io/docs/concepts/services-networking/service/
+  summary: Selectors, ports and targetPort, and how a Service picks its endpoints
+  explain: services.spec.ports.targetPort
+- title: Debug Services
+  url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+  summary: 'Step by step: endpoints, selectors, ports and DNS'
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "shop ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: shop, tier: web}
+      template:
+        metadata:
+          labels: {app: shop, tier: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-conf
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: debug
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: shop, tier: debug}
+      template:
+        metadata:
+          labels: {app: shop, tier: debug}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: toolbox
+              image: busybox:1.37
+              command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - deployment/web
+  - deployment/debug
+  - pod/client
+solution:
+  notes: |
+    A Service sends traffic to every Ready Pod its selector matches, whatever Deployment it comes from. `debug` carries
+    `app: shop` too, and it listens on nothing, so every request that lands on it is refused: one in three with 2 `web`
+    Pods and 1 `debug` Pod. The selector must be specific enough to pick only the Pods that serve the app. Labels are the
+    only link between a Service and its Pods, which is why tools and side Deployments shouldn't reuse an app's labels.
+  script: |
+    kubectl patch service shop -n "$KC_NS" -p '{"spec":{"selector":{"app":"shop","tier":"web"}}}'
+checks:
+- name: every request to http://shop succeeds
+  type: script
+  timeout: 60s
+  run: |
+    got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 15); do wget -qO- -T 2 http://shop || echo failed; done' | sort -u | tr '\n' ' ')
+    [ "$got" = "shop ok " ] || { echo "answers: $got"; exit 1; }
+- name: Deployment debug is unchanged
+  resource: deployments
+  objName: debug
+  assert:
+  - path: .metadata.generation
+    equals: 1
+    message: Deployment debug was changed
+- name: debug is still running
+  resource: deployments
+  objName: debug
+  assert:
+  - path: .status.availableReplicas
+    equals: 1
