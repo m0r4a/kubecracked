@@ -336,6 +336,15 @@ func (c *Challenge) Validate() []error {
 	if c.Solution.Manifests == "" && c.Solution.Script == "" {
 		add("no solution")
 	}
+	scripts := map[string]string{"setup": c.Setup.Script, "solution": c.Solution.Script, "cleanup": c.Cleanup.Script}
+	for _, ck := range slices.Concat(c.Checks, c.Cleanup.Checks) {
+		scripts["check "+ck.Name] = ck.Run
+	}
+	for where, script := range scripts {
+		if line := quoteInNodeComment(script); line != "" {
+			add("%s: an apostrophe in a comment ends the single-quoted kc_node command early: %q", where, line)
+		}
+	}
 	for i, ck := range slices.Concat(c.Checks, c.Cleanup.Checks) {
 		if ck.Name == "" {
 			add("check %d has no name", i)
@@ -345,6 +354,25 @@ func (c *Challenge) Validate() []error {
 		}
 	}
 	return errs
+}
+
+// quoteInNodeComment returns the first comment line, inside a single-quoted
+// kc_node command, that has an apostrophe ("doesn't"). The apostrophe closes
+// the quote, so the rest of the command runs on the host, or not at all.
+func quoteInNodeComment(script string) string {
+	inQuote := false
+	for _, line := range strings.Split(script, "\n") {
+		if !inQuote && !strings.Contains(line, "kc_node") {
+			continue
+		}
+		if inQuote && strings.HasPrefix(strings.TrimSpace(line), "#") && strings.Contains(line, "'") {
+			return strings.TrimSpace(line)
+		}
+		if strings.Count(line, "'")%2 == 1 {
+			inQuote = !inQuote
+		}
+	}
+	return ""
 }
 
 // problems lists what's wrong with a check of its type: an unknown type,

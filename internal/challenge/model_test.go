@@ -78,3 +78,14 @@ func TestCheckProblems(t *testing.T) {
 		}
 	}
 }
+
+func TestQuoteInNodeComment(t *testing.T) {
+	ok := "kc_node \"$cp\" '\n  # restart it, then wait\n  systemctl restart kubelet'\necho done # it's fine out here\n"
+	bad := "kc_node \"$cp\" '\n  # the restore didn't fill it\n  rm -rf /x'\n"
+	if got := quoteInNodeComment(ok); got != "" {
+		t.Errorf("quoteInNodeComment(ok) = %q; want none", got)
+	}
+	if got := quoteInNodeComment(bad); got != "# the restore didn't fill it" {
+		t.Errorf("quoteInNodeComment(bad) = %q", got)
+	}
+}
