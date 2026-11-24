@@ -35,8 +35,9 @@ func devCmd(app **App) *cobra.Command {
 			a := *app
 			var targets []*challenge.Challenge
 			if all || category != "" {
+				categories := strings.Split(category, ",")
 				for _, ch := range a.Catalog.Challenges {
-					if category == "" || slices.Contains(strings.Split(category, ","), ch.Category) {
+					if category == "" || slices.Contains(categories, ch.Category) {
 						targets = append(targets, ch)
 					}
 				}

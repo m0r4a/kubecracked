@@ -47,10 +47,7 @@ func configCmd(app **App, o *options) *cobra.Command {
 			if _, err := os.Stat(p); err == nil && !force {
 				return fmt.Errorf("%s already exists (use --force to overwrite)", p)
 			}
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(p, []byte(config.Template), 0o644); err != nil {
+			if err := writeTemplate(p); err != nil {
 				return err
 			}
 			lipgloss.Println(theme.Ok.Render(theme.IconPass+" wrote ") + p)
@@ -82,10 +79,7 @@ func configCmd(app **App, o *options) *cobra.Command {
 		RunE: func(*cobra.Command, []string) error {
 			p := cfgPath()
 			if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-					return err
-				}
-				if err := os.WriteFile(p, []byte(config.Template), 0o644); err != nil {
+				if err := writeTemplate(p); err != nil {
 					return err
 				}
 			}
@@ -124,4 +118,12 @@ func configCmd(app **App, o *options) *cobra.Command {
 	}
 	cmd.AddCommand(initCmd, path, show, edit, set)
 	return cmd
+}
+
+// writeTemplate writes the commented default config to p.
+func writeTemplate(p string) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(config.Template), 0o644)
 }

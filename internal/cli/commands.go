@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -268,7 +269,7 @@ func Execute() error {
 			if err := app.Store.UseHint(ch.ID, n); err != nil {
 				return err
 			}
-			for i := 0; i < n; i++ {
+			for i := range n {
 				lipgloss.Println(theme.Accent.Render(fmt.Sprintf("hint %d/%d ", i+1, len(ch.Hints))) + ch.Hints[i])
 			}
 			return nil
@@ -290,17 +291,7 @@ func Execute() error {
 					return err
 				}
 			}
-			md := "## Solution\n\n"
-			if n := strings.TrimSpace(ch.Solution.Notes); n != "" {
-				md += n + "\n\n"
-			}
-			if m := strings.TrimSpace(ch.Solution.Manifests); m != "" {
-				md += "```yaml\n" + m + "\n```\n\n"
-			}
-			if s := strings.TrimSpace(ch.Solution.Script); s != "" {
-				md += "```bash\n" + s + "\n```\n"
-			}
-			lipgloss.Println(theme.Markdown(md, termWidth()))
+			lipgloss.Println(theme.Markdown(ch.SolutionMarkdown(), termWidth()))
 			return nil
 		}),
 	}
@@ -420,10 +411,8 @@ func Execute() error {
 				}
 				n := 0
 				for _, ch := range app.Catalog.Challenges {
-					for _, r := range ch.Requires {
-						if r == req {
-							n++
-						}
+					if slices.Contains(ch.Requires, req) {
+						n++
 					}
 				}
 				lipgloss.Printf("  %s %-16s %s\n", icon, req, theme.Dim.Render(fmt.Sprintf("needed by %d challenges", n)))
