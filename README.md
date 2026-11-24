@@ -40,7 +40,11 @@ kc verify pods-001 --watch
 kc hint pods-001 --yes  # each new hint costs points, without --yes it only says how many
 kc reset pods-001  # delete everything the challenge created
 kc cleaned pods-001  # did you clean up yourself? (bonus)
-kc stats
+kc stats           # --json for scripts
+kc next            # what to do now (--start to start it)
+kc daily           # one challenge a day, the same all day
+kc exam start --count 5 --tag cka --max 6   # timed exam: kc exam to see it, kc exam end to grade it
+kc gc              # reset what abandoned challenges left in the cluster
 ```
 
 After starting a challenge, the **How to solve** box in the detail pane tells you what to do. Usually you open a shell

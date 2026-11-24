@@ -28,11 +28,12 @@ title: Short title, imperative or descriptive
 category: networking
 resource: services                 # primary api-resource (plural)
 resources: [endpointslices]        # extra tags, searchable in the TUI
-type: troubleshoot                 # build|fix|troubleshoot|imperative|rbac|network|rollback|helm|cleanup
+type: troubleshoot                 # build|fix|troubleshoot|incident|imperative|rbac|network|rollback|helm|cleanup
 difficulty: 3                      # 1..10
 namespace: ""                      # omit → kc-<id>; "" → none; or an explicit kc-* name (reset deletes it)
 requires: [cilium]                 # cilium|helm|metrics|ingress|default-storage|gateway-api|multi-worker|internet|node-changes|node-access
 prereqs: [svc-004]                 # soft lock
+tags: [cka, ckad]                  # certifications it prepares for: cka, ckad, cks (closed list, kc lint checks it)
 description: |
   Markdown. Say what to achieve and every value the checks verify.
 hints:
@@ -92,11 +93,12 @@ namespace is gone: a reset must always leave a working cluster. Test them one at
 |---|---|---|
 | `build` | writes manifests from a spec | resource assertions + behaviour (Ready, exec) |
 | `fix` | repairs a given broken manifest or object | the end state works |
-| `troubleshoot` | investigates a broken setup, then fixes it or reports a finding | end state, or `answer` |
+| `troubleshoot` | finds the **root cause** of a broken setup and fixes it properly (or reports a finding) | the cause is gone, not only the symptom; or `answer` |
+| `incident` | **restores service now** with the least risky action (rollback, scale, cordon, divert traffic), often with several symptoms | the service works again, several mitigations accepted; guards that nothing got worse (no data loss, nothing extra deleted) |
 | `imperative` | uses kubectl verbs (`create`, `expose`, `scale`, `set`, `patch`) | resulting state, sometimes markers like annotations |
 | `rbac` | grants exactly the right permissions | `can-i` checks for allowed **and** denied actions |
 | `network` | controls traffic | `exec` checks that succeed **and** checks with `fail: true` |
-| `rollback` | undoes a bad change | revision numbers + spec + availability |
+| `rollback` | undoes a bad change (teaches the tool; `incident` teaches the decision) | revision numbers + spec + availability |
 | `helm` | installs/configures/authors charts | `helm` checks + resulting resources |
 | `cleanup` | deletes the right things and nothing else | `absent` + "the rest is still there" |
 

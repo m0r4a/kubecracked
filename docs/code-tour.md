@@ -240,6 +240,25 @@ precedence "flag → env → config → default" in one line per setting.
 - `solution` requires `--yes` before completion, because it costs points.
 - `doctor` prints `Probe()` results and how many challenges need each requirement.
 - `lint` prints problems plus a count per type.
+- `start` and the `--start` of `next`/`daily` share `startChallenge` (requirements, give up, setup, the how-to).
+- `stats --json` prints `statsJSON` (`stats_json.go`): totals plus every challenge with its progress.
+
+### `pick.go`, `next.go`, `daily.go`, `exam.go`, `gc.go`
+
+- `pick.go`: `App.startable` (not done, not locked, shown by the filters, available on the cluster) and `printPick`.
+- `kc next` (`pickNext`): the challenge in progress if there is one; else the easiest startable one of the
+  resource you last completed, up to one level above it; else the easiest startable one.
+- `kc daily` (`pickDaily`): picks among startable challenges from one level below to one above the hardest you
+  completed (level 2 at first), by a hash of the date, and stores the pick (`state` key `daily:<date>`), so it
+  doesn't change when you complete it or your filters change.
+- `kc exam start` (`pickExam`): random challenges by tag and level, never node challenges (they break nodes and
+  must run alone), uncompleted ones first. It resets and starts every task, so they're all set up at once like a
+  real exam, then clears the active challenge and stores the exam (`exams` table). `kc exam` shows the time left,
+  `kc exam end` verifies every task (a normal verify, so passing ones count as completed), stores the score and
+  resets them (`--keep` doesn't).
+- `kc gc`: runs every challenge's cleanup check (`Engine.VerifyCleanup`, 8 at a time, without awarding the
+  bonus), lists the dirty ones plus namespaces labelled for ids no longer in the catalog, and after a confirmation
+  resets them. The challenge in progress is skipped.
 
 ### `config_cmd.go`
 

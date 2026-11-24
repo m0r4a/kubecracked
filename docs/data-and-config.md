@@ -49,6 +49,18 @@ CREATE TABLE state (                   -- small key/value store
 -- key 'active': the challenge in progress. Set by start; cleared by reset, by a passing
 -- verify and by `kc forget`. Only one at a time: starting another one asks to give up
 -- on it (TUI: press s twice; CLI: `kc start <id> --give-up`), which resets it.
+-- key 'daily:YYYY-MM-DD': the challenge `kc daily` picked that day, so it stays the same all day.
+
+CREATE TABLE exams (                   -- migration 1: kc exam
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at  TIMESTAMP NOT NULL,
+  deadline    TIMESTAMP NOT NULL,
+  ended_at    TIMESTAMP,               -- NULL while the exam runs (at most one does)
+  challenges  TEXT NOT NULL,           -- ids, space separated
+  passed      TEXT NOT NULL DEFAULT '',-- ids that passed at `kc exam end`
+  score       INTEGER NOT NULL DEFAULT 0,
+  max_score   INTEGER NOT NULL DEFAULT 0
+);
 ```
 
 - Timestamps are stored in UTC and converted to local time when read (`tp()`), so dates in the dashboard are local.
