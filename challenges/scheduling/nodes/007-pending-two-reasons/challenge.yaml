@@ -1,0 +1,92 @@
+id: node-007
+title: Pending for two reasons at once
+category: scheduling
+resource: nodes
+resources: [deployments]
+type: troubleshoot
+difficulty: 5
+prereqs: [node-001, node-003]
+description: |
+  Deployment `db` in `kc-node-007` must run on the worker with fast disks, labelled **`disktype=ssd`**. That
+  worker is also **reserved** with the taint `dedicated=storage:NoSchedule`, and `db` is one of the workloads
+  allowed there. Both `db` Pods are `Pending`.
+
+  Get `db` to **2 available replicas on the `disktype=ssd` worker**. Fix `db`, not the node: keep its labels and
+  its taint.
+hints:
+  - "`kubectl describe pod -l app=db`: the scheduler explains, per node, why each one was rejected. Read every reason."
+  - "Compare the node selector with the node's labels character by character, and the toleration's key, value and **effect** with the taint."
+docs:
+  - title: Assigning Pods to nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: nodeSelector and node affinity, matched exactly against node labels
+    explain: pods.spec.nodeSelector
+  - title: Taints and tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    summary: How a toleration has to match a taint's key, value and effect
+    explain: pods.spec.tolerations
+setup:
+  script: |
+    set -- $(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    # Mark the nodes this challenge changes, so the cleanup touches only them.
+    kubectl label node "$1" disktype=ssd kubecracked.dev/node-007=changed --overwrite
+    kubectl taint node "$1" dedicated=storage:NoSchedule --overwrite
+    if [ -n "${2:-}" ]; then kubectl label node "$2" disktype=hdd kubecracked.dev/node-007=changed --overwrite; fi
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: db
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          nodeSelector:
+            disktype: SSD
+          tolerations:
+            - key: dedicated
+              operator: Equal
+              value: storage
+              effect: NoExecute
+          containers:
+            - name: db
+              image: busybox:1.37
+              command: [sleep, "86400"]
+    YAML
+solution:
+  notes: |
+    Two independent faults. Label values are case-sensitive: `SSD` matches no node. And a toleration must match
+    the taint's key, value **and** effect: tolerating `NoExecute` doesn't tolerate `NoSchedule`. With only one of
+    them fixed, the Pods stay Pending for the other reason.
+  script: |
+    kubectl patch deployment db -n "$KC_NS" --type=json -p '[
+      {"op":"replace","path":"/spec/template/spec/nodeSelector/disktype","value":"ssd"},
+      {"op":"replace","path":"/spec/template/spec/tolerations/0/effect","value":"NoSchedule"}]'
+    kubectl rollout status deployment db -n "$KC_NS" --timeout=120s
+checks:
+  - name: db has 2 available replicas on the ssd worker
+    type: script
+    timeout: 120s
+    run: |
+      avail=$(kubectl get deployment db -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      [ "${avail:-0}" = "2" ] || { echo "db has ${avail:-0} available replicas"; exit 1; }
+      ssd=$(kubectl get nodes -l disktype=ssd -o jsonpath='{.items[0].metadata.name}')
+      for n in $(kubectl get pods -n "$KC_NS" -l app=db --field-selector status.phase=Running -o jsonpath='{.items[*].spec.nodeName}'); do
+        [ "$n" = "$ssd" ] || { echo "a db Pod runs on $n, not on the ssd worker"; exit 1; }
+      done
+  - name: the ssd worker is still labelled and reserved
+    type: script
+    run: |
+      ssd=$(kubectl get nodes -l disktype=ssd -o jsonpath='{.items[*].metadata.name}')
+      [ -n "$ssd" ] || { echo "no node is labelled disktype=ssd anymore"; exit 1; }
+      kubectl get node $ssd -o jsonpath='{.spec.taints[*].key}' | grep -qw dedicated || { echo "the dedicated taint was removed from $ssd"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -l kubecracked.dev/node-007 -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl label node "$n" disktype- kubecracked.dev/node-007-
+      kubectl taint node "$n" dedicated- > /dev/null 2>&1 || true
+    done

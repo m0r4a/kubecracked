@@ -1,0 +1,139 @@
+id: hpa-004
+title: Under load and still one replica
+category: autoscaling
+resource: horizontalpodautoscalers
+resources: [deployments]
+type: troubleshoot
+difficulty: 7
+requires: [metrics]
+prereqs: [hpa-002, hpa-003]
+description: |
+  Deployment `api` in `kc-hpa-004` is being hammered by Deployment `load`, its CPU is far above target, and it's
+  still running **one** replica. HorizontalPodAutoscaler `api` was supposed to handle exactly this (CPU target
+  50%, 1 to 4 replicas). There's more than one thing wrong.
+
+  Fix the autoscaling so that, under this load, **`api` scales out by itself** to more than one replica. Keep the
+  HPA's target (**50% CPU**) and its range (**1 to 4**), and don't scale `api` by hand or stop the load.
+hints:
+  - "`kubectl describe hpa api`: read the conditions (`AbleToScale`, `ScalingActive`) and the events, not just TARGETS."
+  - "The HPA was written for the old name of the Deployment. Check `spec.scaleTargetRef`."
+  - "Once it can read metrics, look at `spec.behavior`: a `selectPolicy` can disable a direction entirely."
+docs:
+  - title: Horizontal Pod Autoscaling
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+    summary: How the HPA computes replicas, its conditions and the behavior field
+    explain: horizontalpodautoscalers.spec.behavior.scaleUp.selectPolicy
+  - title: HorizontalPodAutoscaler walkthrough
+    url: https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
+    summary: Generate load and watch an HPA react
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: api
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 20m, memory: 32Mi}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: load
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: load}
+      template:
+        metadata:
+          labels: {app: load}
+        spec:
+          containers:
+            - name: load
+              image: busybox:1.37
+              command: [sh, -c, "while true; do wget -qO- -T 2 http://api > /dev/null; done"]
+    ---
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: api
+    spec:
+      scaleTargetRef:
+        apiVersion: apps/v1
+        kind: Deployment
+        name: api-v1
+      minReplicas: 1
+      maxReplicas: 4
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target: {type: Utilization, averageUtilization: 50}
+      behavior:
+        scaleUp:
+          selectPolicy: Disabled
+  waitFor: [deployment/api, deployment/load]
+solution:
+  notes: |
+    Two faults. `scaleTargetRef` names `api-v1`, which no longer exists, so the HPA can't read the scale
+    (`AbleToScale: False`, `FailedGetScale`). Fixed, it computes a higher replica count, but
+    `behavior.scaleUp.selectPolicy: Disabled` forbids scaling up at all (handy to freeze an HPA, terrible to
+    forget). Removing it (or setting `Max`) lets the HPA act on what it computed.
+  script: |
+    kubectl patch hpa api -n "$KC_NS" --type=json -p '[
+      {"op":"replace","path":"/spec/scaleTargetRef/name","value":"api"},
+      {"op":"remove","path":"/spec/behavior"}]'
+checks:
+  - name: HPA api targets Deployment api and can scale
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: api
+    timeout: 120s
+    assert:
+      - path: .spec.scaleTargetRef.name
+        equals: api
+      - path: '.status.conditions[?(@.type=="AbleToScale")].status'
+        equals: "True"
+      - path: '.status.conditions[?(@.type=="ScalingActive")].status'
+        equals: "True"
+  - name: the HPA keeps 50% CPU and 1 to 4 replicas
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: api
+    assert:
+      - path: '.spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization'
+        equals: 50
+      - path: .spec.minReplicas
+        equals: 1
+      - path: .spec.maxReplicas
+        equals: 4
+  - name: under load, api scaled out by itself
+    resource: deployments
+    objName: api
+    timeout: 240s
+    assert:
+      - path: .spec.replicas
+        gte: 2
+        message: api still runs 1 replica; the HPA hasn't scaled it yet
+  - name: the load is still running
+    resource: deployments
+    objName: load
+    assert:
+      - path: .status.availableReplicas
+        equals: 2

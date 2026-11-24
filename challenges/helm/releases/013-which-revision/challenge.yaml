@@ -1,0 +1,68 @@
+id: helm-018
+title: Which revision was the good one?
+category: helm
+resource: releases
+resources: [deployments, services]
+type: rollback
+difficulty: 5
+requires: [helm]
+prereqs: [helm-003]
+description: |
+  Release `web` in `kc-helm-018` has been upgraded several times this week, and nobody wrote down what each
+  revision changed. The last configuration everybody agrees was good had **3 replicas** of **`nginx:1.26-alpine`**
+  with the Service on port **80**.
+
+  **Roll back** `web` to the revision that had exactly that configuration. Don't upgrade with new values: the
+  history must show a rollback to that revision.
+hints:
+  - "`helm history web` lists revisions but not their values. Helm can show the values of any revision."
+  - "`helm get values web --revision N` (and `--all` for the computed ones) for each revision, then `helm rollback web N`."
+docs:
+  - title: helm get values
+    url: https://helm.sh/docs/helm/helm_get_values/
+    summary: The values of a release, at any revision
+  - title: helm rollback
+    url: https://helm.sh/docs/helm/helm_rollback/
+    summary: Roll a release back to a previous revision
+setup:
+  script: |
+    helm install web ./kc-web -n "$KC_NS" --wait > /dev/null
+    helm upgrade web ./kc-web -n "$KC_NS" --set replicaCount=3 --set image.tag=1.26-alpine --set service.port=8080 > /dev/null
+    helm upgrade web ./kc-web -n "$KC_NS" --set replicaCount=3 --set image.tag=1.26-alpine > /dev/null
+    helm upgrade web ./kc-web -n "$KC_NS" --set replicaCount=3 --set image.tag=1.28-alpine > /dev/null
+    helm upgrade web ./kc-web -n "$KC_NS" --set replicaCount=1 --set image.tag=1.26-alpine > /dev/null
+solution:
+  notes: |
+    `helm get values --revision N` shows what each revision was installed with: revision 2 had port 8080,
+    revision 3 is the one with 3 replicas of 1.26-alpine on port 80, revision 4 moved to 1.28 and 5 dropped to
+    one replica. `helm rollback web 3` creates a new revision with revision 3's chart and values.
+  script: |
+    helm rollback web 3 -n "$KC_NS" --wait
+checks:
+  - name: the last revision is a rollback to 3
+    type: helm
+    release: web
+    query: history
+    assert:
+      - path: '.items[-1:].description'
+        equals: Rollback to 3
+      - path: '.items[-1:].status'
+        equals: deployed
+  - name: 3 replicas of nginx:1.26-alpine
+    resource: deployments
+    objName: web-kc-web
+    timeout: 90s
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.26-alpine
+      - path: .status.availableReplicas
+        equals: 3
+  - name: the Service listens on 80
+    resource: services
+    objName: web-kc-web
+    assert:
+      - path: .spec.ports[0].port
+        equals: 80
+cleanup:
+  helm:
+    - release: web

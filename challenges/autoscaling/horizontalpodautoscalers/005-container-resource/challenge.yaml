@@ -1,0 +1,117 @@
+id: hpa-005
+title: Scale on the container that matters
+category: autoscaling
+resource: horizontalpodautoscalers
+resources: [statefulsets]
+type: build
+difficulty: 5
+requires: [metrics]
+prereqs: [hpa-002]
+description: |
+  StatefulSet `pipeline` in `kc-hpa-005` runs two containers per Pod: `worker`, which does the work, and a
+  `log-shipper` sidecar with a generous CPU request that's always idle. An HPA on the Pod's total CPU would be
+  fooled by the sidecar: the Pods look idle while `worker` is busy.
+
+  Create HorizontalPodAutoscaler **`pipeline`** (`autoscaling/v2`) for the **StatefulSet** that keeps **the
+  `worker` container** at **60%** of its CPU request, ignoring the sidecar, with **1 to 3** replicas. The HPA
+  must actually be reading that metric.
+hints:
+  - "`autoscaling/v2` has a metric type that looks at one container of each Pod instead of the whole Pod."
+  - "`metrics: [{type: ContainerResource, containerResource: {name: cpu, container: worker, target: {type: Utilization, averageUtilization: 60}}}]`, with `scaleTargetRef` kind `StatefulSet`."
+docs:
+  - title: Container resource metrics
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#container-resource-metrics
+    summary: Scale on one container's usage instead of the whole Pod's
+    explain: horizontalpodautoscalers.spec.metrics.containerResource
+  - title: Horizontal Pod Autoscaling
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+    summary: Scale targets, metric types and conditions
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: pipeline
+    spec:
+      clusterIP: None
+      selector: {app: pipeline}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: pipeline
+    spec:
+      serviceName: pipeline
+      replicas: 1
+      selector:
+        matchLabels: {app: pipeline}
+      template:
+        metadata:
+          labels: {app: pipeline}
+        spec:
+          containers:
+            - name: worker
+              image: busybox:1.37
+              command: [sh, -c, "while true; do i=0; while [ $i -lt 2000 ]; do i=$((i+1)); done; sleep 1; done"]
+              resources:
+                requests: {cpu: 20m}
+            - name: log-shipper
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              resources:
+                requests: {cpu: 500m}
+  waitFor: [statefulset/pipeline]
+solution:
+  notes: |
+    A `Resource` metric averages the whole Pod: here the idle 500m sidecar request hides `worker`'s load. A
+    `ContainerResource` metric uses one named container's usage against that container's request. The HPA works
+    on any workload with a `scale` subresource, StatefulSets included.
+  manifests: |
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: pipeline
+    spec:
+      scaleTargetRef:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: pipeline
+      minReplicas: 1
+      maxReplicas: 3
+      metrics:
+        - type: ContainerResource
+          containerResource:
+            name: cpu
+            container: worker
+            target: {type: Utilization, averageUtilization: 60}
+checks:
+  - name: HPA pipeline scales StatefulSet pipeline, 1 to 3
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: pipeline
+    assert:
+      - path: .spec.scaleTargetRef.kind
+        equals: StatefulSet
+      - path: .spec.scaleTargetRef.name
+        equals: pipeline
+      - path: .spec.minReplicas
+        equals: 1
+      - path: .spec.maxReplicas
+        equals: 3
+  - name: it targets 60% of the worker container's CPU
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: pipeline
+    assert:
+      - path: '.spec.metrics[?(@.type=="ContainerResource")].containerResource.container'
+        equals: worker
+      - path: '.spec.metrics[?(@.type=="ContainerResource")].containerResource.target.averageUtilization'
+        equals: 60
+  - name: the HPA is reading worker's CPU
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: pipeline
+    timeout: 180s
+    assert:
+      - path: '.status.conditions[?(@.type=="ScalingActive")].status'
+        equals: "True"
+      - path: '.status.currentMetrics[?(@.type=="ContainerResource")].containerResource.current.averageUtilization'
+        exists: true

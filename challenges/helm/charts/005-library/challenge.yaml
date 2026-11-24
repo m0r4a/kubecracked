@@ -1,0 +1,85 @@
+id: helm-016
+title: Labels from a library chart
+category: helm
+resource: charts
+resources: [deployments]
+type: helm
+difficulty: 6
+requires: [helm]
+prereqs: [helm-008, helm-010]
+description: |
+  Every team copies the same label block into their charts, and they drift apart. Put it in one place: a
+  **library chart** that application charts depend on.
+
+  1. Create chart **`kc-lib`** in your workspace, of type **library**, defining a named template
+     **`kc-lib.labels`** that renders the labels `team: platform` and `cost-center: "4711"`.
+  2. Make `./kc-web` depend on it (from the local folder, no repository) and include `kc-lib.labels` in the
+     **metadata labels of its Deployment**.
+  3. Install `./kc-web` as release **`web`** in `kc-helm-016`.
+hints:
+  - "`helm create kc-lib`, set `type: library` in its `Chart.yaml`, delete its `templates/*.yaml` and `values.yaml` content, and add `templates/_labels.tpl` with `{{- define \"kc-lib.labels\" -}}`."
+  - "In `kc-web/Chart.yaml`: `dependencies: [{name: kc-lib, version: 0.1.0, repository: file://../kc-lib}]`, then `helm dependency update ./kc-web`. In the Deployment's labels: `{{- include \"kc-lib.labels\" . | nindent 4 }}`."
+docs:
+  - title: Library charts
+    url: https://helm.sh/docs/topics/library_charts/
+    summary: Charts that only share templates and can't be installed on their own
+  - title: Chart dependencies
+    url: https://helm.sh/docs/helm/helm_dependency/
+    summary: Declare dependencies in Chart.yaml and vendor them with helm dependency update
+solution:
+  notes: |
+    A library chart (`type: library`) only provides named templates: it renders nothing and can't be installed.
+    Application charts list it in `dependencies`, vendor it into `charts/` with `helm dependency update`, and
+    `include` its templates, so a label change happens in one place.
+  script: |
+    mkdir -p kc-lib/templates
+    cat > kc-lib/Chart.yaml <<'YAML'
+    apiVersion: v2
+    name: kc-lib
+    type: library
+    version: 0.1.0
+    YAML
+    cat > kc-lib/templates/_labels.tpl <<'TPL'
+    {{- define "kc-lib.labels" -}}
+    team: platform
+    cost-center: "4711"
+    {{- end -}}
+    TPL
+    cat >> kc-web/Chart.yaml <<'YAML'
+    dependencies:
+      - name: kc-lib
+        version: 0.1.0
+        repository: file://../kc-lib
+    YAML
+    sed -i '0,/{{- include "kc-web.labels" . | nindent 4 }}/s//{{- include "kc-web.labels" . | nindent 4 }}\n    {{- include "kc-lib.labels" . | nindent 4 }}/' kc-web/templates/deployment.yaml
+    helm dependency update ./kc-web > /dev/null
+    helm install web ./kc-web -n "$KC_NS" --wait
+checks:
+  - name: kc-lib is a library chart
+    type: file
+    path: kc-lib/Chart.yaml
+    assert:
+      - path: .type
+        equals: library
+  - name: release web is deployed
+    type: helm
+    release: web
+    assert:
+      - path: .info.status
+        equals: deployed
+  - name: the Deployment carries the library's labels
+    resource: deployments
+    objName: web-kc-web
+    assert:
+      - path: .metadata.labels.team
+        equals: platform
+      - path: .metadata.labels.cost-center
+        equals: "4711"
+  - name: the labels come from kc-lib, vendored as a dependency
+    type: script
+    run: |
+      ls "$KC_WORKSPACE"/kc-web/charts/kc-lib* > /dev/null 2>&1 || { echo "kc-web has no kc-lib in charts/: declare the dependency and run helm dependency update"; exit 1; }
+      ! grep -rq 'cost-center' "$KC_WORKSPACE/kc-web/templates" || { echo "kc-web's templates write the labels themselves instead of including kc-lib.labels"; exit 1; }
+cleanup:
+  helm:
+    - release: web

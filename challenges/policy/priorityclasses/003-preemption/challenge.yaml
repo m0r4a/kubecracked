@@ -1,0 +1,124 @@
+id: pc-003
+title: Make room for what matters
+category: policy
+resource: priorityclasses
+resources: [pods, nodes]
+type: troubleshoot
+difficulty: 6
+prereqs: [pc-001]
+description: |
+  The worker labelled `kubecracked.dev/pool=pc-003` is full: Deployment `batch` in `kc-pc-003` (2 replicas, low
+  value work) uses nearly all its CPU. Pod **`critical`**, which must run on that worker, is `Pending` with
+  `Insufficient cpu`.
+
+  Get `critical` **running on that worker**, with its CPU request and node selector unchanged, by letting the
+  scheduler **evict batch work** to make room. Don't scale, edit or delete `batch` yourself.
+
+  `critical` needs a PriorityClass of its own: call it **`kc-critical`** (cluster-scoped, clean it up afterwards).
+hints:
+  - "The scheduler only evicts running Pods for a Pending one (preemption) when the Pending Pod has a higher priority."
+  - "Create PriorityClass `kc-critical` with a high `value` (say 1000000), then recreate `critical` with `priorityClassName: kc-critical`: a Pod's priority can't be changed once it exists, even while Pending."
+docs:
+  - title: Pod priority and preemption
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/
+    summary: PriorityClasses and how the scheduler evicts lower-priority Pods
+    explain: pods.spec.priorityClassName
+  - title: Resource management for Pods
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: How CPU requests decide whether a Pod fits on a node
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl label node "$node" kubecracked.dev/pool=pc-003 --overwrite
+    millis() { case "$1" in *m) echo "${1%m}";; *) echo $(( $1 * 1000 ));; esac; }
+    alloc=$(millis "$(kubectl get node "$node" -o jsonpath='{.status.allocatable.cpu}')")
+    used=$(kubectl describe node "$node" | awk '/Allocated resources/,0' | awk '$1 == "cpu" {print $2; exit}')
+    free=$(( alloc - $(millis "$used") ))
+    each=$(( free * 45 / 100 ))
+    want=$(( free * 30 / 100 ))
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: batch
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: batch}
+      template:
+        metadata:
+          labels: {app: batch}
+        spec:
+          nodeSelector:
+            kubecracked.dev/pool: pc-003
+          containers:
+            - name: work
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              resources:
+                requests: {cpu: ${each}m}
+    YAML
+    kubectl rollout status deployment batch -n "$KC_NS" --timeout=120s
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: critical
+    spec:
+      nodeSelector:
+        kubecracked.dev/pool: pc-003
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          resources:
+            requests: {cpu: ${want}m}
+    YAML
+    echo "${want}m" > "$KC_WORKSPACE/.critical-cpu"
+    kubectl get deployment batch -n "$KC_NS" -o jsonpath='{.metadata.generation}' > "$KC_WORKSPACE/.batch-generation"
+solution:
+  notes: |
+    Without a priority, `critical` waits like any other Pod. With PriorityClass `kc-critical` (higher than the
+    default 0 of `batch`), the scheduler picks a victim on the node, evicts one `batch` Pod to free enough CPU,
+    and binds `critical` there (`status.nominatedNodeName` shows it in between). The evicted `batch` Pod is
+    recreated by its Deployment and stays Pending until there's room again.
+  script: |
+    kubectl apply -f - <<'YAML'
+    apiVersion: scheduling.k8s.io/v1
+    kind: PriorityClass
+    metadata:
+      name: kc-critical
+    value: 1000000
+    description: Pods that must run even if batch work has to go
+    YAML
+    kubectl get pod critical -n "$KC_NS" -o json \
+      | sed 's/"spec": {/"spec": {"priorityClassName": "kc-critical",/; s/"priority": 0,//' \
+      | kubectl replace --force -f -
+    kubectl wait pod/critical -n "$KC_NS" --for=condition=Ready --timeout=120s
+checks:
+  - name: critical runs on the pc-003 worker
+    type: script
+    timeout: 120s
+    run: |
+      node=$(kubectl get nodes -l kubecracked.dev/pool=pc-003 -o jsonpath='{.items[0].metadata.name}')
+      on=$(kubectl get pod critical -n "$KC_NS" -o jsonpath='{.spec.nodeName}' 2>/dev/null)
+      [ "$on" = "$node" ] || { echo "critical isn't running on $node"; exit 1; }
+      kubectl wait pod/critical -n "$KC_NS" --for=condition=Ready --timeout=5s > /dev/null 2>&1 || { echo "critical is not Ready"; exit 1; }
+  - name: critical kept its request and uses kc-critical
+    type: script
+    run: |
+      cpu=$(kubectl get pod critical -n "$KC_NS" -o jsonpath='{.spec.containers[0].resources.requests.cpu}')
+      [ "$cpu" = "$(cat "$KC_WORKSPACE/.critical-cpu")" ] || { echo "critical requests $cpu CPU, not $(cat "$KC_WORKSPACE/.critical-cpu")"; exit 1; }
+      [ "$(kubectl get pod critical -n "$KC_NS" -o jsonpath='{.spec.priorityClassName}')" = "kc-critical" ] || { echo "critical doesn't use PriorityClass kc-critical"; exit 1; }
+  - name: batch was left alone
+    type: script
+    run: |
+      gen=$(kubectl get deployment batch -n "$KC_NS" -o jsonpath='{.metadata.generation}')
+      [ "$gen" = "$(cat "$KC_WORKSPACE/.batch-generation")" ] || { echo "Deployment batch was changed: let the scheduler preempt instead"; exit 1; }
+cleanup:
+  resources:
+    - {resource: priorityclasses, name: kc-critical}
+  script: |
+    for n in $(kubectl get nodes -l kubecracked.dev/pool=pc-003 -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl label node "$n" kubecracked.dev/pool-
+    done

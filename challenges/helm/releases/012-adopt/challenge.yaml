@@ -1,0 +1,73 @@
+id: helm-017
+title: The Service that was there first
+category: helm
+resource: releases
+resources: [services]
+type: troubleshoot
+difficulty: 6
+requires: [helm]
+prereqs: [helm-001]
+description: |
+  Before anyone used Helm, someone created Service `web-kc-web` in `kc-helm-017` by hand. Its ClusterIP is now
+  hard-coded in a firewall, so the Service must **not** be deleted or recreated. Installing `./kc-web` as release
+  `web` fails:
+
+  ```
+  Service "web-kc-web" exists and cannot be imported into the current release: invalid ownership metadata
+  ```
+
+  Install release **`web`** (chart `./kc-web`, default values) so it's **deployed** and **manages that same
+  Service** from now on.
+hints:
+  - "Helm refuses to take over objects it didn't create unless they carry its ownership metadata. The error lists exactly which label and annotations are missing."
+  - "Add the label `app.kubernetes.io/managed-by=Helm` and the annotations `meta.helm.sh/release-name=web` and `meta.helm.sh/release-namespace=kc-helm-017` to the Service, then install again."
+  - "Helm 4 applies objects server-side: it may then report a **conflict** with the field manager that created the Service (`kubectl-create`). `--force-conflicts` lets Helm take those fields over. Not `--force-replace`: that recreates the Service."
+docs:
+  - title: Labels and annotations
+    url: https://helm.sh/docs/chart_best_practices/labels/
+    summary: The standard labels Helm and charts put on the objects they manage
+  - title: helm install
+    url: https://helm.sh/docs/helm/helm_install/
+    summary: Install a chart into a release
+setup:
+  script: |
+    kubectl create service clusterip web-kc-web -n "$KC_NS" --tcp=80:80
+    kubectl get service web-kc-web -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.service-uid"
+    helm install web ./kc-web -n "$KC_NS" > /dev/null 2>&1 || true
+solution:
+  notes: |
+    Helm only manages objects labelled `app.kubernetes.io/managed-by: Helm` and annotated with the release's name
+    and namespace. Adding that metadata to the existing Service lets `helm install` (or `upgrade --install`) adopt
+    it: Helm patches it to match the chart instead of creating a new one, so its ClusterIP stays. Helm 4 patches
+    with server-side apply, which also tracks **who owns each field**: fields set by `kubectl create` belong to
+    the `kubectl-create` manager, and `--force-conflicts` transfers them to Helm.
+  script: |
+    helm uninstall web -n "$KC_NS" > /dev/null 2>&1 || true
+    kubectl label service web-kc-web -n "$KC_NS" app.kubernetes.io/managed-by=Helm --overwrite
+    kubectl annotate service web-kc-web -n "$KC_NS" meta.helm.sh/release-name=web meta.helm.sh/release-namespace="$KC_NS" --overwrite
+    force=""
+    helm install --help | grep -q -- --force-conflicts && force=--force-conflicts
+    helm install web ./kc-web -n "$KC_NS" --wait $force
+checks:
+  - name: release web is deployed
+    type: helm
+    release: web
+    assert:
+      - path: .info.status
+        equals: deployed
+  - name: web-kc-web is the original Service
+    type: script
+    run: |
+      uid=$(kubectl get service web-kc-web -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null)
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.service-uid")" ] || { echo "Service web-kc-web was deleted or recreated: its ClusterIP changed"; exit 1; }
+  - name: release web manages it
+    resource: services
+    objName: web-kc-web
+    assert:
+      - path: '.metadata.annotations.meta\.helm\.sh/release-name'
+        equals: web
+      - path: '.metadata.labels.app\.kubernetes\.io/instance'
+        equals: web
+cleanup:
+  helm:
+    - release: web
