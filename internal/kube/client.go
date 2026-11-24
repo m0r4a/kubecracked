@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	authv1 "k8s.io/api/authorization/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -105,6 +106,31 @@ func New(s Settings) (*Client, error) {
 		mapper:    mapper,
 		short:     restmapper.NewShortcutExpander(mapper, disc, func(string) {}),
 	}, nil
+}
+
+// Healthy reports why the cluster can't run challenges, or nil: the API
+// server must be ready and kc's user must still be allowed everything. A
+// challenge that breaks the cluster for good (an empty etcd loses kubeadm's
+// admin RBAC) fails the second test.
+func (c *Client) Healthy(ctx context.Context) error {
+	ready, err := c.Typed.Discovery().RESTClient().Get().AbsPath("/readyz").DoRaw(ctx)
+	if err != nil {
+		return fmt.Errorf("the API server isn't ready: %w", err)
+	}
+	if strings.TrimSpace(string(ready)) != "ok" {
+		return fmt.Errorf("the API server isn't ready: %s", ready)
+	}
+	review := &authv1.SelfSubjectAccessReview{Spec: authv1.SelfSubjectAccessReviewSpec{
+		ResourceAttributes: &authv1.ResourceAttributes{Verb: "*", Group: "*", Resource: "*"},
+	}}
+	out, err := c.Typed.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
+	if err != nil {
+		return fmt.Errorf("checking permissions: %w", err)
+	}
+	if !out.Status.Allowed {
+		return fmt.Errorf("kc's user is no longer allowed everything on the cluster")
+	}
+	return nil
 }
 
 // NewFromClients builds a Client from clients that already exist, with a

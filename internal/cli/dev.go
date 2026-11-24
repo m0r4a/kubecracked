@@ -78,6 +78,9 @@ func devCmd(app **App) *cobra.Command {
 			r := runner.New(a.Catalog, k, st, tmp+"/ws")
 			ctx, cancel := signalCtx(0)
 			defer cancel()
+			if err := k.Healthy(ctx); err != nil {
+				return fmt.Errorf("the cluster can't run challenges: %w", err)
+			}
 			env := k.Probe(ctx)
 			skip := map[string]bool{}
 			for _, s := range strings.Split(skipReq, ",") {
@@ -88,6 +91,9 @@ func devCmd(app **App) *cobra.Command {
 
 			var mu sync.Mutex
 			var failed []string
+			// broken names the challenge after which the cluster stopped being
+			// healthy: the rest are skipped instead of failing one by one.
+			var broken string
 			sem := make(chan struct{}, max(parallel, 1))
 			var wg sync.WaitGroup
 			for _, ch := range targets {
@@ -104,8 +110,19 @@ func devCmd(app **App) *cobra.Command {
 					lipgloss.Printf("%s %-28s %s\n", theme.Warning.Render("-"), ch.ID, theme.Dim.Render("skipped, needs "+strings.Join(miss, ",")))
 					continue
 				}
-				wg.Add(1)
 				sem <- struct{}{}
+				mu.Lock()
+				after := broken
+				if after != "" {
+					failed = append(failed, ch.ID)
+					lipgloss.Printf("%s %-28s %s\n", theme.Bad.Render(theme.IconFail), ch.ID, theme.Dim.Render("not run, the cluster broke after "+after))
+				}
+				mu.Unlock()
+				if after != "" {
+					<-sem
+					continue
+				}
+				wg.Add(1)
 				go func(ch *challenge.Challenge) {
 					defer wg.Done()
 					defer func() { <-sem }()
@@ -118,8 +135,13 @@ func devCmd(app **App) *cobra.Command {
 					if err == nil {
 						err = checkExplains(cctx, k.Settings, ch)
 					}
+					healthErr := waitHealthy(ctx, k, 3*time.Minute)
 					mu.Lock()
 					defer mu.Unlock()
+					if healthErr != nil && broken == "" {
+						broken = ch.ID
+						lipgloss.Printf("%s %s\n", theme.Bad.Render(theme.IconFail), theme.Bad.Render(fmt.Sprintf("the cluster is broken after %s (%v): stopping", ch.ID, healthErr)))
+					}
 					dur := theme.Dim.Render(time.Since(start).Round(time.Second).String())
 					switch {
 					case err != nil:
@@ -163,6 +185,24 @@ func devCmd(app **App) *cobra.Command {
 	test.Flags().StringVar(&skipReq, "skip", "", "skip challenges with these requirements (comma separated)")
 	dev.AddCommand(test, devDocsCmd(app))
 	return dev
+}
+
+// waitHealthy waits until the cluster is healthy again (a node challenge's
+// reset restarts the API server), for up to timeout.
+func waitHealthy(ctx context.Context, k *kube.Client, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := k.Healthy(hctx)
+		cancel()
+		if err == nil || time.Now().After(deadline) || ctx.Err() != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
+	}
 }
 
 // checkExplains runs the kubectl explain path of every doc, so a typo or a
