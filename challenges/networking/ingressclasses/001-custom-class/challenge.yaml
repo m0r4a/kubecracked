@@ -49,6 +49,13 @@ checks:
     assert:
       - path: '.metadata.annotations.ingressclass\.kubernetes\.io/is-default-class'
         notEquals: "true"
+  - name: an Ingress without a class doesn't get kc-internal
+    type: script
+    run: |
+      # The DefaultIngressClass admission plugin fills in the default class: a server dry run shows what it would pick.
+      cls=$(kubectl create ingress kc-probe -n default --rule='probe.example/=probe:80' --dry-run=server -o jsonpath='{.spec.ingressClassName}' 2>&1) \
+        || { echo "creating an Ingress fails: $cls"; exit 1; }
+      [ "$cls" != kc-internal ] || { echo "a new Ingress without ingressClassName gets kc-internal: it's acting as the default"; exit 1; }
 cleanup:
   resources:
     - {resource: ingressclasses, name: kc-internal}

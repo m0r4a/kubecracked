@@ -11,6 +11,8 @@ description: |
   - runs **every 5 minutes**
   - executes `busybox:1.37` with `date`
   - keeps only the last **2** successful and **1** failed Jobs
+
+  `kc verify` also runs it once (`kubectl create job --from=cronjob/heartbeat`) and expects the date in its output.
 hints:
   - "Cron syntax: minute hour day-of-month month day-of-week."
   - "`successfulJobsHistoryLimit` / `failedJobsHistoryLimit`; the Pod template lives in `spec.jobTemplate.spec.template`."
@@ -66,3 +68,14 @@ checks:
     assert:
       - path: .spec.jobTemplate.spec.template.spec.containers[0].image
         equals: busybox:1.37
+  - name: a Job created from heartbeat runs and prints the date
+    type: script
+    timeout: 60s
+    run: |
+      j=kc-probe-$(date +%s)
+      out=$(kubectl create job "$j" --from=cronjob/heartbeat -n "$KC_NS" 2>&1) || { echo "can't create a Job from CronJob heartbeat: $out"; exit 1; }
+      kubectl wait job/"$j" -n "$KC_NS" --for=condition=Complete --timeout=20s > /dev/null 2>&1 && done=1 || done=0
+      logs=$(kubectl logs job/"$j" -n "$KC_NS" 2>/dev/null || true)
+      kubectl delete job "$j" -n "$KC_NS" --wait=false > /dev/null
+      [ "$done" = 1 ] || { echo "Job $j (from heartbeat) didn't complete within 20s"; exit 1; }
+      echo "$logs" | grep -Eq '20[0-9][0-9]' || { echo "Job $j completed but printed '$logs'"; exit 1; }

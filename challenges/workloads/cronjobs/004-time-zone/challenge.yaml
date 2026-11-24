@@ -13,6 +13,9 @@ description: |
   - runs at **09:00, Monday to Friday**, in the **`America/Mexico_City`** time zone
   - runs `busybox:1.37` with `echo "standup time"`
   - skips a run if it can't start within **300 seconds** of its scheduled time (for example after an outage)
+
+  `kc verify` also runs it once (`kubectl create job --from=cronjob/standup`) and expects `standup time` in its
+  output.
 hints:
   - "CronJobs have a `timeZone` field. Don't put `TZ=` inside the schedule."
   - "`schedule: \"0 9 * * 1-5\"`, `timeZone: America/Mexico_City`, `startingDeadlineSeconds: 300`."
@@ -68,3 +71,14 @@ checks:
     assert:
       - path: .spec.jobTemplate.spec.template.spec.containers[0].image
         equals: busybox:1.37
+  - name: a Job created from standup runs and prints standup time
+    type: script
+    timeout: 60s
+    run: |
+      j=kc-probe-$(date +%s)
+      out=$(kubectl create job "$j" --from=cronjob/standup -n "$KC_NS" 2>&1) || { echo "can't create a Job from CronJob standup: $out"; exit 1; }
+      kubectl wait job/"$j" -n "$KC_NS" --for=condition=Complete --timeout=20s > /dev/null 2>&1 && done=1 || done=0
+      logs=$(kubectl logs job/"$j" -n "$KC_NS" 2>/dev/null || true)
+      kubectl delete job "$j" -n "$KC_NS" --wait=false > /dev/null
+      [ "$done" = 1 ] || { echo "Job $j (from standup) didn't complete within 20s"; exit 1; }
+      echo "$logs" | grep -Eq 'standup time' || { echo "Job $j completed but printed '$logs'"; exit 1; }

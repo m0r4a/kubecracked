@@ -63,6 +63,15 @@ checks:
     assert:
       - path: '.metadata.annotations.storageclass\.kubernetes\.io/is-default-class'
         notEquals: "true"
+  - name: a claim without a class doesn't get kc-local-slow
+    type: script
+    run: |
+      # The DefaultStorageClass admission plugin fills in the default class (the newest one, if several are marked
+      # default): a server dry run shows what it would pick.
+      cls=$(printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kc-probe}\nspec:\n  accessModes: [ReadWriteOnce]\n  resources: {requests: {storage: 1Gi}}\n' \
+        | kubectl create -n default --dry-run=server -f - -o jsonpath='{.spec.storageClassName}' 2>&1) \
+        || { echo "creating a claim fails: $cls"; exit 1; }
+      [ "$cls" != kc-local-slow ] || { echo "a new claim without storageClassName gets kc-local-slow: it's acting as the default"; exit 1; }
 cleanup:
   resources:
     - {resource: storageclasses, name: kc-local-slow}
