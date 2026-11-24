@@ -1,0 +1,101 @@
+id: pdb-006
+title: One database Pod at a time
+category: policy
+resource: poddisruptionbudgets
+resources: [statefulsets]
+type: imperative
+difficulty: 3
+prereqs: [pdb-001]
+description: |
+  StatefulSet `db` in `kc-pdb-006` runs a 3-member database cluster that survives losing one member, never two.
+
+  Create a PodDisruptionBudget **`db-pdb`** that lets voluntary disruptions (drains, evictions) take down
+  **at most one** `db` Pod at a time, and keeps working if the StatefulSet is later scaled up.
+
+  To check it, `kc verify` evicts one `db` Pod for real and then asks whether a second one could go too.
+hints:
+  - "`kubectl create pdb --help`: `--selector` and either `--min-available` or `--max-unavailable`."
+  - "`maxUnavailable: 1` follows the replica count; `minAvailable: 2` would allow two disruptions at 4 replicas."
+docs:
+  - title: Disruptions
+    url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+    summary: Voluntary disruptions, how a PDB limits them, and the Eviction API
+    explain: poddisruptionbudgets.spec.maxUnavailable
+  - title: Specifying a Disruption Budget
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    summary: minAvailable or maxUnavailable, and checking the status of a PDB
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      clusterIP: None
+      selector: {app: db}
+      ports: [{port: 5432}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: db
+    spec:
+      serviceName: db
+      replicas: 3
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: db
+              image: busybox:1.37
+              command: [sleep, "86400"]
+  waitFor: [statefulset/db]
+solution:
+  notes: |
+    `maxUnavailable: 1` means "at most one Pod down", whatever the replica count, which is what a quorum-based
+    cluster of 3 (or 5) needs. Each eviction is counted against the budget straight away (the Pod is recorded
+    in `status.disruptedPods`), so a second eviction is refused until the first Pod is back and Ready, even
+    before the controller has recomputed anything.
+  script: |
+    kubectl create pdb db-pdb -n "$KC_NS" --selector=app=db --max-unavailable=1
+checks:
+  - name: db-pdb covers the 3 db Pods
+    resource: poddisruptionbudgets
+    objName: db-pdb
+    timeout: 60s
+    assert:
+      - path: .status.expectedPods
+        equals: 3
+  - name: db-pdb follows the replica count
+    resource: poddisruptionbudgets
+    objName: db-pdb
+    assert:
+      - path: .spec.maxUnavailable
+        exists: true
+        message: with minAvailable, scaling db up would allow more than one disruption at a time
+  - name: only one db Pod can be evicted at a time
+    type: script
+    timeout: 90s
+    run: |
+      # Ask the Eviction API, as a drain does; "dry" only asks.
+      evict() {
+        body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"}"
+        [ "${2:-}" = dry ] && body="$body,\"deleteOptions\":{\"dryRun\":[\"All\"]}"
+        kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body}" 2>&1
+      }
+      # Wait for a settled budget, evict one Pod for real, then a second eviction must be refused.
+      for _ in $(seq 1 15); do
+        [ "$(kubectl get pdb db-pdb -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}' 2>/dev/null)" = 1 ] && break
+        sleep 1
+      done
+      [ "$(kubectl get pdb db-pdb -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}' 2>/dev/null)" = 1 ] \
+        || { echo "db-pdb doesn't allow exactly 1 disruption (kubectl get pdb db-pdb)"; exit 1; }
+      first=$(kubectl get pods -n "$KC_NS" -l app=db -o jsonpath='{.items[0].metadata.name}')
+      second=$(kubectl get pods -n "$KC_NS" -l app=db -o jsonpath='{.items[1].metadata.name}')
+      out=$(evict "$first") || { echo "evicting $first fails: $out"; exit 1; }
+      out=$(evict "$second" dry) && { echo "right after evicting $first, $second could be evicted too"; exit 1; }
+      echo "$out" | grep -q 'disruption budget' || { echo "evicting $second fails, but not because of the budget: $out"; exit 1; }

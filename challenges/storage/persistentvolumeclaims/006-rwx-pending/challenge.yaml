@@ -1,0 +1,111 @@
+id: pvc-006
+title: The claim nobody can provision
+category: storage
+resource: persistentvolumeclaims
+resources: [deployments, storageclasses]
+type: troubleshoot
+difficulty: 3
+requires: [default-storage]
+prereqs: [pvc-001]
+description: |
+  Deployment `uploads` in `kc-pvc-006` (1 replica) stores files in PVC `uploads-data`. Its Pod has been Pending
+  since it was created, and the claim never binds.
+
+  Get `uploads` Running with its data on a PersistentVolumeClaim called `uploads-data` from the cluster's
+  default StorageClass, mounted at `/data` and writable. One replica is all it will ever run.
+hints:
+  - "`kubectl describe pvc uploads-data` shows what the provisioner said."
+  - "The default StorageClass can only provide volumes for one node at a time. A claim's access modes can't be changed: delete and recreate it (the Pod waits for it)."
+docs:
+  - title: "Persistent volumes: access modes"
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes
+    summary: ReadWriteOnce, ReadOnlyMany, ReadWriteMany and ReadWriteOncePod, and who supports what
+    explain: persistentvolumeclaims.spec.accessModes
+  - title: Storage classes
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/
+    summary: Provisioners and the default StorageClass
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: uploads-data
+    spec:
+      accessModes: [ReadWriteMany]
+      resources:
+        requests:
+          storage: 50Mi
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: uploads
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: uploads}
+      template:
+        metadata:
+          labels: {app: uploads}
+        spec:
+          containers:
+            - name: app
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: uploads-data
+solution:
+  notes: |
+    The claim asked for `ReadWriteMany`, and the default provisioner (kind's `local-path`, a directory on one
+    node) only offers `ReadWriteOnce`/`ReadWriteOncePod`: `ProvisioningFailed: NodePath only supports
+    ReadWriteOnce...`. Access modes are a request the StorageClass must be able to satisfy, not a wish. RWX needs
+    shared storage (NFS, CephFS, a cloud file service). A claim's access modes are immutable, so it is recreated.
+  script: |
+    kubectl delete pvc uploads-data -n "$KC_NS" --wait=false
+    kubectl delete pod -n "$KC_NS" -l app=uploads --wait=false
+    kubectl wait --for=delete pvc/uploads-data -n "$KC_NS" --timeout=60s || true
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: uploads-data
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Mi
+    YAML
+    kubectl rollout status deployment/uploads -n "$KC_NS" --timeout=120s
+checks:
+  - name: uploads-data is Bound
+    resource: persistentvolumeclaims
+    objName: uploads-data
+    timeout: 120s
+    assert:
+      - path: .status.phase
+        equals: Bound
+  - name: uploads is available
+    resource: deployments
+    objName: uploads
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+  - name: uploads mounts uploads-data
+    resource: deployments
+    objName: uploads
+    assert:
+      - path: .spec.template.spec.volumes[*].persistentVolumeClaim.claimName
+        contains: uploads-data
+  - name: /data is writable
+    type: exec
+    selector: app=uploads
+    timeout: 60s
+    command: [sh, -c, "echo ok > /data/kc-probe && cat /data/kc-probe"]
+    output:
+      equals: ok

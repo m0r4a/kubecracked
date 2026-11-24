@@ -1,0 +1,123 @@
+id: pdb-005
+title: A broken Pod blocks the drain
+category: policy
+resource: poddisruptionbudgets
+resources: [pods]
+type: troubleshoot
+difficulty: 5
+prereqs: [pdb-002]
+description: |
+  In `kc-pdb-005`, budget `web-pdb` keeps **at least 3** `app=web` Pods up. Three Pods match: two from Deployment
+  `web`, which are healthy, and `web-canary`, which has never become Ready. A node drain now hangs on
+  `web-canary`: the broken Pod can't be evicted because the budget is already short.
+
+  Make unhealthy `web` Pods evictable even while the budget is short, so a broken Pod never blocks a drain:
+
+  - evicting `web-canary` must succeed;
+  - evicting a **healthy** `web` Pod must still be refused;
+  - keep `minAvailable: 3` and don't delete or fix `web-canary`.
+
+  `kc verify` asks the Eviction API with dry runs, so nothing is really evicted.
+hints:
+  - "`kubectl get pdb web-pdb -o yaml`: compare `currentHealthy` and `desiredHealthy`. Unhealthy Pods count too when the API decides on an eviction."
+  - "`kubectl explain pdb.spec.unhealthyPodEvictionPolicy`."
+docs:
+  - title: Disruptions
+    url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+    summary: Voluntary disruptions, how a PDB limits them, and the Eviction API
+    explain: poddisruptionbudgets.spec.unhealthyPodEvictionPolicy
+  - title: Unhealthy Pod eviction policy
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/#unhealthy-pod-eviction-policy
+    summary: IfHealthyBudget vs AlwaysAllow for Pods that are running but not Ready
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web-canary
+      labels: {app: web}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: web
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          readinessProbe:
+            exec:
+              command: ["false"]
+            periodSeconds: 5
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: web-pdb
+    spec:
+      minAvailable: 3
+      selector:
+        matchLabels: {app: web}
+  waitFor: [deployment/web]
+  script: |
+    kubectl wait --for=jsonpath='{.status.phase}'=Running pod/web-canary -n "$KC_NS" --timeout=60s
+solution:
+  notes: |
+    By default (`unhealthyPodEvictionPolicy: IfHealthyBudget`), a running but not-Ready Pod can only be evicted
+    while the application has all the healthy Pods the budget wants. Here 2 healthy Pods are fewer than 3, so
+    even the broken canary was protected, and the drain waited forever for a Pod that would never become
+    healthy. `AlwaysAllow` lets unhealthy Pods be evicted regardless; healthy ones are still counted against
+    the budget, so the guarantee for real traffic doesn't change.
+  script: |
+    kubectl patch pdb web-pdb -n "$KC_NS" --type merge -p '{"spec":{"unhealthyPodEvictionPolicy":"AlwaysAllow"}}'
+checks:
+  - name: web-pdb still wants 3 Pods and web-canary is still there
+    resource: poddisruptionbudgets
+    objName: web-pdb
+    assert:
+      - path: .spec.minAvailable
+        equals: 3
+  - name: web-canary is still not Ready
+    resource: pods
+    objName: web-canary
+    assert:
+      - path: '.status.conditions[?(@.type=="Ready")].status'
+        equals: "False"
+  - name: web-canary can be evicted
+    type: script
+    timeout: 60s
+    run: |
+      # Ask the Eviction API, as a drain does; "dry" only asks.
+      evict() {
+        body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"}"
+        [ "${2:-}" = dry ] && body="$body,\"deleteOptions\":{\"dryRun\":[\"All\"]}"
+        kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body}" 2>&1
+      }
+      out=$(evict web-canary dry) || { echo "evicting web-canary fails: $out"; exit 1; }
+  - name: a healthy web Pod is still protected
+    type: script
+    timeout: 60s
+    run: |
+      # Ask the Eviction API, as a drain does; "dry" only asks.
+      evict() {
+        body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"}"
+        [ "${2:-}" = dry ] && body="$body,\"deleteOptions\":{\"dryRun\":[\"All\"]}"
+        kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body}" 2>&1
+      }
+      p=$(kubectl get pods -n "$KC_NS" -l app=web,pod-template-hash -o jsonpath='{.items[0].metadata.name}')
+      out=$(evict "$p" dry) && { echo "a healthy web Pod ($p) can be evicted: the budget no longer protects web"; exit 1; }
+      echo "$out" | grep -q 'disruption budget' || { echo "evicting $p fails, but not because of the budget: $out"; exit 1; }

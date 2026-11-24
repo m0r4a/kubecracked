@@ -1,0 +1,100 @@
+id: pdb-004
+title: Two budgets, no evictions
+category: policy
+resource: poddisruptionbudgets
+resources: [deployments]
+type: troubleshoot
+difficulty: 5
+prereqs: [pdb-001]
+description: |
+  Node drains in the cluster get stuck on the `web` Pods of `kc-pdb-004`, with an error that doesn't mention the
+  budget being exhausted: `web` runs 3 healthy replicas and should tolerate losing one.
+
+  Make it possible to evict a `web` Pod again, while **at least 2** `web` Pods stay guaranteed during voluntary
+  disruptions. Keep 3 replicas.
+
+  `kc verify` asks the Eviction API with a dry run, so nothing is really evicted.
+hints:
+  - "Try it: `kubectl drain` is noisy, but the eviction error says it all. Then `kubectl get pdb` and compare every budget's selector with the `web` Pods' labels."
+  - "The Eviction API refuses Pods covered by more than one PodDisruptionBudget. Leave one budget covering `web`."
+docs:
+  - title: Disruptions
+    url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+    summary: Voluntary disruptions, how a PDB limits them, and the Eviction API
+    explain: poddisruptionbudgets.spec.selector
+  - title: API-initiated eviction
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/
+    summary: How the Eviction API decides, and the errors it returns
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web, tier: frontend}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: web-pdb
+    spec:
+      minAvailable: 2
+      selector:
+        matchLabels: {app: web}
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: frontend-pdb
+    spec:
+      maxUnavailable: 1
+      selector:
+        matchLabels: {tier: frontend}
+  waitFor: [deployment/web]
+solution:
+  notes: |
+    Both `web-pdb` (`app=web`) and an old `frontend-pdb` (`tier=frontend`) selected the `web` Pods. The Eviction
+    API refuses Pods covered by more than one budget (`This pod has more than one PodDisruptionBudget, which the
+    eviction subresource does not support`, a 500), so every drain retried forever. One budget per set of Pods:
+    deleting the leftover (or making the selectors disjoint) fixes it, and `web-pdb` still keeps 2 Pods up.
+  script: |
+    kubectl delete pdb frontend-pdb -n "$KC_NS"
+checks:
+  - name: web keeps 3 replicas
+    resource: deployments
+    objName: web
+    assert:
+      - path: .spec.replicas
+        equals: 3
+  - name: every budget still guarantees at least 2 web Pods
+    resource: poddisruptionbudgets
+    assert:
+      - path: .status.desiredHealthy
+        gte: 2
+        message: a PDB in the namespace lets fewer than 2 web Pods run
+  - name: a web Pod can be evicted
+    type: script
+    timeout: 60s
+    run: |
+      # Ask the Eviction API, as a drain does; "dry" only asks.
+      evict() {
+        body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"}"
+        [ "${2:-}" = dry ] && body="$body,\"deleteOptions\":{\"dryRun\":[\"All\"]}"
+        kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body}" 2>&1
+      }
+      p=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{.items[0].metadata.name}')
+      out=$(evict "$p" dry) || { echo "evicting $p fails: $out"; exit 1; }
+  - name: web is still protected by a budget
+    resource: poddisruptionbudgets
+    count: {gte: 1}

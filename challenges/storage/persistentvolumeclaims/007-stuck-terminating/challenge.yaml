@@ -1,0 +1,114 @@
+id: pvc-007
+title: A claim stuck in Terminating
+category: storage
+resource: persistentvolumeclaims
+resources: [pods]
+type: troubleshoot
+difficulty: 3
+requires: [default-storage]
+prereqs: [pvc-001]
+description: |
+  Someone deleted PVC `old-cache` in `kc-pvc-007` a while ago. It has been `Terminating` ever since.
+
+  Finish deleting `old-cache` **properly**: whatever still uses it must be gone, and don't remove finalizers by
+  hand (that would leave a running Pod writing to a volume Kubernetes thinks is deleted). Pod `app` and its
+  claim `cache` must not be touched.
+hints:
+  - "`kubectl describe pvc old-cache`: the `Finalizers` line and `Used By` explain the wait."
+  - "`kubernetes.io/pvc-protection` holds a claim while a Pod uses it. Delete the Pod that still uses `old-cache`."
+docs:
+  - title: "Persistent volumes: storage object in use protection"
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#storage-object-in-use-protection
+    summary: Why a claim used by a Pod isn't removed until the Pod is gone
+    explain: persistentvolumeclaims.metadata.finalizers
+  - title: Finalizers
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+    summary: How finalizers delay deletion, and why removing them by hand is risky
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: old-cache
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Mi
+    ---
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: cache
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: legacy-worker
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: worker
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - name: data
+              mountPath: /cache
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: old-cache
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: app
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - name: data
+              mountPath: /cache
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: cache
+  waitFor: [pod/legacy-worker, pod/app]
+  script: |
+    kubectl get pod app -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.keep"
+    kubectl delete pvc old-cache -n "$KC_NS" --wait=false
+solution:
+  notes: |
+    Deleting a claim that a Pod still mounts only sets its `deletionTimestamp`: the `kubernetes.io/pvc-protection`
+    finalizer keeps it (and its volume) until no Pod uses it, so data isn't pulled from under a running
+    container. `kubectl describe pvc` lists the Pods under `Used By`. Deleting `legacy-worker` lets the
+    controller remove the finalizer and the claim goes away. Removing the finalizer by hand would delete the
+    claim while the Pod still writes to the volume.
+  script: |
+    kubectl delete pod legacy-worker -n "$KC_NS"
+    kubectl wait --for=delete pvc/old-cache -n "$KC_NS" --timeout=60s
+checks:
+  - name: old-cache is gone
+    resource: persistentvolumeclaims
+    objName: old-cache
+    timeout: 60s
+    absent: true
+  - name: no Pod uses old-cache any more
+    type: script
+    run: |
+      users=$(kubectl get pods -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.name} {.spec.volumes[*].persistentVolumeClaim.claimName}{"\n"}{end}' | awk '/old-cache/ {print $1}')
+      [ -z "$users" ] || { echo "still using old-cache: $users"; exit 1; }
+  - name: app and cache were not touched
+    type: script
+    run: |
+      uid=$(kubectl get pod app -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "Pod app was deleted or replaced"; exit 1; }
+      [ "$(kubectl get pvc cache -n "$KC_NS" -o jsonpath='{.status.phase}')" = Bound ] || { echo "claim cache is not Bound"; exit 1; }

@@ -1,0 +1,97 @@
+id: pdb-007
+title: The budget that protects nothing
+category: policy
+resource: poddisruptionbudgets
+resources: [deployments]
+type: troubleshoot
+difficulty: 3
+prereqs: [pdb-001]
+description: |
+  `kc-pdb-007` has budget `api-pdb`, meant to keep **at least 2** of the 3 `api` Pods up during node
+  maintenance. During the last drain, all three `api` Pods were evicted at once anyway.
+
+  Fix `api-pdb` so it really protects the `api` Pods: at most one can be evicted at a time while 3 run.
+  Keep `minAvailable: 2` and 3 replicas.
+
+  To check it, `kc verify` evicts one `api` Pod for real and then asks whether a second one could go too.
+hints:
+  - "`kubectl get pdb api-pdb`: how many Pods does it expect? `kubectl describe pdb api-pdb` shows its selector."
+  - "Compare the selector with `kubectl get pods --show-labels`."
+docs:
+  - title: Disruptions
+    url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+    summary: Voluntary disruptions, how a PDB limits them, and the Eviction API
+    explain: poddisruptionbudgets.status.expectedPods
+  - title: Specifying a Disruption Budget
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    summary: minAvailable or maxUnavailable, and checking the status of a PDB
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: api-pdb
+    spec:
+      minAvailable: 2
+      selector:
+        matchLabels: {app: api-server}
+  waitFor: [deployment/api]
+solution:
+  notes: |
+    The budget's selector asked for `app=api-server`, which no Pod has, so `expectedPods` was 0 and it allowed
+    any eviction: a PDB that selects nothing is silently useless. With `app=api` it counts the 3 Pods and allows
+    one disruption. A PDB's selector can be updated in place (`policy/v1`).
+  script: |
+    kubectl patch pdb api-pdb -n "$KC_NS" --type merge -p '{"spec":{"selector":{"matchLabels":{"app":"api"}}}}'
+checks:
+  - name: api-pdb keeps minAvailable 2
+    resource: poddisruptionbudgets
+    objName: api-pdb
+    assert:
+      - path: .spec.minAvailable
+        equals: 2
+  - name: api keeps 3 replicas
+    resource: deployments
+    objName: api
+    assert:
+      - path: .spec.replicas
+        equals: 3
+  - name: only one api Pod can be evicted at a time
+    type: script
+    timeout: 90s
+    run: |
+      # Ask the Eviction API, as a drain does; "dry" only asks.
+      evict() {
+        body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"}"
+        [ "${2:-}" = dry ] && body="$body,\"deleteOptions\":{\"dryRun\":[\"All\"]}"
+        kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body}" 2>&1
+      }
+      # Wait for a settled budget, evict one Pod for real, then a second eviction must be refused.
+      for _ in $(seq 1 15); do
+        [ "$(kubectl get pdb api-pdb -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}' 2>/dev/null)" = 1 ] && break
+        sleep 1
+      done
+      [ "$(kubectl get pdb api-pdb -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}' 2>/dev/null)" = 1 ] \
+        || { echo "api-pdb doesn't allow exactly 1 disruption (kubectl get pdb api-pdb)"; exit 1; }
+      first=$(kubectl get pods -n "$KC_NS" -l app=api -o jsonpath='{.items[0].metadata.name}')
+      second=$(kubectl get pods -n "$KC_NS" -l app=api -o jsonpath='{.items[1].metadata.name}')
+      out=$(evict "$first") || { echo "evicting $first fails: $out"; exit 1; }
+      out=$(evict "$second" dry) && { echo "right after evicting $first, $second could be evicted too"; exit 1; }
+      echo "$out" | grep -q 'disruption budget' || { echo "evicting $second fails, but not because of the budget: $out"; exit 1; }
