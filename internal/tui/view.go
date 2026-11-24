@@ -248,15 +248,14 @@ func (m *model) viewHeader() string {
 	logo := theme.Logo.Render(theme.IconLogo + " kubecracked")
 	cluster := theme.Dim.Render(" connecting…")
 	if m.envLoaded {
-		var feats []string
+		// Only what the cluster lacks: those challenges can't run here (kc doctor lists everything).
+		var missing []string
 		for _, r := range challenge.KnownRequirements {
-			if m.env.Has[r] {
-				feats = append(feats, theme.Ok.Render(theme.IconPass+" ")+theme.Dim.Render(r))
-			} else {
-				feats = append(feats, theme.Dim.Render(theme.IconFail+" "+r))
+			if !m.env.Has[r] {
+				missing = append(missing, theme.Bad.Render(theme.IconFail+" "+r))
 			}
 		}
-		cluster = " " + theme.Soft.Render(m.env.Context) + theme.Dim.Render(" "+m.env.ServerVersion+fmt.Sprintf(" - %d nodes  ", m.env.Nodes)) + strings.Join(feats, " ")
+		cluster = " " + theme.Soft.Render(m.env.Context) + theme.Dim.Render(" "+m.env.ServerVersion+fmt.Sprintf(" - %d nodes  ", m.env.Nodes)) + strings.Join(missing, " ")
 	} else if m.env.Err != nil {
 		cluster = " " + theme.Bad.Render("cluster unreachable")
 	}

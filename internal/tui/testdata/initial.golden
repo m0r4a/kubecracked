@@ -1,4 +1,4 @@
- 󱃾 kubecracked  kind-test v1.34.0 - 3 nodes   cilium  helm  metrics  ingress  default-… 0 pts -  0 - 0/2
+ 󱃾 kubecracked  kind-test v1.34.0 - 3 nodes   helm  metrics  ingress  default-storage … 0 pts -  0 - 0/2
  1 Challenges   2 Progress   3 Help                                                                           
 ╭──────────────────────────────────────────╮ ╭───────────────────────────────────────────────────────────────╮
 │ WORKLOADS                            0/1 │ │ ▰▱▱▱▱▱▱▱▱▱  lv1  10 pts                                       │
