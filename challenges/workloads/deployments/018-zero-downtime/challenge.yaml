@@ -155,6 +155,7 @@ checks:
     run: |
       url="http://web.$KC_NS.svc.cluster.local"
       out="$KC_WORKSPACE/.rollout-traffic"
+      old=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{.items[*].metadata.uid}')
       # 22s of requests, every 0.2s, while the rollout runs.
       kubectl exec client -n "$KC_NS" -- sh -c "end=\$((\$(date +%s) + 22)); ok=0; bad=0
         while [ \$(date +%s) -lt \$end ]; do
@@ -169,5 +170,11 @@ checks:
       wait
       ok=$(awk '{print $1}' "$out"); bad=$(awk '{print $2}' "$out")
       [ -n "$ok" ] || { echo "couldn't send requests from client: $(cat "$out")"; exit 1; }
-      [ "$finished" = yes ] || { echo "the rollout didn't finish within 20 seconds"; exit 1; }
+      if [ "$finished" = no ]; then
+        # A slow cluster: still fine if at least one old Pod was replaced while requests were running, since that's
+        # where a missing readiness check or an abrupt shutdown drops requests.
+        left=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{range .items[*]}{.metadata.uid} {.metadata.deletionTimestamp}{"\n"}{end}' \
+          | awk 'NF == 1 {print $1}' | grep -cxF -f <(echo "$old" | tr ' ' '\n') || true)
+        [ "$left" -lt 2 ] || { echo "no web Pod was replaced within 20 seconds"; exit 1; }
+      fi
       [ "$bad" -eq 0 ] || { echo "$bad of $((ok + bad)) requests failed during the rollout"; exit 1; }

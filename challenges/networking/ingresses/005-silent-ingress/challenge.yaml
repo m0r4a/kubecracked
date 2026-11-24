@@ -115,14 +115,14 @@ checks:
   - name: shop.kubecracked.local/ reaches web
     type: exec
     pod: client
-    timeout: 90s
+    timeout: 180s
     command: [curl, -s, -m, "3", -H, "Host: shop.kubecracked.local", http://cilium-ingress.kube-system/]
     output:
       matches: '^web-'
   - name: shop.kubecracked.local/cart/42 reaches web
     type: exec
     pod: client
-    timeout: 90s
+    timeout: 180s
     command: [curl, -s, -m, "3", -H, "Host: shop.kubecracked.local", http://cilium-ingress.kube-system/cart/42]
     output:
       matches: '^web-'

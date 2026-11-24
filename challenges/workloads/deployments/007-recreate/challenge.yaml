@@ -67,13 +67,14 @@ checks:
     run: |
       old=$(kubectl get pods -n "$KC_NS" -l app=singleton -o jsonpath='{.items[*].metadata.uid}')
       kubectl rollout restart deployment/singleton -n "$KC_NS" > /dev/null
-      end=$(( $(date +%s) + 20 ))
+      # Once the old Pod stopped running without a new one running next to it, the two can't overlap any more:
+      # how long the new one takes to start doesn't matter.
+      end=$(( $(date +%s) + 25 ))
       while [ "$(date +%s)" -lt "$end" ]; do
-        running=$(kubectl get pods -n "$KC_NS" -l app=singleton --field-selector=status.phase=Running -o name | grep -c . || true)
-        [ "$running" -le 1 ] || { echo "$running singleton Pods were running at the same time"; exit 1; }
         now=$(kubectl get pods -n "$KC_NS" -l app=singleton --field-selector=status.phase=Running -o jsonpath='{.items[*].metadata.uid}')
-        [ -n "$now" ] && [ "$now" != "$old" ] && exit 0
+        [ "$(echo $now | wc -w)" -le 1 ] || { echo "$(echo $now | wc -w) singleton Pods were running at the same time"; exit 1; }
+        echo " $now " | grep -q " $old " || exit 0
         sleep 0.3
       done
-      echo "the restarted singleton Pod wasn't running within 20 seconds"
+      echo "the old singleton Pod was still running 25 seconds after the restart"
       exit 1

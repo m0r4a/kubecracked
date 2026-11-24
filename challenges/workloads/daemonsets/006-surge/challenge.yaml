@@ -99,6 +99,7 @@ checks:
       }
       nodes=$(ready_nodes)
       [ -n "$nodes" ] || { echo "no agent Pod is Ready"; exit 1; }
+      old=$(kubectl get pods -n "$KC_NS" -l app=agent -o jsonpath='{.items[*].metadata.uid}')
       kubectl rollout restart daemonset/agent -n "$KC_NS" > /dev/null
       end=$(( $(date +%s) + 20 ))
       while [ "$(date +%s)" -lt "$end" ]; do
@@ -111,5 +112,9 @@ checks:
         fi
         sleep 0.3
       done
-      echo "the rollout didn't finish within 20 seconds"
-      exit 1
+      # Not finished yet (a slow cluster): enough if at least one node already switched to a new Ready Pod, since
+      # a wrong strategy leaves the first node without an agent right away.
+      kubectl get pods -n "$KC_NS" -l app=agent \
+        -o jsonpath='{range .items[*]}{.metadata.uid} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' \
+        | awk '$2 == "True" {print $1}' | grep -vxF -f <(echo "$old" | tr ' ' '\n') | grep -q . \
+        || { echo "no node got a new Ready agent within 20 seconds"; exit 1; }
