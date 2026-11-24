@@ -1,0 +1,106 @@
+id: deploy-016
+title: A rollout the quota won't let through
+category: workloads
+resource: deployments
+resources: [resourcequotas, replicasets]
+type: troubleshoot
+difficulty: 6
+prereqs: [deploy-003, quota-001]
+description: |
+  Deployment `api` in `kc-deploy-016` (3 replicas) was updated to `nginx:1.27-alpine` with bigger CPU requests,
+  as the team asked. The rollout never finished: `kubectl rollout status` gave up with `exceeded its progress
+  deadline`, and the old Pods are still serving.
+
+  Finish the rollout: `api` runs **3 available replicas of `nginx:1.27-alpine`** and the rollout is complete.
+  The namespace's ResourceQuota `compute` is fixed by the platform team: **don't change or delete it**. Keep
+  `api` at 3 replicas.
+hints:
+  - "The Deployment says it's stuck, but the reason is one level down: `kubectl describe rs` for the newest ReplicaSet of `api`."
+  - "`exceeded quota: compute`: during a rolling update, old and new Pods run side by side, and their requests must fit the quota together. `kubectl describe quota compute` shows what's left."
+  - "Lower the new template's CPU request so 3 old Pods plus 1 new one fit in `requests.cpu: 1` (250m each fits), and the rollout continues by itself."
+docs:
+  - title: Failed Deployment
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
+    summary: progressDeadlineSeconds and how quota and other errors stall a rollout
+    explain: deployments.spec.progressDeadlineSeconds
+  - title: Resource Quotas
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+    summary: Compute quotas on requests and limits, and how they reject Pods
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: compute
+    spec:
+      hard:
+        requests.cpu: "1"
+        requests.memory: 1Gi
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 3
+      progressDeadlineSeconds: 30
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.26-alpine
+              resources:
+                requests: {cpu: 250m, memory: 64Mi}
+  waitFor: [deployment/api]
+  script: |
+    kubectl patch deployment api -n "$KC_NS" --type=json -p '[
+      {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"nginx:1.27-alpine"},
+      {"op":"replace","path":"/spec/template/spec/containers/0/resources/requests/cpu","value":"400m"}]'
+    for _ in $(seq 1 30); do
+      reason=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.status.conditions[?(@.type=="Progressing")].reason}')
+      [ "$reason" = "ProgressDeadlineExceeded" ] && break
+      sleep 2
+    done
+solution:
+  notes: |
+    A rolling update surges: with 3 replicas and the default `maxSurge` it creates a 4th Pod before removing an
+    old one. 3 × 250m + 400m is more than the quota's 1 CPU, so the new ReplicaSet can't create its Pod
+    (`exceeded quota: compute` in its events) and the Deployment reports `ProgressDeadlineExceeded`. A request
+    that fits (250m) unblocks it; `maxSurge: 0` wouldn't help with 400m, since 3 × 400m doesn't fit either.
+  script: |
+    kubectl patch deployment api -n "$KC_NS" --type=json \
+      -p '[{"op":"replace","path":"/spec/template/spec/containers/0/resources/requests/cpu","value":"250m"}]'
+    kubectl rollout status deployment api -n "$KC_NS" --timeout=180s
+checks:
+  - name: api runs 3 available replicas of nginx:1.27-alpine
+    resource: deployments
+    objName: api
+    timeout: 120s
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+      - path: .spec.replicas
+        equals: 3
+      - path: .status.updatedReplicas
+        equals: 3
+      - path: .status.availableReplicas
+        equals: 3
+  - name: the rollout is complete
+    resource: deployments
+    objName: api
+    timeout: 60s
+    assert:
+      - path: '.status.conditions[?(@.type=="Progressing")].reason'
+        equals: NewReplicaSetAvailable
+  - name: ResourceQuota compute is unchanged
+    resource: resourcequotas
+    objName: compute
+    assert:
+      - path: '.spec.hard.requests\.cpu'
+        equals: "1"
+      - path: '.spec.hard.requests\.memory'
+        equals: 1Gi

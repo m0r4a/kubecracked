@@ -1,0 +1,101 @@
+id: pods-031
+title: Spread out, but don't get stuck
+category: workloads
+resource: pods
+resources: [deployments, nodes]
+type: troubleshoot
+difficulty: 6
+prereqs: [node-004]
+description: |
+  Deployment `api` in `kc-pods-031` must survive losing a node, so someone made sure no two of its Pods ever
+  share a node. It has **one more replica than there are worker nodes**, and one Pod has been `Pending` since.
+
+  Fix the scheduling rules so that:
+
+  - **every replica runs** (keep the replica count)
+  - the Pods are spread **evenly** over the worker nodes: the number of `api` Pods per worker differs by **at
+    most 1**, and the scheduler must enforce that rather than just try
+hints:
+  - "`kubectl describe pod` on the Pending one: which rule leaves no node for it?"
+  - "Required pod anti-affinity allows at most one Pod per node. Topology spread constraints limit the **difference** between nodes instead."
+  - "Replace the anti-affinity with `topologySpreadConstraints: [{maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: api}}}]`. If a Pod still stays Pending, look at which nodes count as domains: tainted control plane nodes do, unless `nodeTaintsPolicy: Honor`."
+  - "If the rollout then hangs: required anti-affinity is symmetric, so the **old** Pods keep new ones off their nodes, and a rolling update can't remove them first. Apply the change with `strategy: {type: Recreate}` (a short outage), then switch back to `RollingUpdate`."
+docs:
+  - title: Pod topology spread constraints
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/
+    summary: maxSkew, topologyKey and whenUnsatisfiable
+    explain: pods.spec.topologySpreadConstraints
+  - title: Inter-pod affinity and anti-affinity
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#inter-pod-affinity-and-anti-affinity
+    summary: Required vs preferred (anti-)affinity between Pods
+setup:
+  script: |
+    workers=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name | wc -l)
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: $((workers + 1))
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {app: api}
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    YAML
+    echo $((workers + 1)) > "$KC_WORKSPACE/.replicas"
+solution:
+  notes: |
+    Required anti-affinity on `kubernetes.io/hostname` means "never two on one node", so with more replicas than
+    nodes the extra one can never be scheduled. A topology spread constraint with `maxSkew: 1` and
+    `DoNotSchedule` lets the scheduler put several Pods on a node, as long as no node has more than one Pod above
+    the emptiest one. The switch itself needs care: the old Pods still carry the required anti-affinity, which
+    also keeps new Pods off their nodes, so a rolling update deadlocks; `Recreate` replaces them all at once. By default the skew also counts nodes the Pod can't use because of taints (the control
+    plane, with 0 Pods forever), which would block the spread: `nodeTaintsPolicy: Honor` leaves them out.
+  script: |
+    kubectl patch deployment api -n "$KC_NS" --type=json -p '[
+      {"op":"replace","path":"/spec/strategy","value":{"type":"Recreate"}},
+      {"op":"remove","path":"/spec/template/spec/affinity"},
+      {"op":"add","path":"/spec/template/spec/topologySpreadConstraints","value":[{"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"DoNotSchedule","nodeTaintsPolicy":"Honor","labelSelector":{"matchLabels":{"app":"api"}}}]}]'
+    kubectl rollout status deployment api -n "$KC_NS" --timeout=180s
+    kubectl patch deployment api -n "$KC_NS" --type=json -p '[{"op":"replace","path":"/spec/strategy","value":{"type":"RollingUpdate"}}]'
+checks:
+  - name: every replica of api is available
+    type: script
+    timeout: 120s
+    run: |
+      want=$(cat "$KC_WORKSPACE/.replicas")
+      [ "$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.spec.replicas}')" = "$want" ] || { echo "api should keep $want replicas"; exit 1; }
+      avail=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      [ "${avail:-0}" = "$want" ] || { echo "api has ${avail:-0} of $want replicas available"; exit 1; }
+  - name: the Pods are spread evenly over the workers
+    type: script
+    timeout: 60s
+    run: |
+      counts=""
+      for n in $(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}'); do
+        c=$(kubectl get pods -n "$KC_NS" -l app=api --field-selector spec.nodeName="$n",status.phase=Running -o name | wc -l)
+        counts="$counts $c"
+      done
+      max=$(echo $counts | tr ' ' '\n' | sort -n | tail -1)
+      min=$(echo $counts | tr ' ' '\n' | sort -n | head -1)
+      [ $((max - min)) -le 1 ] || { echo "api Pods per worker:$counts"; exit 1; }
+  - name: the scheduler enforces the spread
+    resource: deployments
+    objName: api
+    assert:
+      - path: '.spec.template.spec.topologySpreadConstraints[?(@.topologyKey=="kubernetes.io/hostname")].whenUnsatisfiable'
+        equals: DoNotSchedule
+      - path: '.spec.template.spec.topologySpreadConstraints[?(@.topologyKey=="kubernetes.io/hostname")].maxSkew'
+        equals: 1

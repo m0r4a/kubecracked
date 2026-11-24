@@ -1,0 +1,86 @@
+id: svc-013
+title: Use the cache on your own node
+category: networking
+resource: services
+resources: [daemonsets]
+type: build
+difficulty: 5
+prereqs: [svc-001, ds-001]
+description: |
+  DaemonSet `cache` in `kc-svc-013` runs one cache Pod per worker node, behind Service `cache`. Each answers with
+  its own Pod name. Going to a cache on another node costs a network hop, so clients must always use the cache
+  **on their own node**.
+
+  Change Service `cache` so that traffic from a Pod in the cluster only goes to `cache` Pods on **the same node**
+  as the client. Pods `client-a` and `client-b` run on different workers to try it.
+hints:
+  - "Services have a policy for traffic that starts inside the cluster, and one for traffic from outside."
+  - "`internalTrafficPolicy: Local` on Service `cache`."
+docs:
+  - title: Service Internal Traffic Policy
+    url: https://kubernetes.io/docs/concepts/services-networking/service-traffic-policy/
+    summary: Keep in-cluster traffic on the node it started from
+    explain: services.spec.internalTrafficPolicy
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: cache-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "$hostname\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: cache
+    spec:
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: cache-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: cache
+    spec:
+      selector: {app: cache}
+      ports: [{port: 80}]
+  waitFor: [daemonset/cache]
+  script: |
+    set -- $(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    kubectl run client-a -n "$KC_NS" --image=busybox:1.37 --overrides="{\"spec\":{\"nodeName\":\"$1\"}}" -- sleep 86400
+    kubectl run client-b -n "$KC_NS" --image=busybox:1.37 --overrides="{\"spec\":{\"nodeName\":\"$2\"}}" -- sleep 86400
+    kubectl wait pod/client-a pod/client-b -n "$KC_NS" --for=condition=Ready --timeout=120s
+solution:
+  notes: |
+    `internalTrafficPolicy: Local` makes the data plane route in-cluster traffic only to endpoints on the client's
+    own node; if there's none there, the traffic is dropped instead of crossing nodes (which is why it suits
+    per-node agents run by a DaemonSet). `externalTrafficPolicy` is the counterpart for traffic from outside.
+  script: |
+    kubectl patch service cache -n "$KC_NS" -p '{"spec":{"internalTrafficPolicy":"Local"}}'
+checks:
+  - name: each client only reaches the cache on its own node
+    type: script
+    timeout: 60s
+    run: |
+      for c in client-a client-b; do
+        node=$(kubectl get pod "$c" -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+        want=$(kubectl get pods -n "$KC_NS" -l app=cache --field-selector spec.nodeName="$node" -o jsonpath='{.items[0].metadata.name}')
+        got=$(kubectl exec "$c" -n "$KC_NS" -- sh -c 'for i in $(seq 1 12); do wget -qO- -T 2 http://cache; done' | sort -u | tr '\n' ' ')
+        [ "$got" = "$want " ] || { echo "$c (on $node) was answered by: $got"; exit 1; }
+      done

@@ -1,0 +1,89 @@
+id: job-008
+title: One bad index shouldn't sink the batch
+category: workloads
+resource: jobs
+type: fix
+difficulty: 6
+prereqs: [job-005]
+description: |
+  Indexed Job `render` in `kc-job-008` renders 6 frames, one per index. Frame **4** is corrupt and always fails.
+  Because of it, the whole Job hits its `backoffLimit` and fails, and the frames that hadn't run yet are never
+  rendered.
+
+  Recreate `render` (same name, image, command, 6 completions and parallelism 3) so that:
+
+  - each index is retried at most **2 times** on its own, independently of the others
+  - a failing index doesn't stop the rest: in the end **frames 0-3 and 5 succeed**, only **4** fails
+hints:
+  - "Indexed Jobs can count failures per index instead of for the whole Job."
+  - "`backoffLimitPerIndex: 2` (and remove `backoffLimit`, or set it high). It needs `restartPolicy: Never`. Jobs are mostly immutable: delete and recreate."
+docs:
+  - title: Backoff limit per index
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#backoff-limit-per-index
+    summary: Retry each index of an Indexed Job on its own, and where failed indexes are reported
+    explain: jobs.spec.backoffLimitPerIndex
+  - title: Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+    summary: Completion modes, retries and when a Job counts as failed
+setup:
+  manifests: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: render
+    spec:
+      completionMode: Indexed
+      completions: 6
+      parallelism: 3
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: render
+              image: busybox:1.37
+              command: [sh, -c, 'if [ "$JOB_COMPLETION_INDEX" = 4 ]; then echo "frame 4 is corrupt"; exit 1; fi; echo "frame $JOB_COMPLETION_INDEX done"']
+solution:
+  notes: |
+    With `backoffLimit`, failures of any index count against one budget for the whole Job, so one bad frame fails
+    everything. `backoffLimitPerIndex` gives each index its own budget: index 4 fails after 2 retries and is
+    listed in `status.failedIndexes`, the others finish (`status.completedIndexes`), and the Job ends `Failed`
+    only because one index failed, with all the work that could be done, done.
+  script: |
+    kubectl delete job render -n "$KC_NS" --wait=true
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: render
+    spec:
+      completionMode: Indexed
+      completions: 6
+      parallelism: 3
+      backoffLimitPerIndex: 2
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: render
+              image: busybox:1.37
+              command: [sh, -c, 'if [ "$JOB_COMPLETION_INDEX" = 4 ]; then echo "frame 4 is corrupt"; exit 1; fi; echo "frame $JOB_COMPLETION_INDEX done"']
+    YAML
+checks:
+  - name: render retries each index at most 2 times
+    resource: jobs
+    objName: render
+    assert:
+      - path: .spec.backoffLimitPerIndex
+        equals: 2
+      - path: .spec.completions
+        equals: 6
+  - name: frames 0-3 and 5 succeeded, only 4 failed
+    resource: jobs
+    objName: render
+    timeout: 180s
+    assert:
+      - path: .status.completedIndexes
+        equals: 0-3,5
+      - path: .status.failedIndexes
+        equals: "4"

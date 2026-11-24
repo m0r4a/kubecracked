@@ -1,0 +1,63 @@
+id: job-009
+title: Done when the leader is done
+category: workloads
+resource: jobs
+type: build
+difficulty: 5
+prereqs: [job-005]
+description: |
+  A distributed training run is an Indexed Job with **4** indexes: index **0** is the leader, which finishes when
+  training is done; indexes 1-3 are workers that run until someone stops them. As a plain Indexed Job it never
+  completes, because the workers never exit.
+
+  Create Indexed Job **`train`** in `kc-job-009` (image `busybox:1.37`, 4 completions, parallelism 4, restart
+  policy `Never`) where index 0 runs `sleep 5` and the others `sleep 3600`, and that **succeeds as soon as index 0
+  succeeds**, stopping the workers.
+hints:
+  - "Jobs can declare when they count as succeeded, without waiting for every index."
+  - "`successPolicy: {rules: [{succeededIndexes: \"0\"}]}`. In the command, branch on `$JOB_COMPLETION_INDEX`."
+docs:
+  - title: Success policy
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#success-policy
+    summary: Declare an Indexed Job successful when some indexes succeed
+    explain: jobs.spec.successPolicy
+solution:
+  notes: |
+    A `successPolicy` rule lists indexes (and/or a count) that are enough for the whole Job to succeed. When it's
+    met, the Job gets the `SuccessCriteriaMet` condition, its remaining Pods are terminated and it ends
+    `Complete`, the usual pattern for leader/worker jobs.
+  manifests: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: train
+    spec:
+      completionMode: Indexed
+      completions: 4
+      parallelism: 4
+      successPolicy:
+        rules:
+          - succeededIndexes: "0"
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: train
+              image: busybox:1.37
+              command: [sh, -c, 'if [ "$JOB_COMPLETION_INDEX" = 0 ]; then sleep 5; else sleep 3600; fi']
+checks:
+  - name: train met its success criteria and completed
+    resource: jobs
+    objName: train
+    timeout: 120s
+    assert:
+      - path: '.status.conditions[?(@.type=="SuccessCriteriaMet")].status'
+        equals: "True"
+      - path: '.status.conditions[?(@.type=="Complete")].status'
+        equals: "True"
+  - name: only the leader had to finish
+    resource: jobs
+    objName: train
+    assert:
+      - path: .status.completedIndexes
+        equals: "0"
