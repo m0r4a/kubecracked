@@ -172,5 +172,5 @@ Both the CLI and the TUI call the same `runner` methods. The differences:
 | `openssl` | a few setup scripts (TLS secrets, CSR) | for those challenges |
 | `$EDITOR` / `$SHELL` | TUI `e` and `t` keys (`t` falls back to `bash`) | optional |
 
-`kube.ToolEnv()` and the bash prelude make sure these tools talk to the same cluster as kc itself when a
+`kube.Settings` (`Env`, `Kubectl`, `Helm`, `Bash`) and the bash prelude make sure these tools talk to the same cluster as kc itself when a
 `kubeconfig`/`context` override is configured.

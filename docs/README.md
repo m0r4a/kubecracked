@@ -39,6 +39,7 @@ pods-001` is a good one: `cli/commands.go` → `runner.Verify` → `verify.Engin
 | **Prereq** | Another challenge that should be completed first (soft lock) |
 | **Self-test** | `kc dev test`: apply the reference solution and verify it, to prove a challenge works |
 | **Negative test** | `kc dev test --negative`: verify *without* the solution, to prove a challenge can't pass by accident |
+| **Sabotage test** | `kc dev test --sabotage`: delete everything instead of cleaning up, to prove a cleanup challenge can't be solved that way |
 
 ## Repository at a glance
 

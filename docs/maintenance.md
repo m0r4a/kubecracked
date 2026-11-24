@@ -36,7 +36,7 @@ solution and checks, then `just lint && just dev-test <id> && just dev-test-nega
 
 ### Add a check type
 
-1. Constant + `KnownChecks` entry, and any new fields on `Check` (`model.go`). Keep YAML names short and consistent.
+1. Constant + a case in `Check.problems` (its required fields), and any new fields on `Check` (`model.go`). Keep YAML names short and consistent.
 2. Required-field validation in `Challenge.Validate`.
 3. A `checkXxx(ctx, ch, ck) string` method in `verify/engine.go` and a `case` in `runOne`.
 4. Document it in [verification.md](verification.md) and in `CLAUDE.md`.
@@ -67,19 +67,18 @@ Update the help text in `help.go` and [data-and-config.md](data-and-config.md#sc
 
 ### Changing the database schema
 
-There's no migration system yet; the schema is `CREATE TABLE IF NOT EXISTS`. Adding a nullable column or a new table
-is easy (`ALTER TABLE` guarded by checking `PRAGMA table_info`). For anything bigger, introduce versioned migrations
-first:
+The base schema (`schema` in `store.go`) is `CREATE TABLE IF NOT EXISTS`: leave it as it is. Every change after it
+goes at the **end** of `migrations`, one SQL statement per entry:
 
 ```go
-// in store.Open, after the base schema
-var v int
-db.QueryRow(`PRAGMA user_version`).Scan(&v)
-for ; v < len(migrations); v++ {
-    db.Exec(migrations[v])
-    db.Exec(fmt.Sprintf("PRAGMA user_version = %d", v+1))
+var migrations = []string{
+	`ALTER TABLE attempts ADD COLUMN report TEXT`,
 }
 ```
+
+`Open` runs the ones the database hasn't run yet, each in a transaction together with `PRAGMA user_version = N`, so
+a database is never left half migrated. Never edit or remove a migration once it's released: databases out there
+already ran it. `TestMigrations` shows the pattern.
 
 Never rename challenge IDs: they're the keys of the progress tables.
 

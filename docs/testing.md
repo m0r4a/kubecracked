@@ -6,7 +6,8 @@ There are three layers. Run the first two all the time and the third whenever ch
 |---|---|---|
 | unit tests | `just test` | no |
 | static checks | `just check` (vet + tests + catalog lint) | no |
-| challenge self-tests | `just dev-test …` / `just dev-test-negative …` | yes, the kind test cluster |
+| challenge self-tests | `just dev-test …` / `just dev-test-negative …` / `just dev-test-sabotage` | yes, the kind test cluster |
+| docs links | `just docs-check` | no (needs internet) |
 
 ## Unit tests
 
@@ -16,6 +17,22 @@ comparison.
 
 `internal/config/set_test.go` covers `kc config set`: creating the file from the template (comments kept), every
 value type, and that invalid keys/values leave the file untouched.
+
+The rest, by package:
+
+| package | file | covers |
+|---|---|---|
+| `challenge` | `loader_test.go`, `model_test.go`, `catalog_test.go` | sort order from `categories.yaml`, duplicate ids and unknown fields (`fstest.MapFS`), `Validate` (docs, `files:` paths), per-check problems, the embedded catalog lints clean |
+| `config` | `config_test.go` | `Filters.Allows/Visible/Active`, `Expand`, strict `Load` errors |
+| `store` | `store_test.go` | active challenge, completion once, cleanup bonus, `streaks` (gaps, yesterday, DST), migrations |
+| `runner` | `points_test.go`, `steps_test.go`, `tip_test.go` | points with hints and the solution, the "how to solve" steps, the "did you apply it?" tip |
+| `kube` | `exec_test.go` | scripts run every line (`bash -c`, not stdin) |
+| `tui` | `snapshot_test.go`, `list_test.go`, `term_shell_test.go` | the first screen against `testdata/initial.golden`, list scrolling, `compact`, the embedded shell's rc files |
+| `cli` | `dev_docs_test.go` | anchor detection for `kc dev docs` |
+
+The TUI snapshot builds the model from a two-challenge `fstest.MapFS` catalog and a fake probe result, so it needs no
+cluster. After an intended UI change: `go test ./internal/tui -run InitialScreen -update`, then review the diff of
+`testdata/initial.golden` like code.
 
 ## Catalog lint
 
@@ -72,6 +89,20 @@ It uses a **temporary workspace root and database**, so your real progress and w
 `--negative` skips step 3 and verifies once, without waiting. The run is green (`✓ … N/M checks fail unsolved`) when
 the challenge does **not** pass, and red (`passes without doing anything!`) when it does. A challenge that passes
 unsolved is broken: its checks don't actually require the work.
+
+### Sabotage mode
+
+`--sabotage` (`just dev-test-sabotage`) runs only `type: cleanup` challenges. Instead of cleaning up, it takes the
+shortcut a user might: deletes the challenge's namespaces, cleanup resources and Helm releases (not its cleanup
+script), recreates the empty namespace, and verifies once. It's green when verification **fails**, which proves the
+challenge's guards (for example the UIDs stored in `$KC_WORKSPACE/.keep`) catch it; red is
+`passes after deleting everything!`.
+
+### Docs links
+
+`just docs-check` (`kc dev docs`) fetches every `docs:` URL of the catalog and reports pages that don't answer 200,
+redirect stubs and missing `#anchors`. It takes a few seconds and needs no cluster; run it after adding docs and
+now and then, since docs sites move pages. `kc dev test` checks the `explain` paths.
 
 ### Reading failures
 

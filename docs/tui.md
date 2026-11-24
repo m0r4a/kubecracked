@@ -134,7 +134,7 @@ The returned closure captures `m` but only reads `m.r` (the runner), which is sa
 while you type commands (`term.go`). The pieces:
 
 ```
-keys ──► tea.KeyPressMsg ──► emu.SendKey ──► emulator pipe ──io.Copy──► PTY ──► shell
+keys ──► tea.KeyPressMsg ──► input queue ──inputLoop──► emu.SendKey ──► emulator pipe ──io.Copy──► PTY ──► shell
 shell ──► PTY ──read loop──► emu.Write (updates the virtual screen) ──► termOutputMsg ──► View redraws
 ```
 
@@ -147,6 +147,12 @@ shell ──► PTY ──read loop──► emu.Write (updates the virtual scre
   keys encoded by `SendKey`, come out of `emu.Read`, which a goroutine copies into the PTY.
 - **Messages**: the read loop signals new output on a 1-slot channel and the shell's exit on another; `term.wait()` is
   a Cmd that blocks on both and is re-issued after every `termOutputMsg`. Bursts of output collapse into one redraw.
+- **Input queue**: keys, pastes and wheel events go through `term.send` into a 256-slot channel that `inputLoop`
+  hands to the emulator. Sending blocks while the shell isn't reading (a program stopped with ctrl+s, a huge paste),
+  and doing it outside `Update` keeps the TUI responsive; events beyond 256 are dropped.
+- **Temp files**: each shell gets `kc-shell-<kc pid>-*` in the temp dir (rc files, the context kubeconfig). It's
+  removed when the shell exits; if kc itself is killed (closing the window), the next `t` removes the dirs of kc
+  processes that no longer exist (`removeStaleShellDirs`).
 - **Resize**: `layout()` calls `term.resize`, which resizes both the emulator and the PTY (the shell gets SIGWINCH).
 
 In terminal mode every key goes to the shell except the `termKey*` constants: `ctrl+.`/`alt+q` back to the list (the
@@ -155,7 +161,8 @@ shell keeps running; `t` shows it again, `t` on another challenge kills it and s
 `descHeight`/`fitTerm`, re-run on every `refreshDetail`; a manual size sticks until kc exits; after a verify or cleanup check, `showReport` scrolls it to
 the report), `shift+pgup/pgdn` scroll it. The header and tabs are hidden (their
 keys would never arrive), the description is pinned to the terminal's challenge and rendered compactly
-(`termTitle` + `BodyMarkdown` + `compact()`), and the mouse wheel scrolls the pane under the pointer (description or shell scrollback).
+(`termTitle` + `BodyMarkdown` + `compact()`, which drops glamour's blank lines but keeps one between two
+paragraphs), and the mouse wheel scrolls the pane under the pointer (description or shell scrollback).
 `ctrl+.` needs the kitty keyboard protocol (Bubble Tea v2 always requests key disambiguation); `alt+q` works anywhere.
 
 The shell gets `KC_NS`, `KC_ID`, `KC_WORKSPACE`, the kubeconfig env, `TERM=xterm-256color` and `KC_EMBEDDED=1`.

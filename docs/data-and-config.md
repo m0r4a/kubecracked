@@ -57,8 +57,8 @@ CREATE TABLE state (                   -- small key/value store
   and the other started, unfinished ones as *attempted* (TUI list and filter, `kc list`).
 - Rows in `progress` are created lazily (`ensure`) by the first start, hint, solution view or passing attempt.
 - Every verification adds an `attempts` row, passing or not. `Progress.Attempts` counts them.
-- The schema is applied with `CREATE ... IF NOT EXISTS` on open. There's no migration framework yet; see
-  [maintenance.md](maintenance.md#changing-the-database-schema) before changing tables.
+- The schema is applied with `CREATE ... IF NOT EXISTS` on open, then the pending `migrations` (counted in
+  `PRAGMA user_version`); see [maintenance.md](maintenance.md#changing-the-database-schema) before changing tables.
 
 Inspect it any time:
 

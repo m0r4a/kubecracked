@@ -54,9 +54,10 @@ section alone, which `kc solution` prints.
 
 ### `client.go`
 
-- **Package variables `Kubeconfig` and `Context`** are set once by `cli.newApp` from flags/config. They're global
-  because both client-go *and* the exec helpers need them, and threading them through every call wasn't worth it.
-- **`New()`** uses the standard kubeconfig loading rules (`$KUBECONFIG`, `~/.kube/config`) so kc talks to the same
+- **`Settings`** (kubeconfig path and context) are worked out once by `cli.newApp` from flags/config and stored on
+  the client (`Client.Settings`). Both client-go *and* the exec helpers use them: `Settings.Kubectl`, `.Helm` and
+  `.Bash` add `--context` and export `KUBECONFIG`/`KC_CONTEXT`, so every tool talks to the same cluster.
+- **`New(settings)`** uses the standard kubeconfig loading rules (`$KUBECONFIG`, `~/.kube/config`) so kc talks to the same
   cluster as kubectl. It builds three clients: dynamic (for any resource), typed (SubjectAccessReview, discovery,
   nodes…) and a memory-cached discovery client feeding a `DeferredDiscoveryRESTMapper` wrapped in a
   `ShortcutExpander` (so `deploy`, `po`, `netpol` work).
@@ -165,7 +166,10 @@ Glues catalog + kube + store + engine. Read this right after the engine.
   are "not found" but a top-level `.yaml`/`.yml` in the workspace has a `kind:` line (written, never applied); the
   CLI and the TUI print it. **`VerifyCleanup`** = engine cleanup verify + `MarkCleaned`.
 - **`SelfTest`**: reset → start → apply solution → verify with long timeouts → reset → check the cleanup really
-  cleaned. In `negative` mode it skips the solution and verifies once with `NoWait`.
+  cleaned. Its `TestMode` says what happens between start and verify: `TestSolve` applies the solution,
+  `TestNegative` does nothing, and `TestSabotage` deletes the challenge's namespaces and cleanup resources (`deleteAll`,
+  the part of `Reset` without the cleanup script) and recreates the empty namespace. The last two verify once with
+  `NoWait` and expect a failure.
 
 ---
 
@@ -250,7 +254,11 @@ terminal (non-interactive means "no").
 
 `kc dev test`, hidden from `--help`. It creates a **temporary workspace root and DB**, so self-tests never touch
 your real progress, then runs `SelfTest` for each target with a semaphore for parallelism. Challenges whose
-requirements are missing (or listed in `--skip`) are skipped.
+requirements are missing (or listed in `--skip`) are skipped. `--sabotage` only runs `type: cleanup` challenges.
+
+`dev_docs.go` is `kc dev docs`: it fetches every `docs:` page once (in parallel), and fails on a status other than
+200, a redirect stub (`http-equiv="refresh"`, docs.cilium.io's "You should have been redirected") or a missing
+`#anchor` (`hasAnchor` accepts kubernetes.io's unquoted `id=name`). It doesn't need a cluster.
 
 ---
 

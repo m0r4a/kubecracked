@@ -170,9 +170,10 @@ Points are difficulty × 10, so the rubric also sets the reward.
 
 - [ ] Description states every value the checks verify (names, namespace, numbers, images)
 - [ ] 1-3 hints, from a nudge to almost the answer
-- [ ] 1-3 `docs` with working URLs (check them with `curl -sIL`) and, where it helps, an `explain` path
+- [ ] 1-3 `docs` with working URLs (`just docs-check <id>`) and, where it helps, an `explain` path
 - [ ] `solution` present and correct
 - [ ] Checks accept every reasonable solution and test behaviour where possible
 - [ ] Anything outside the namespace is in `cleanup`
 - [ ] `just lint` passes
 - [ ] `just dev-test <id>` is green, and `just dev-test-negative <id>` is green too (it reports `N/M checks fail unsolved`)
+- [ ] For `type: cleanup`, `just dev-test-sabotage <id>` is green too (deleting everything must not pass)
