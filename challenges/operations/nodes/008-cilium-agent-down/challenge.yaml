@@ -1,0 +1,127 @@
+id: ops-015
+title: No network on one node
+category: operations
+resource: nodes
+resources: [pods, ciliumnodeconfigs, daemonsets]
+type: troubleshoot
+difficulty: 6
+requires: [node-access, cilium]
+description: |
+  New Pods on one worker never start: Pod `probe` in `kc-ops-015` is stuck in `ContainerCreating`, while the same
+  Pod on any other node starts in seconds. Nobody changed the node itself.
+
+  Fix it so that:
+
+  - `probe` runs on the **same node** it was scheduled to, and reaches Service `web` (`http://web`)
+  - every Cilium agent in the cluster is Ready
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "`kubectl describe pod probe` says what the CNI plugin answered. Which Pod is the CNI agent on that node, and what does its log say?"
+  - "The agent's configuration isn't only the `cilium-config` ConfigMap: the `config` init container logs which source overrides each key. Look for per-node overrides."
+  - "`kubectl get ciliumnodeconfigs -A`: one of them matches that node by label. Remove the override (or stop it from matching), then delete the crashing agent Pod so the DaemonSet starts a fresh one."
+docs:
+  - title: Per-node configuration
+    url: https://docs.cilium.io/en/stable/configuration/per-node-config/
+    summary: CiliumNodeConfig, which overrides the agent's settings on the nodes it selects
+  - title: Cilium troubleshooting
+    url: https://docs.cilium.io/en/stable/operations/troubleshooting/
+    summary: Check the agents' health and logs when Pods have no network
+  - title: Network plugins
+    url: https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/
+    summary: How the kubelet asks the CNI plugin to set up each Pod's network
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[-1:].metadata.name}')
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$node"
+
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+      labels: {app: web}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: kubernetes.io/hostname, operator: NotIn, values: ["$node"]}
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+    YAML
+    kubectl wait pod/web -n "$KC_NS" --for=condition=Ready --timeout=120s
+
+    kubectl label node "$node" kubecracked.dev/network-profile=legacy --overwrite
+    kubectl apply -f - <<'YAML'
+    apiVersion: cilium.io/v2
+    kind: CiliumNodeConfig
+    metadata:
+      name: kc-legacy-profile
+      namespace: kube-system
+    spec:
+      nodeSelector:
+        matchLabels:
+          kubecracked.dev/network-profile: legacy
+      defaults:
+        enable-ipv4: "false"
+    YAML
+    kubectl delete pod -n kube-system -l k8s-app=cilium --field-selector spec.nodeName="$node" --wait=true
+    # Wait until the new agent crashed at least once.
+    for _ in $(seq 1 60); do
+      r=$(kubectl get pod -n kube-system -l k8s-app=cilium --field-selector spec.nodeName="$node" -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' 2>/dev/null)
+      [ "${r:-0}" -ge 1 ] && break
+      sleep 2
+    done
+
+    kubectl run probe -n "$KC_NS" --image=busybox:1.37 --overrides="{\"spec\":{\"nodeName\":\"$node\"}}" -- sleep 86400
+solution:
+  notes: |
+    The Cilium agent on that node crash-loops with `Either IPv4 or IPv6 addressing must be enabled`. The `config`
+    init container shows where that comes from: CiliumNodeConfig `kc-legacy-profile` in `kube-system` sets
+    `enable-ipv4: "false"` on every node labelled `kubecracked.dev/network-profile=legacy`. Without its agent, the
+    node's CNI plugin can't give new Pods an address. Delete the CiliumNodeConfig (or remove the label), delete the
+    agent Pod so it restarts with the normal configuration, and `probe` starts by itself.
+  script: |
+    kubectl delete ciliumnodeconfig kc-legacy-profile -n kube-system
+    node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+    kubectl delete pod -n kube-system -l k8s-app=cilium --field-selector spec.nodeName="$node"
+    kubectl rollout status daemonset cilium -n kube-system --timeout=180s
+checks:
+  - name: every Cilium agent is Ready
+    type: script
+    timeout: 180s
+    run: |
+      want=$(kubectl get daemonset cilium -n kube-system -o jsonpath='{.status.desiredNumberScheduled}')
+      got=$(kubectl get daemonset cilium -n kube-system -o jsonpath='{.status.numberReady}')
+      [ "$got" = "$want" ] || { echo "$got of $want Cilium agents are Ready"; exit 1; }
+  - name: probe runs on its node and reaches web
+    type: script
+    timeout: 180s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      on=$(kubectl get pod probe -n "$KC_NS" -o jsonpath='{.spec.nodeName}' 2>/dev/null)
+      [ "$on" = "$node" ] || { echo "probe runs on '$on', not on $node"; exit 1; }
+      kubectl wait pod/probe -n "$KC_NS" --for=condition=Ready --timeout=5s > /dev/null 2>&1 || { echo "probe is not running"; exit 1; }
+      kubectl exec probe -n "$KC_NS" -- wget -qO- -T 3 http://web > /dev/null 2>&1 || { echo "probe can't reach http://web"; exit 1; }
+cleanup:
+  script: |
+    kubectl delete ciliumnodeconfig kc-legacy-profile -n kube-system --ignore-not-found
+    for n in $(kubectl get nodes -l kubecracked.dev/network-profile -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl label node "$n" kubecracked.dev/network-profile-
+      kubectl delete pod -n kube-system -l k8s-app=cilium --field-selector spec.nodeName="$n"
+    done
+    kubectl rollout status daemonset cilium -n kube-system --timeout=180s

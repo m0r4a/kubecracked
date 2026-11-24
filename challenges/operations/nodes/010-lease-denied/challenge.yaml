@@ -1,0 +1,105 @@
+id: ops-018
+title: A healthy kubelet on a flapping node
+category: operations
+resource: nodes
+resources: [leases, validatingadmissionpolicies]
+type: troubleshoot
+difficulty: 6
+requires: [node-access]
+description: |
+  The worker named in ConfigMap **`target`** (key `node`) in `kc-ops-018` keeps flapping: every minute or so it
+  shows up as unreachable and gets the `node.kubernetes.io/unreachable` taint, then recovers. Its kubelet is
+  running, the network is fine and the node isn't overloaded.
+
+  Make the node report its heartbeat normally again: its **Lease** in `kube-node-lease` must be renewed every few
+  seconds. Don't touch other nodes' heartbeats.
+
+  > This challenge needs a shell on a node. Get one with `n` (`alt+n` in the shell), or `docker exec -it <node>
+  > bash` on kind. If you get stuck, `r` (reset) repairs it, and `kc cluster repair` undoes whatever any node
+  > challenge broke.
+hints:
+  - "Nodes prove they're alive by renewing a Lease named after them in `kube-node-lease`. Compare its `renewTime` with the other nodes'."
+  - "The kubelet logs every failed renewal: `journalctl -u kubelet | grep -i lease` on the node. Who denied the request?"
+  - "Admission policies can block anyone, the kubelet included: `kubectl get validatingadmissionpolicies,validatingadmissionpolicybindings`."
+docs:
+  - title: Node heartbeats
+    url: https://kubernetes.io/docs/reference/node/node-status/#heartbeats
+    summary: How Leases and status updates tell the control plane a node is alive
+  - title: Leases
+    url: https://kubernetes.io/docs/concepts/architecture/leases/
+    summary: The Lease objects in kube-node-lease and who renews them
+    explain: leases.spec.renewTime
+  - title: Validating Admission Policy
+    url: https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
+    summary: CEL policies, match conditions and bindings that deny API requests
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$node"
+
+    kubectl apply -f - <<YAML
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: kc-maintenance-freeze
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+          - apiGroups: [coordination.k8s.io]
+            apiVersions: ["*"]
+            operations: [UPDATE]
+            resources: [leases]
+      matchConditions:
+        - name: frozen-node
+          expression: request.userInfo.username == 'system:node:$node'
+      validations:
+        - expression: "false"
+          message: the node is frozen for maintenance
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: kc-maintenance-freeze
+    spec:
+      policyName: kc-maintenance-freeze
+      validationActions: [Deny]
+    YAML
+    # Wait until the lease went stale.
+    for _ in $(seq 1 60); do
+      renew=$(kubectl get lease "$node" -n kube-node-lease -o jsonpath='{.spec.renewTime}')
+      [ $(( $(date +%s) - $(date -d "$renew" +%s) )) -gt 20 ] && break
+      sleep 2
+    done
+solution:
+  notes: |
+    The kubelet runs fine, but every Lease renewal fails: `journalctl -u kubelet` shows `Failed to update lease ...
+    ValidatingAdmissionPolicy 'kc-maintenance-freeze' ... denied request`. Without a fresh Lease the node
+    lifecycle controller marks the node unreachable after about 40 seconds; the kubelet's less frequent status
+    updates bring it back for a while, so it flaps. Delete the policy and its binding (or remove the node from its
+    match condition) and the next renewal succeeds.
+  script: |
+    kubectl delete validatingadmissionpolicybinding kc-maintenance-freeze
+    kubectl delete validatingadmissionpolicy kc-maintenance-freeze
+checks:
+  - name: the node's Lease was renewed in the last 20 seconds
+    type: script
+    timeout: 120s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      renew=$(kubectl get lease "$node" -n kube-node-lease -o jsonpath='{.spec.renewTime}')
+      age=$(( $(date +%s) - $(date -d "$renew" +%s) ))
+      [ "$age" -le 20 ] || { echo "the Lease of $node was last renewed ${age}s ago"; exit 1; }
+  - name: the node is Ready and not tainted unreachable
+    type: script
+    timeout: 120s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || { echo "$node is not Ready"; exit 1; }
+      kubectl get node "$node" -o jsonpath='{.spec.taints[*].key}' | grep -q unreachable && { echo "$node is tainted unreachable"; exit 1; }
+      true
+cleanup:
+  resources:
+    - {resource: validatingadmissionpolicybindings, name: kc-maintenance-freeze}
+    - {resource: validatingadmissionpolicies, name: kc-maintenance-freeze}

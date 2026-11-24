@@ -1,0 +1,119 @@
+id: ops-014
+title: Certificate has expired or is not yet valid
+category: operations
+resource: pods
+resources: [nodes, certificatesigningrequests]
+type: troubleshoot
+difficulty: 7
+requires: [node-access]
+description: |
+  Nobody renewed the cluster's certificates in time. Every `kubectl` command now fails with:
+
+  ```
+  tls: failed to verify certificate: x509: certificate has expired or is not yet valid
+  ```
+
+  Bring the API server back with a **valid, newly issued** serving certificate, signed by the cluster CA and with
+  the same names as before, so clients that trust the CA connect again. Don't recreate the cluster.
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "On the control plane node, `kubeadm certs check-expiration` lists every certificate kubeadm manages and when it expires."
+  - "`kubeadm certs renew` issues a new certificate with the same names. It can't restart anything for you: the API server only reads its certificate when it starts."
+  - "`kubeadm certs renew apiserver`, then restart the kube-apiserver container: `crictl stop $(crictl ps --name kube-apiserver -q)` (the kubelet starts it again), or move its manifest out of `/etc/kubernetes/manifests` and back."
+docs:
+  - title: Certificate management with kubeadm
+    url: https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/
+    summary: Check expiration, renew certificates manually or automatically, and what needs a restart afterwards
+  - title: PKI certificates and requirements
+    url: https://kubernetes.io/docs/setup/best-practices/certificates/
+    summary: Which certificates a cluster uses, who signs them and where kubeadm keeps them
+  - title: Debugging nodes with crictl
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/
+    summary: Inspect and restart containers on a node, without the API server
+setup:
+  script: |
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    echo "$cp" > "$KC_WORKSPACE/.control-plane"
+    date +%s > "$KC_WORKSPACE/.broken-at"
+
+    # Re-issue the API server's certificate (same key, CN and SANs) with dates in the past, then restart it.
+    kc_node "$cp" '
+      p=/etc/kubernetes/pki
+      [ -f $p/apiserver.crt.kc-orig ] || { cp $p/apiserver.crt $p/apiserver.crt.kc-orig; cp $p/apiserver.key $p/apiserver.key.kc-orig; }
+      t=$(mktemp -d)
+      san=$(openssl x509 -in $p/apiserver.crt.kc-orig -noout -ext subjectAltName | tail -1 | sed "s/IP Address/IP/g; s/ //g")
+      touch $t/index.txt
+      echo 1000 > $t/serial
+      cat > $t/ca.cnf <<CNF
+    [ca]
+    default_ca = kc
+    [kc]
+    database = $t/index.txt
+    serial = $t/serial
+    new_certs_dir = $t
+    default_md = sha256
+    policy = any
+    x509_extensions = ext
+    [any]
+    commonName = supplied
+    [ext]
+    basicConstraints = critical,CA:FALSE
+    keyUsage = critical,digitalSignature,keyEncipherment
+    extendedKeyUsage = serverAuth
+    subjectAltName = $san
+    CNF
+      openssl req -new -key $p/apiserver.key.kc-orig -subj /CN=kube-apiserver -out $t/req.csr
+      openssl ca -batch -config $t/ca.cnf -cert $p/ca.crt -keyfile $p/ca.key -in $t/req.csr -out $p/apiserver.crt \
+        -startdate 20250101000000Z -enddate 20251101000000Z -notext 2> /dev/null
+      rm -rf $t
+      crictl stop $(crictl ps --name "^kube-apiserver$" -q) > /dev/null'
+    for _ in $(seq 1 90); do
+      kubectl get --raw=/readyz > /dev/null 2>&1 || break
+      sleep 2
+    done
+solution:
+  notes: |
+    `kubeadm certs check-expiration` shows `apiserver` as `<invalid>`: its certificate expired. `kubeadm certs renew
+    apiserver` issues a new one from the cluster CA, copying the names (CN and SANs) from the old certificate, and
+    works without the API server. The running API server keeps the certificate it loaded at start, so restart it:
+    stop its container with `crictl` and the kubelet starts a new one.
+
+    kubeadm renews every certificate on each `kubeadm upgrade apply`; clusters that are never upgraded need
+    `kubeadm certs renew all` (and restarts of the control plane) at least once a year.
+  script: |
+    cp=$(cat "$KC_WORKSPACE/.control-plane")
+    kc_node "$cp" 'kubeadm certs renew apiserver > /dev/null 2>&1 && crictl stop $(crictl ps --name "^kube-apiserver$" -q) > /dev/null'
+checks:
+  - name: the API server answers with a certificate clients trust
+    type: script
+    timeout: 300s
+    run: |
+      [ "$(kubectl get --raw=/readyz 2>/dev/null)" = "ok" ] || { echo "the API server is not reachable with a valid certificate"; exit 1; }
+  - name: the API server serves a newly issued certificate
+    type: script
+    timeout: 120s
+    run: |
+      cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+      dates=$(kc_node "$cp" 'openssl s_client -connect 127.0.0.1:6443 < /dev/null 2> /dev/null | openssl x509 -noout -startdate')
+      start=$(date -d "${dates#notBefore=}" +%s)
+      # kubeadm backdates new certificates by a few minutes.
+      [ "$start" -gt "$(( $(cat "$KC_WORKSPACE/.broken-at") - 900 ))" ] || { echo "the API server still serves a certificate issued before this challenge started (notBefore: ${dates#notBefore=})"; exit 1; }
+cleanup:
+  script: |
+    cp=$(cat "$KC_WORKSPACE/.control-plane" 2>/dev/null || kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    kc_node "$cp" '
+      p=/etc/kubernetes/pki
+      if [ -f $p/apiserver.crt.kc-orig ]; then
+        cat $p/apiserver.crt.kc-orig > $p/apiserver.crt
+        cat $p/apiserver.key.kc-orig > $p/apiserver.key
+        rm -f $p/apiserver.crt.kc-orig $p/apiserver.key.kc-orig
+        crictl stop $(crictl ps --name "^kube-apiserver$" -q) > /dev/null
+      fi
+      true'
+    for _ in $(seq 1 90); do
+      [ "$(kubectl get --raw=/readyz 2>/dev/null)" = "ok" ] && break
+      sleep 2
+    done

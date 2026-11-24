@@ -1,0 +1,65 @@
+id: ops-016
+title: Which process is it, on the host?
+category: operations
+resource: pods
+resources: [nodes]
+type: imperative
+difficulty: 3
+requires: [node-access]
+description: |
+  The node's monitoring flagged a busy process, and you need to map Pods to host processes. kubectl only knows
+  about Pods and containers; the node's container runtime knows the rest.
+
+  Pod `cruncher` in `kc-ops-016` has two containers. Find the **host PID** (as seen on the node, not inside the
+  container) of the main process of its container **`worker`**, and write just that number into `answer.txt` in
+  the workspace.
+
+  > This challenge needs a shell on a node. Get one with `n` (`alt+n` in the shell), or `docker exec -it <node>
+  > bash` on kind.
+hints:
+  - "First find the node the Pod runs on (`kubectl get pod -o wide`), then open a shell there."
+  - "`crictl ps` lists the node's containers with their Pod, and `crictl inspect <container id>` shows everything the runtime knows about one, its PID included."
+  - "`crictl inspect -o go-template --template '{{.info.pid}}' $(crictl ps --name worker --pod $(crictl pods --name cruncher -q) -q)`"
+docs:
+  - title: Debugging nodes with crictl
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/
+    summary: List Pods and containers on a node, inspect them and read their logs
+  - title: Container runtimes
+    url: https://kubernetes.io/docs/setup/production-environment/container-runtimes/
+    summary: The CRI runtime (containerd here) that actually runs the containers on each node
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: cruncher
+    spec:
+      containers:
+        - name: worker
+          image: busybox:1.37
+          command: ["sh", "-c", "while true; do sleep 1; done"]
+        - name: metrics
+          image: busybox:1.37
+          command: ["sleep", "86400"]
+  waitFor: [pod/cruncher]
+solution:
+  notes: |
+    `crictl` talks to the node's container runtime directly. `crictl pods --name cruncher` finds the Pod sandbox,
+    `crictl ps --pod <id> --name worker` its container, and `crictl inspect` shows the runtime's view of it,
+    including `info.pid`: the PID of the container's first process in the host's PID namespace. Inside the
+    container, the same process is PID 1.
+  script: |
+    node=$(kubectl get pod cruncher -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+    kc_node "$node" 'crictl inspect -o go-template --template "{{.info.pid}}" $(crictl ps --name "^worker$" --pod $(crictl pods --name "^cruncher$" --namespace kc-ops-016 -q) -q)' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt holds worker's host PID
+    type: script
+    run: |
+      answer=$(grep -v '^[[:space:]]*#' "$KC_WORKSPACE/answer.txt" | tr -d '[:space:]')
+      [ -n "$answer" ] || { echo "answer.txt is empty"; exit 1; }
+      node=$(kubectl get pod cruncher -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+      id=$(kubectl get pod cruncher -n "$KC_NS" -o jsonpath='{.status.containerStatuses[?(@.name=="worker")].containerID}')
+      pid=$(kc_node "$node" "crictl inspect -o go-template --template '{{.info.pid}}' ${id#containerd://}")
+      [ "$answer" = "$pid" ] || { echo "$answer is not the host PID of container worker"; exit 1; }

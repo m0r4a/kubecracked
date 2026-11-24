@@ -1,0 +1,180 @@
+id: ops-017
+title: The taint that keeps coming back
+category: operations
+resource: nodes
+resources: [pods, deployments, clusterroles]
+type: troubleshoot
+difficulty: 5
+requires: [node-access]
+description: |
+  Deployment `web` in `kc-ops-017` must run on the worker named in ConfigMap **`target`** (key `node`), but its
+  Pods keep getting evicted. Someone already removed the node's taint by hand, and a few seconds later it was
+  back.
+
+  Fix it for good:
+
+  - the node has **no `NoExecute` taint**, and it **stays** that way (kc checks again 20 seconds later)
+  - `web` has **2 ready replicas** on that node, **without** adding tolerations to it
+
+  > This challenge changes a real node. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "`kubectl describe node` shows the taint; the Pods' events show they were evicted by the taint manager. A node never taints itself with a custom key: something with access to the API does."
+  - "Who may patch nodes? `kubectl get clusterrolebindings -o wide` and look for a binding to a ServiceAccount, then find what runs as it."
+  - "Stop the workload that re-applies the taint (in `kc-ops-017-ops`), then `kubectl taint node <node> kubecracked.dev/quarantine-`."
+docs:
+  - title: Taints and tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    summary: NoSchedule vs NoExecute, and how NoExecute evicts Pods already running
+    explain: nodes.spec.taints
+  - title: Using RBAC authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: ClusterRoles and bindings, useful to find who is allowed to change nodes
+  - title: kubectl taint
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_taint/
+    summary: Add and remove taints, including the trailing dash to remove one
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$node"
+
+    kubectl apply -f - <<YAML
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: kc-ops-017-ops
+      labels:
+        kubecracked.dev/challenge: ops-017
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: node-janitor
+      namespace: kc-ops-017-ops
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: kc-ops-017-janitor
+    rules:
+      - apiGroups: [""]
+        resources: [nodes]
+        verbs: [get, patch]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: kc-ops-017-janitor
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: kc-ops-017-janitor
+    subjects:
+      - kind: ServiceAccount
+        name: node-janitor
+        namespace: kc-ops-017-ops
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: janitor
+      namespace: kc-ops-017-ops
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: janitor}
+      template:
+        metadata:
+          labels: {app: janitor}
+        spec:
+          serviceAccountName: node-janitor
+          tolerations:
+            - operator: Exists
+          containers:
+            - name: janitor
+              image: curlimages/curl:8.23.0
+              env:
+                - {name: NODE, value: "$node"}
+              command:
+                - sh
+                - -c
+                - |
+                  sa=/var/run/secrets/kubernetes.io/serviceaccount
+                  while true; do
+                    curl -s -o /dev/null --cacert \$sa/ca.crt -H "Authorization: Bearer \$(cat \$sa/token)" \\
+                      -X PATCH -H 'Content-Type: application/merge-patch+json' \\
+                      -d '{"spec":{"taints":[{"key":"kubecracked.dev/quarantine","value":"true","effect":"NoExecute"}]}}' \\
+                      https://kubernetes.default.svc/api/v1/nodes/\$NODE
+                    sleep 10
+                  done
+    YAML
+    kubectl rollout status deployment janitor -n kc-ops-017-ops --timeout=120s
+
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          nodeSelector:
+            kubernetes.io/hostname: "$node"
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    YAML
+    for _ in $(seq 1 30); do
+      kubectl get node "$node" -o jsonpath='{.spec.taints[*].key}' | grep -q quarantine && break
+      sleep 2
+    done
+solution:
+  notes: |
+    The taint comes back because Deployment `janitor` in `kc-ops-017-ops` patches the node every 10 seconds, as
+    ServiceAccount `node-janitor`, which ClusterRoleBinding `kc-ops-017-janitor` allows to patch nodes. Removing
+    the taint first is pointless: stop the janitor (delete or scale down the Deployment, or remove its
+    permission), **then** remove the taint. `web`'s Pods are scheduled again by themselves.
+  script: |
+    kubectl scale deployment janitor -n kc-ops-017-ops --replicas=0
+    kubectl wait pod -n kc-ops-017-ops -l app=janitor --for=delete --timeout=60s || true
+    node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+    kubectl taint node "$node" kubecracked.dev/quarantine-
+    kubectl rollout status deployment web -n "$KC_NS" --timeout=120s
+checks:
+  - name: web has 2 ready replicas without tolerations
+    resource: deployments
+    objName: web
+    timeout: 120s
+    assert:
+      - path: .status.readyReplicas
+        equals: 2
+      - path: .spec.template.spec.tolerations
+        exists: false
+        message: web has tolerations; remove the taint instead
+  - name: the node has no NoExecute taint, 20 seconds later too
+    type: script
+    timeout: 120s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      effects() { kubectl get node "$node" -o jsonpath='{.spec.taints[*].effect}'; }
+      effects | grep -q NoExecute && { echo "$node has a NoExecute taint"; exit 1; }
+      sleep 20
+      effects | grep -q NoExecute && { echo "the NoExecute taint came back on $node"; exit 1; }
+      true
+cleanup:
+  namespaces: [kc-ops-017-ops]
+  resources:
+    - {resource: clusterrolebindings, name: kc-ops-017-janitor}
+    - {resource: clusterroles, name: kc-ops-017-janitor}
+  script: |
+    # Stop the janitor before removing its taint, or it puts it back.
+    kubectl delete namespace kc-ops-017-ops --ignore-not-found --wait=true --timeout=120s
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl taint node "$n" kubecracked.dev/quarantine- > /dev/null 2>&1 || true
+    done

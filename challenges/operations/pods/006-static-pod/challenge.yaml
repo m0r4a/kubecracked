@@ -1,0 +1,82 @@
+id: ops-013
+title: A Pod the API server can't delete
+category: operations
+resource: pods
+resources: [nodes]
+type: build
+difficulty: 3
+requires: [node-access]
+description: |
+  Some Pods have to run even when the API server doesn't: that's how the control plane itself starts. Run one of
+  your own the same way.
+
+  On the worker named in ConfigMap **`target`** (key `node`) in `kc-ops-013`, run a **static Pod**:
+
+  - name: `web`, namespace: `kc-ops-013`
+  - one container `web`, image `nginx:1.27-alpine`
+
+  The API server will show it as `web-<node name>`. `kubectl delete` on it must not get rid of it: the kubelet
+  brings it right back.
+
+  > This challenge changes a real node. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "The kubelet runs every manifest it finds in its `staticPodPath`. Find that directory in `/var/lib/kubelet/config.yaml` on the node."
+  - "`kubectl run web -n kc-ops-013 --image=nginx:1.27-alpine --dry-run=client -o yaml` gives you the manifest. Save it on the node as `/etc/kubernetes/manifests/web.yaml`."
+docs:
+  - title: Create static Pods
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/
+    summary: Pods the kubelet runs from files, and the mirror Pods the API server shows for them
+  - title: Set kubelet parameters via a configuration file
+    url: https://kubernetes.io/docs/tasks/administer-cluster/kubelet-config-file/
+    summary: Where the kubelet reads its configuration, staticPodPath included
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$node"
+solution:
+  notes: |
+    The kubelet watches its `staticPodPath` (`/etc/kubernetes/manifests` on kubeadm and kind nodes) and runs every
+    Pod manifest in it, with or without the API server. It also creates a read-only **mirror Pod** named
+    `<pod>-<node>` so you can see it with kubectl; deleting the mirror does nothing, the file is what counts.
+    To remove a static Pod, remove its file.
+  script: |
+    node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+    kc_node "$node" 'cat > /etc/kubernetes/manifests/web.yaml <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+      namespace: kc-ops-013
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+    YAML'
+checks:
+  - name: web-<node> is a static Pod on the target node
+    type: script
+    timeout: 120s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      pod="web-$node"
+      kubectl get pod "$pod" -n "$KC_NS" > /dev/null 2>&1 || { echo "Pod $pod not found in $KC_NS"; exit 1; }
+      src=$(kubectl get pod "$pod" -n "$KC_NS" -o jsonpath='{.metadata.annotations.kubernetes\.io/config\.source}')
+      [ "$src" = "file" ] || { echo "$pod is not a static Pod (it wasn't started from a file by the kubelet)"; exit 1; }
+      on=$(kubectl get pod "$pod" -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+      [ "$on" = "$node" ] || { echo "$pod runs on '$on', not on $node"; exit 1; }
+  - name: container web runs nginx:1.27-alpine
+    type: script
+    timeout: 120s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      image=$(kubectl get pod "web-$node" -n "$KC_NS" -o jsonpath='{.spec.containers[?(@.name=="web")].image}' 2>/dev/null)
+      [ "$image" = "nginx:1.27-alpine" ] || { echo "container web runs '$image', not nginx:1.27-alpine"; exit 1; }
+      ready=$(kubectl get pod "web-$node" -n "$KC_NS" -o jsonpath='{.status.containerStatuses[?(@.name=="web")].ready}')
+      [ "$ready" = "true" ] || { echo "container web is not ready yet"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'for f in $(grep -l "kc-ops-013" /etc/kubernetes/manifests/* 2>/dev/null); do rm -f "$f"; done; true'
+    done

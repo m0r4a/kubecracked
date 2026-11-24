@@ -1,0 +1,135 @@
+id: ops-011
+title: Restore etcd from a snapshot
+category: operations
+resource: pods
+resources: [nodes, configmaps]
+type: troubleshoot
+difficulty: 8
+requires: [node-access]
+prereqs: [ops-008]
+description: |
+  Someone ran a cleanup script against the wrong namespace: ConfigMap **`ledger`** in `kc-ops-011` is gone, and
+  nobody kept its YAML. Luckily, an etcd snapshot was taken just before, and it's on the **control plane node** at
+  `/opt/kc-backup/etcd-snapshot.db`.
+
+  Restore the cluster from that snapshot so that the **original** `ledger` comes back (same object, same UID: a
+  ConfigMap recreated by hand doesn't count), and leave the API server answering. Don't recreate the cluster.
+
+  A restore moves etcd back in time, but the components that cache cluster state don't know it. Finish the job
+  as the restore procedure says: once etcd runs on the restored data, **restart the kube-apiserver,
+  kube-controller-manager and kube-scheduler**.
+
+  The control plane node has `etcdctl` v3.5 installed, which can still restore snapshots (in etcd 3.6 that moved
+  to `etcdutl`).
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "A restore never touches the running etcd: it writes a **new data directory** from the snapshot (`etcdctl snapshot restore <file> --data-dir <new dir>`)."
+  - "Then point the etcd static Pod at the new directory: in `/etc/kubernetes/manifests/etcd.yaml`, the `etcd-data` hostPath volume. The kubelet restarts etcd, and the API server reconnects by itself within a minute or two."
+  - "`etcdctl snapshot restore /opt/kc-backup/etcd-snapshot.db --data-dir /var/lib/etcd-restored`, then change `path: /var/lib/etcd` to `path: /var/lib/etcd-restored` under `volumes:` (the mountPath and `--data-dir` inside the container stay the same). When etcd is back, `crictl stop` the kube-apiserver, kube-controller-manager and kube-scheduler containers: the kubelet starts them again."
+docs:
+  - title: Restoring an etcd cluster
+    url: https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#restoring-an-etcd-cluster
+    summary: Restore a snapshot into a new data directory and point etcd at it
+  - title: Create static Pods
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/
+    summary: How the kubelet runs etcd from a manifest file, and restarts it when the file changes
+setup:
+  script: |
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    echo "$cp" > "$KC_WORKSPACE/.control-plane"
+
+    # etcd 3.6 has no snapshot restore in etcdctl; its image still ships etcdctl 3.5, which does.
+    kc_node "$cp" '
+      [ -f /etc/kubernetes/etcd.yaml.kc-orig ] || cp /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/etcd.yaml.kc-orig
+      id=$(crictl ps --name "^etcd$" -q | head -1)
+      cp /run/containerd/io.containerd.runtime.v2.task/k8s.io/$id/rootfs/usr/local/bin/etcdctl-3.5.21 /usr/local/bin/etcdctl
+      mkdir -p /opt/kc-backup && rm -f /opt/kc-backup/etcd-snapshot.db'
+
+    kubectl create configmap ledger -n "$KC_NS" --from-literal=balance=1337 --from-literal=owner=finance
+    kubectl get configmap ledger -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.ledger-uid"
+
+    # The snapshot is written inside etcd's data dir (the only host path the etcd Pod mounts), then moved.
+    data=$(kubectl get pod "etcd-$cp" -n kube-system -o jsonpath='{.spec.volumes[?(@.name=="etcd-data")].hostPath.path}')
+    kubectl exec -n kube-system "etcd-$cp" -- etcdctl --endpoints=https://127.0.0.1:2379 \
+      --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt \
+      --key=/etc/kubernetes/pki/etcd/server.key snapshot save /var/lib/etcd/kc-snapshot.db > /dev/null
+    kc_node "$cp" "mv $data/kc-snapshot.db /opt/kc-backup/etcd-snapshot.db"
+
+    kubectl delete configmap ledger -n "$KC_NS"
+solution:
+  notes: |
+    `etcdctl snapshot restore` builds a fresh data directory from the snapshot; the running etcd is untouched until
+    you point its static Pod at that directory (the `etcd-data` hostPath in `etcd.yaml`). The kubelet restarts
+    etcd, the API server reconnects, and the whole cluster is back at the moment the snapshot was taken, `ledger`
+    included, with its original UID. Everything written after the snapshot is lost: that's what a restore means.
+
+    The restore moves etcd's revision backwards, while the API server's watch cache and the controllers' informers
+    still hold newer data. They miss changes or act on objects that no longer match etcd (a deleted namespace can
+    leave restored objects behind, invisible to kubectl). Restarting the kube-apiserver, the controller manager and
+    the scheduler makes them read everything again. On a cluster with several control plane nodes, stop every API
+    server before the restore and start them after it.
+  script: |
+    cp=$(cat "$KC_WORKSPACE/.control-plane")
+    kc_node "$cp" '
+      new=/var/lib/etcd-restored-$(date +%s)
+      etcdctl snapshot restore /opt/kc-backup/etcd-snapshot.db --data-dir $new > /dev/null 2>&1
+      sed -i "/hostPath:/,/name: etcd-data/ s#path: /var/lib/etcd.*#path: $new#" /etc/kubernetes/manifests/etcd.yaml
+      # Wait for the kubelet to start etcd on the new data, then restart what caches cluster state.
+      old=$(crictl ps --name "^etcd$" -q)
+      for i in $(seq 1 60); do
+        now=$(crictl ps --name "^etcd$" -q)
+        [ -n "$now" ] && [ "$now" != "$old" ] && break
+        sleep 2
+      done
+      sleep 5
+      for c in kube-apiserver kube-controller-manager kube-scheduler; do
+        crictl stop $(crictl ps --name "^$c$" -q) > /dev/null
+      done'
+checks:
+  - name: the API server answers
+    type: script
+    timeout: 300s
+    run: |
+      [ "$(kubectl get --raw=/readyz 2>/dev/null)" = "ok" ] || { echo "the API server is not ready"; exit 1; }
+  - name: the original ConfigMap ledger is back
+    type: script
+    timeout: 300s
+    run: |
+      uid=$(kubectl get configmap ledger -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null) || { echo "ConfigMap ledger not found"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.ledger-uid")" ] || { echo "ledger exists, but it's a new object, not the one in the snapshot"; exit 1; }
+  - name: the control plane was restarted after etcd
+    type: script
+    timeout: 300s
+    run: |
+      cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+      started() { kubectl get pod "$1-$cp" -n kube-system -o jsonpath='{.status.containerStatuses[0].state.running.startedAt}'; }
+      etcd=$(date -d "$(started etcd)" +%s)
+      for c in kube-apiserver kube-controller-manager kube-scheduler; do
+        t=$(started "$c")
+        [ -n "$t" ] && [ "$(date -d "$t" +%s)" -ge "$etcd" ] || { echo "$c is still running from before etcd was restored: restart it"; exit 1; }
+      done
+cleanup:
+  script: |
+    cp=$(cat "$KC_WORKSPACE/.control-plane" 2>/dev/null || kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    ready() { [ "$(kubectl get --raw=/readyz 2>/dev/null)" = "ok" ]; }
+    for _ in $(seq 1 30); do ready && break; sleep 2; done
+    # A working etcd stays on whatever data it uses now: going back to the old directory would lose everything
+    # written since. Only a broken manifest is put back.
+    if ! ready; then
+      kc_node "$cp" 'if [ -f /etc/kubernetes/etcd.yaml.kc-orig ]; then cat /etc/kubernetes/etcd.yaml.kc-orig > /etc/kubernetes/manifests/etcd.yaml; fi'
+      sleep 20
+      kc_node "$cp" 'for c in kube-apiserver kube-controller-manager kube-scheduler; do crictl stop $(crictl ps --name "^$c$" -q) > /dev/null 2>&1; done; true'
+      for _ in $(seq 1 90); do ready && break; sleep 2; done
+    fi
+    # Remove restore directories etcd doesn't use.
+    kc_node "$cp" '
+      rm -f /etc/kubernetes/etcd.yaml.kc-orig /usr/local/bin/etcdctl
+      rm -rf /opt/kc-backup
+      used=$(grep -A1 "hostPath:" /etc/kubernetes/manifests/etcd.yaml | grep -o "/var/lib/etcd[^ ]*" | head -1)
+      for d in /var/lib/etcd-*; do
+        [ -d "$d" ] && [ "$d" != "$used" ] && rm -rf "$d"
+      done
+      true'

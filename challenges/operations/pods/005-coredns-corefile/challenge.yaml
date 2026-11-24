@@ -1,0 +1,88 @@
+id: ops-012
+title: Nothing resolves, anywhere
+category: operations
+resource: pods
+resources: [configmaps, services]
+type: troubleshoot
+difficulty: 5
+requires: [node-access]
+description: |
+  Since a "small DNS tweak" this morning, no Pod in the cluster can resolve a Service name. Pod `probe` in
+  `kc-ops-012` shows it: `nslookup kubernetes.default.svc.cluster.local` fails. The CoreDNS Pods are Running and
+  Ready, and nobody touched the kubelets.
+
+  Make cluster names resolve again from `probe`. Keep CoreDNS as it is otherwise (same Deployment, 2 ready
+  replicas).
+
+  > This challenge breaks the whole cluster's DNS on purpose. If you get stuck, `r` (reset) repairs it, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "CoreDNS answers, it just doesn't know the names. Its logs and its configuration are in `kube-system`: `kubectl logs -n kube-system -l k8s-app=kube-dns`, `kubectl get configmap coredns -n kube-system -o yaml`."
+  - "Read the `kubernetes` plugin line of the Corefile carefully: it lists the zones CoreDNS is authoritative for. The cluster domain is `cluster.local`."
+  - "Fix the zone in the ConfigMap. The `reload` plugin picks the change up by itself (it can take a minute or two for the ConfigMap to reach the Pods), or restart the Deployment."
+docs:
+  - title: Customizing DNS Service
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/
+    summary: The CoreDNS ConfigMap and what each plugin in the default Corefile does
+  - title: Debugging DNS resolution
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+    summary: Check a Pod's lookups, CoreDNS's logs and its configuration step by step
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+    summary: The names the cluster DNS answers for, all under the cluster domain
+setup:
+  script: |
+    kubectl run probe -n "$KC_NS" --image=busybox:1.37 -- sleep 86400
+    kubectl wait pod/probe -n "$KC_NS" --for=condition=Ready --timeout=120s
+
+    # Keep the original Corefile in the cluster, so any reset (or kc cluster repair) can put it back.
+    if ! kubectl get configmap kc-coredns-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+      kubectl create configmap kc-coredns-orig -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$
+      rm -f /tmp/kc-corefile-$$
+    fi
+    kubectl get configmap kc-coredns-orig -n kube-system -o jsonpath='{.data.Corefile}' \
+      | sed 's/kubernetes cluster.local /kubernetes cluster.locl /' > /tmp/kc-corefile-$$
+    kubectl create configmap coredns -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$ --dry-run=client -o yaml \
+      | kubectl apply -f - > /dev/null
+    rm -f /tmp/kc-corefile-$$
+
+    # Wait until CoreDNS loaded the broken Corefile.
+    for _ in $(seq 1 90); do
+      kubectl exec -n "$KC_NS" probe -- nslookup kubernetes.default.svc.cluster.local > /dev/null 2>&1 || break
+      sleep 2
+    done
+solution:
+  notes: |
+    The Corefile's `kubernetes` plugin serves the zone `cluster.locl`, so CoreDNS doesn't consider itself
+    authoritative for `cluster.local` and forwards those queries upstream, where they don't exist. Fix the zone to
+    `cluster.local` in the `coredns` ConfigMap; the `reload` plugin applies it within a couple of minutes (or
+    `kubectl rollout restart deployment coredns -n kube-system`).
+  script: |
+    kubectl get configmap coredns -n kube-system -o yaml | sed 's/cluster.locl /cluster.local /' | kubectl apply -f -
+    kubectl rollout restart deployment coredns -n kube-system
+    kubectl rollout status deployment coredns -n kube-system --timeout=180s
+checks:
+  - name: probe resolves kubernetes.default.svc.cluster.local
+    type: exec
+    pod: probe
+    timeout: 180s
+    command: [nslookup, kubernetes.default.svc.cluster.local]
+  - name: CoreDNS has 2 ready replicas
+    resource: deployments
+    objName: coredns
+    namespace: kube-system
+    assert:
+      - path: .status.readyReplicas
+        equals: 2
+cleanup:
+  script: |
+    if kubectl get configmap kc-coredns-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap kc-coredns-orig -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+      kubectl create configmap coredns -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$ --dry-run=client -o yaml \
+        | kubectl apply -f - > /dev/null
+      rm -f /tmp/kc-corefile-$$
+      kubectl rollout restart deployment coredns -n kube-system
+      kubectl rollout status deployment coredns -n kube-system --timeout=180s
+      kubectl delete configmap kc-coredns-orig -n kube-system
+    fi

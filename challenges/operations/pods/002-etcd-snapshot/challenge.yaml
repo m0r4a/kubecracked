@@ -17,7 +17,7 @@ description: |
   > `kc cluster repair` undoes whatever any node challenge broke.
 hints:
   - "etcd runs as a static Pod in `kube-system`. Its flags (`kubectl describe pod etcd-...`) show the endpoint and the certificate files."
-  - "`kubectl exec -n kube-system etcd-<node> -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=... --cert=... --key=... snapshot save /var/lib/etcd/kc-snapshot.db` (`/var/lib/etcd` is the node's directory, mounted in the Pod)."
+  - "`kubectl exec -n kube-system etcd-<node> -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=... --cert=... --key=... snapshot save /var/lib/etcd/kc-snapshot.db` (`/var/lib/etcd` is the node's data directory, mounted in the Pod)."
 docs:
   - title: Backing up an etcd cluster
     url: https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#backing-up-an-etcd-cluster
@@ -29,7 +29,9 @@ setup:
   script: |
     cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
 
-    kc_node "$cp" 'rm -f /var/lib/etcd/kc-snapshot.db'
+    # After a restore (ops-011) etcd may keep its data in another host directory, mounted at /var/lib/etcd.
+    data=$(kubectl get pod "etcd-$cp" -n kube-system -o jsonpath='{.spec.volumes[?(@.name=="etcd-data")].hostPath.path}')
+    kc_node "$cp" "rm -f $data/kc-snapshot.db"
 solution:
   script: |
     cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
@@ -41,11 +43,13 @@ checks:
     type: script
     run: |
       cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
-      kc_node "$cp" 'test -s /var/lib/etcd/kc-snapshot.db' || { echo "no snapshot at /var/lib/etcd/kc-snapshot.db on $cp"; exit 1; }
+      data=$(kubectl get pod "etcd-$cp" -n kube-system -o jsonpath='{.spec.volumes[?(@.name=="etcd-data")].hostPath.path}')
+      kc_node "$cp" "test -s $data/kc-snapshot.db" || { echo "no snapshot at /var/lib/etcd/kc-snapshot.db on $cp"; exit 1; }
       # etcd snapshots are bbolt files: the meta page starts with the magic number 0xED0CDAED.
-      magic=$(kc_node "$cp" 'od -An -tx1 -j16 -N4 /var/lib/etcd/kc-snapshot.db' | tr -d ' \n')
+      magic=$(kc_node "$cp" "od -An -tx1 -j16 -N4 $data/kc-snapshot.db" | tr -d ' \n')
       [ "$magic" = "edda0ced" ] || { echo "kc-snapshot.db is not an etcd snapshot"; exit 1; }
 cleanup:
   script: |
     cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
-    kc_node "$cp" 'rm -f /var/lib/etcd/kc-snapshot.db'
+    data=$(kubectl get pod "etcd-$cp" -n kube-system -o jsonpath='{.spec.volumes[?(@.name=="etcd-data")].hostPath.path}' || true)
+    kc_node "$cp" "rm -f ${data:-/var/lib/etcd}/kc-snapshot.db"
