@@ -4,8 +4,8 @@ Learn Kubernetes by doing. `kc` gives you hands-on challenges (with difficulty f
 cluster (a local **kind** cluster it creates for you, or your own), and verifies the live state of the cluster automatically: resources, RBAC permissions (SubjectAccessReview),
 traffic allowed or dropped between Pods, Helm releases, and more.
 
-- 133 challenges across workloads, config, networking, storage, RBAC, policy, scheduling, autoscaling, Helm, Cilium,
-  CRDs, cluster internals, cleanup and capstones
+- 279 challenges across workloads, config, networking (Services, Ingress, Gateway API), storage, RBAC, policy,
+  scheduling, autoscaling, Helm, Cilium, CRDs, nodes and the control plane, cluster internals, cleanup and capstones
 - Types: build · fix · troubleshoot · imperative · rbac · network · rollback · helm · cleanup
 - TUI (Bubble Tea) + CLI, progress in SQLite with completion dates, streaks, an activity heatmap and points
 - Hints (cost points), reference solutions, cleanup verification (bonus points)

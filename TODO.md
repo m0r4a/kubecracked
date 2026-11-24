@@ -53,12 +53,27 @@ like `kc solution`.
 - 🧪 **`runner.Points`** table test.
 - 🧪 **TUI**: `teatest` (v2) golden snapshot of the initial screen with a fake runner. Needs an interface between the
   TUI and `runner` (worth doing as part of the split).
+- 🧪 **`kc dev test --sabotage`** for cleanup challenges: apply the solution, then delete and recreate the
+  namespace, and expect verification to **fail**. Today nothing proves that the UID guards (`$KC_WORKSPACE/.keep`)
+  reject the "delete the namespace" shortcut; a mistake there makes a cleanup challenge trivially solvable.
+- 🧪 **Full regression** (recipe in `docs/testing.md`): last run 2026-11-24, all green after fixing pc-003 and
+  ops-014. Timing-sensitive ones to watch: `hpa-004` (metrics-server + HPA sync), `cnp-007` (Hubble ring buffer),
+  `pods-027` (preStop timing), `cleanup-007` (long setup), `ops-018` (flapping node), `deploy-018` and `ds-006`
+  (rollouts inside the 30s check cap), `cm-008` and `secret-007` (kubelet volume refresh, up to ~2 minutes).
 - 🧪 **CI** (GitHub Actions): `go vet`, `go test`, `kc lint` on every push. Optionally a nightly job that runs
   `just kind-up` + `just dev-test` and `just dev-test-negative`. It takes ~15 minutes and catches API/image drift.
 
 ---
 
 ## 🔒 Security notes
+
+- 🎯 **`internet` is probed from the host**, not from a Pod (`kube.hasInternet`: HEAD to example.com, 3s). That's
+  exact for `helm-004` (the helm CLI downloads the chart on the host) but only a guess for `cnp-003`, whose Pods
+  need egress to the internet: a cluster with an egress firewall passes the probe and the challenge still can't
+  work. A Pod-based probe would be exact but slow for `kc doctor`; the owner chose to keep the host probe.
+- Node safety on real clusters (done 2026-11-24): challenges that label, taint or fill nodes need `node-changes`
+  (kind, or `nodeChallenges: true`), and those that assume 2+ workers need `multi-worker`, so neither starts on an
+  `existing` cluster by accident.
 
 kc trusts its catalog completely:
 
