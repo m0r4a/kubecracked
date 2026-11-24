@@ -60,6 +60,11 @@ solution:
   notes: |
     The init container loops on `nslookup db.kc-pods-017.svc.cluster.local`, and that name only exists once a
     Service called `db` exists. Expose the Deployment.
+
+    Init containers run in order and must all succeed before the app containers start, so a dependency check in an
+    init container holds the Pod at `Init:0/1` until it passes. `kubectl logs app -c <init container>` shows what
+    it's waiting for. A Service's DNS name exists as soon as the Service does; its selector then decides which Pods
+    answer.
   script: |
     kubectl expose deployment db -n "$KC_NS" --port=80
 checks:

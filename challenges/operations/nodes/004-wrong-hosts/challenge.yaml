@@ -49,6 +49,10 @@ solution:
   notes: |
     `/etc/kubernetes/kubelet.conf` points at `https://<control plane>:6443`, and a line in `/etc/hosts` maps that
     name to `10.255.255.1`. Remove it; the kubelet reconnects on its own.
+
+    `journalctl -u kubelet` shows timeouts to that address. On the node, names resolve through `/etc/hosts` before
+    DNS (see `/etc/nsswitch.conf`), so one stale line overrides everything else; `getent hosts <name>` shows what
+    the node really resolves. Nothing in Kubernetes changed, which is why `kubectl` alone can't explain it.
   script: |
     node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
     kc_node "$node" "grep -v '^10.255.255.1 ' /etc/hosts > /tmp/hosts.kc && cat /tmp/hosts.kc > /etc/hosts"

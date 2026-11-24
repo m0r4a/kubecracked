@@ -52,6 +52,11 @@ solution:
   notes: |
     The ReplicaSet can't create Pods: `violates PodSecurity "restricted:latest"`. Add the four settings the
     restricted profile requires.
+
+    The restricted profile needs `allowPrivilegeEscalation: false`, `runAsNonRoot: true`, `capabilities.drop: [ALL]`
+    and a `seccompProfile` of type `RuntimeDefault` (or `Localhost`). PodSecurity rejects Pods when they're created,
+    so the Deployment itself looks fine while its ReplicaSet's events hold the error: `kubectl describe rs` is where
+    to look. A server dry run of the Pod in that namespace lists every violation at once.
   script: |
     kubectl patch deployment web -n "$KC_NS" --type=strategic -p '{"spec":{"template":{"spec":{
       "securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},

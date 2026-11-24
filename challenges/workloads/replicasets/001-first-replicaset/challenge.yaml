@@ -26,7 +26,13 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
     summary: The controller that manages ReplicaSets for you
 solution:
-  notes: Changing a ReplicaSet's template does not touch existing Pods. Rolling updates are what Deployments add on top.
+  notes: |
+    Changing a ReplicaSet's template does not touch existing Pods. Rolling updates are what Deployments add on top.
+
+    A ReplicaSet only keeps the number of Pods that match its selector; it never compares their spec with the
+    template. So `kubectl set image rs/frontend` changes the template, and only Pods created later (after a delete
+    or a scale up) get the new image. A Deployment manages ReplicaSets for you: one per template version, scaling
+    the new one up and the old one down. That's a rolling update.
   manifests: |
     apiVersion: apps/v1
     kind: ReplicaSet

@@ -102,6 +102,10 @@ solution:
   notes: |
     `timeouts.request` is how long the Gateway waits for the whole response before giving up with a 504.
     `timeouts.backendRequest` limits each try to a backend, which matters once retries are involved.
+
+    Without a timeout, a slow backend holds every connection for as long as it takes, and clients and the proxy pile
+    up waiting. A request timeout answers 504 at a known point, which clients can retry or report. Pick it from the
+    slowest legitimate response, not the average one. Both fields are Gateway API durations (`10s`, `500ms`).
   manifests: |
     apiVersion: gateway.networking.k8s.io/v1
     kind: HTTPRoute

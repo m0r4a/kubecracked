@@ -25,7 +25,13 @@ docs:
     url: https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/
     summary: A task that sets memory requests and limits and watches them in action
 solution:
-  notes: Requests below limits give the **Burstable** QoS class.
+  notes: |
+    Requests below limits give the **Burstable** QoS class.
+
+    The QoS class comes from requests and limits: **Guaranteed** when every container sets requests equal to limits
+    for both CPU and memory, **BestEffort** when no container sets any, **Burstable** otherwise. Under memory
+    pressure the kubelet evicts BestEffort Pods first, then Burstable ones using more than they requested, and
+    Guaranteed ones last. The class is fixed at creation and shown in `.status.qosClass`.
   manifests: |
     apiVersion: v1
     kind: Pod

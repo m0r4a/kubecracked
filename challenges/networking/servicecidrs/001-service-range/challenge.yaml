@@ -29,6 +29,10 @@ solution:
   notes: |
     The `ServiceCIDR` named `kubernetes` holds the range from the API server's `--service-cluster-ip-range`. More
     ServiceCIDRs can be created to grow the pool without restarting anything.
+
+    `kubectl get servicecidrs` lists them, and every allocated ClusterIP is an `IPAddress` object that points at its
+    Service. Before 1.33 the range only lived in the API server's flags (`kubectl describe pod -n kube-system
+    kube-apiserver-...`), and running out of addresses meant reconfiguring the control plane.
   script: |
     kubectl get servicecidr kubernetes -o jsonpath='{.spec.cidrs[0]}' > "$KC_WORKSPACE/answer.txt"
 checks:

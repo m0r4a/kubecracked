@@ -115,6 +115,11 @@ solution:
   notes: |
     Two mistakes: the route attaches to a listener called `http`, but the Gateway's listener is `web`; and its
     hostname `docs.kubecracked.com` doesn't match the listener's `*.kubecracked.local`.
+
+    Both show up in the route's status: `kubectl get httproute docs -o yaml` has a `parents` entry with `Accepted:
+    False` and a reason (`NoMatchingParent` for the section name, `NoMatchingListenerHostname` for the host). A
+    route attaches only when its `parentRefs` (and `sectionName`, if set) name a real listener and its hostnames
+    overlap the listener's. The Gateway answers 404 for any host no attached route claims.
   script: |
     kubectl patch httproute docs -n "$KC_NS" --type=merge -p \
       '{"spec":{"parentRefs":[{"name":"web-gw","sectionName":"web"}],"hostnames":["docs.kubecracked.local"]}}'

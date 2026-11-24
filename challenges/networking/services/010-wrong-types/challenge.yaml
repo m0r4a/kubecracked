@@ -67,6 +67,10 @@ solution:
   notes: |
     `port: "80"` is a string where the API wants an integer, and `protocol: tcp` isn't one of the allowed values
     (`TCP`, `UDP`, `SCTP`). `targetPort` may be a number or a port name; `port` may not.
+
+    The API server checks types against the OpenAPI schema before anything else, and `kubectl apply` reports each
+    mismatch with its field path, which tells you where to look. Enums like `protocol` are case sensitive. A named
+    `targetPort` follows the Pod's port name, so the Service keeps working if the container's port number changes.
   manifests: |
     apiVersion: v1
     kind: Service

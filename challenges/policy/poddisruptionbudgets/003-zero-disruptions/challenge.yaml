@@ -54,6 +54,11 @@ solution:
   notes: |
     With `minAvailable: 3` and 3 replicas, the PDB allows 0 disruptions. Lowering the budget would break the
     business rule; a fourth replica gives one Pod of room.
+
+    `kubectl get pdb` shows `ALLOWED DISRUPTIONS`: how many healthy Pods are above `minAvailable` (or what
+    `maxUnavailable` allows). At 0, every eviction is refused with a 429 and `kubectl drain` retries forever. A
+    budget should always leave room for at least one disruption, or it blocks node maintenance completely;
+    `minAvailable` equal to the replica count is a classic misconfiguration.
   script: |
     kubectl scale deployment web -n "$KC_NS" --replicas=4
 checks:

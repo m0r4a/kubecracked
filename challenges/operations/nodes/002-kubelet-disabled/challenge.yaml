@@ -45,6 +45,11 @@ solution:
   notes: |
     The kubelet is stopped and disabled, so it didn't start on boot. `systemctl enable --now` starts it and makes it
     start on every boot.
+
+    `systemctl status kubelet` shows `inactive (dead)` and `disabled`. `systemctl start` alone would fix the node
+    only until the next reboot, which is the trap here. On kubeadm nodes the kubelet is a systemd service while the
+    rest of the control plane runs as Pods, so a node with a dead kubelet shows nothing in Kubernetes except
+    NotReady.
   script: |
     node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
     kc_node "$node" 'systemctl enable --now kubelet'

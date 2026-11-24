@@ -87,6 +87,11 @@ solution:
   notes: |
     The two selectors were separate items of `from`, so they were OR'ed: anything in the monitoring namespace, or
     Prometheus in `kc-netpol-006` itself. Put them in one item so both must match.
+
+    In `from` (and `to`), each list item is a separate source, and sources are OR'ed. Inside one item, a
+    `namespaceSelector` and a `podSelector` are AND'ed: Pods with those labels, in namespaces with those labels. The
+    difference is a single `-` in YAML, which makes it a classic mistake. Only a test from a Pod that should be
+    denied proves a policy is right.
   manifests: |
     apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy

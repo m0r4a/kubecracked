@@ -42,6 +42,10 @@ solution:
   notes: |
     Cron schedules have five fields (minute, hour, day of month, month, day of week); `*/15 * * *` has four, so the
     API server rejects it. `*/15 * * * *` and `0,15,30,45 * * * *` are the same schedule.
+
+    `kubectl apply` names the field and the reason (`spec.schedule: Invalid value`). CronJobs also accept macros
+    like `@hourly` and `@daily`, and schedules run in the controller manager's time zone unless `spec.timeZone` says
+    otherwise.
   manifests: |
     apiVersion: batch/v1
     kind: CronJob

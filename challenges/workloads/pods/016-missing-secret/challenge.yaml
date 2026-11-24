@@ -47,6 +47,10 @@ solution:
   notes: |
     The events say `MountVolume.SetUp failed ... secret "reporter-creds" not found`. Create that Secret with the
     expected key and the kubelet mounts it on its next retry.
+
+    A missing Secret or ConfigMap mounted as a volume keeps the Pod in `ContainerCreating` (with `env`/`envFrom` it
+    shows `CreateContainerConfigError` instead). The Pod doesn't need to be recreated: the kubelet keeps retrying
+    the mount. If the Secret is optional by design, `optional: true` on the volume lets the Pod start without it.
   script: |
     kubectl create secret generic reporter-creds -n "$KC_NS" --from-literal=api-key=kc-7f3a9
 checks:

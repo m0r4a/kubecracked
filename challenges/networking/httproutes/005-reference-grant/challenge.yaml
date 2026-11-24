@@ -122,6 +122,11 @@ solution:
   notes: |
     The route's `ResolvedRefs` condition is `False` with reason `RefNotPermitted`: a route may only point at a
     Service in another namespace if that namespace allows it with a ReferenceGrant.
+
+    The ReferenceGrant lives in the target namespace (`kc-hr-005-billing`), because it's that namespace's owner who
+    agrees to be referenced: `from` names the route's kind and namespace, `to` the Service kind. Without that
+    consent any team could send traffic to any other team's Services. Gateways that use a TLS Secret from another
+    namespace need a ReferenceGrant the same way.
   script: |
     kubectl apply -f - <<'YAML'
     apiVersion: gateway.networking.k8s.io/v1

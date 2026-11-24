@@ -55,6 +55,11 @@ solution:
   notes: |
     The subject is `deployer` in the `default` namespace: a different ServiceAccount, which doesn't even exist.
     Point it at `kc-role-006`. (Only `roleRef` is immutable; `subjects` can be edited.)
+
+    `kubectl auth can-i list deployments --as=system:serviceaccount:kc-role-006:deployer -n kc-role-006` answers
+    `no`, and `kubectl describe rolebinding deployer-binding` shows the subject with its namespace. For
+    ServiceAccounts the namespace is part of the identity: `deployer` in `default` and `deployer` in `kc-role-006`
+    are different subjects. RBAC never complains about a subject that doesn't exist; it just never matches.
   script: |
     kubectl patch rolebinding deployer-binding -n "$KC_NS" --type=json \
       -p '[{"op":"replace","path":"/subjects/0/namespace","value":"kc-role-006"}]'

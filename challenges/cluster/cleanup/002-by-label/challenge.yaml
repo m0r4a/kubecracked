@@ -27,6 +27,10 @@ solution:
   notes: |
     `-l temporary=true` makes `kubectl delete` act only on the objects that match the selector. Run `kubectl get
     pods -l temporary=true` first: the same selector shows exactly what will go.
+
+    Deleting objects one by one is slow and easy to get wrong; a selector is how controllers and Helm address their
+    objects too. `kubectl delete pods -l temporary=true --dry-run=server` lists what would go without deleting
+    anything. Labels are only as useful as the discipline behind them: a leftover without the label won't match.
   script: |
     kubectl delete pods -n "$KC_NS" -l temporary=true --wait=true
 checks:

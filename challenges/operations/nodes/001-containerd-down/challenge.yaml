@@ -44,6 +44,11 @@ solution:
   notes: |
     The kubelet reports `container runtime is down`: containerd is stopped. Starting it is enough; it was still
     enabled, so it also comes back after a reboot.
+
+    Diagnose from the bottom up: `kubectl describe node` shows the message of the Ready condition, then on the node
+    `systemctl status containerd` and `journalctl -u kubelet`. Without a runtime the kubelet can't run or report
+    Pods, and the node turns NotReady. `systemctl is-enabled containerd` answers the reboot question: a stopped but
+    enabled service comes back on boot.
   script: |
     node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
     kc_node "$node" 'systemctl enable --now containerd'
