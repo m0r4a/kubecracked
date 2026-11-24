@@ -12,6 +12,7 @@ description: |
 
   `client` must be able to reach `http://api:8080`.
 hints:
+  - "`kubectl expose` copies the Deployment's selector into a new Service. You only choose the ports."
   - "`kubectl expose deployment api --port=... --target-port=...`"
 docs:
   - title: kubectl expose

@@ -15,7 +15,9 @@ description: |
   - skip a run if it can't start within **100 seconds** of its scheduled time
   - evaluate the schedule in the `America/Mexico_City` time zone
 hints:
+  - "Everything asked here is a field of the CronJob's own `spec`, not of the Job template inside it. `kubectl explain cronjob.spec`."
   - "`spec.suspend`, `spec.concurrencyPolicy`, `spec.startingDeadlineSeconds`, `spec.timeZone`"
+  - "One patch does it all: `kubectl patch cronjob sync --type merge -p '{\"spec\":{\"suspend\":true,\"concurrencyPolicy\":\"Forbid\",\"startingDeadlineSeconds\":100,\"timeZone\":\"America/Mexico_City\"}}'`."
 docs:
   - title: CronJobs
     url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/

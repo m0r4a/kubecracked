@@ -12,7 +12,9 @@ description: |
   - retries at most **2** times
   - is deleted automatically **600 seconds** after it finishes
 hints:
+  - "Some limits apply to the whole Job, not to each Pod: a total run time, a retry count and a clean-up delay."
   - "`activeDeadlineSeconds`, `backoffLimit`, `ttlSecondsAfterFinished`. All in the Job spec, not the Pod spec."
+  - "`spec.activeDeadlineSeconds: 60`, `spec.backoffLimit: 2`, `spec.ttlSecondsAfterFinished: 600`, with `restartPolicy: Never` in the Pod template."
 docs:
   - title: Job termination and cleanup
     url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#job-termination-and-cleanup

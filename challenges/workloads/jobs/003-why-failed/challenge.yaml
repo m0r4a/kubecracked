@@ -10,6 +10,7 @@ description: |
 
   Write the **reason** of its `Failed` condition (a single CamelCase word) into `answer.txt`.
 hints:
+  - "A Job gives up when its Pods fail too many times or when it runs past a deadline. Its status conditions record which one."
   - "`kubectl describe job importer` or `kubectl get job importer -o yaml` and look at `status.conditions`."
 docs:
   - title: Handling Pod and container failures

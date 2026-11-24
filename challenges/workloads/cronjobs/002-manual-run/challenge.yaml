@@ -9,6 +9,7 @@ description: |
 
   Trigger it manually by creating a Job named `invoices-manual` **from the CronJob** (don't copy the YAML by hand).
 hints:
+  - "A CronJob is a template for Jobs. kubectl can stamp out a Job from it right now, without waiting for the schedule."
   - "`kubectl create job --help` and look for `--from`."
 docs:
   - title: kubectl create job

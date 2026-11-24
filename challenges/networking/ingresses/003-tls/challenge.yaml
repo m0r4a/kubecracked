@@ -19,7 +19,9 @@ description: |
   > Cilium's shared ingress is the Service `cilium-ingress` in `kube-system`; the checks send requests to it and
   > verify the certificate against `secure-tls`.
 hints:
+  - "TLS is its own section of the Ingress, next to the routing rules: it lists hosts and the Secret holding their certificate."
   - "`spec.tls[]` takes `hosts` and `secretName`; the host must also appear in a rule."
+  - "Don't forget `ingressClassName: cilium`: without it no controller picks the Ingress up and it never gets an address."
 docs:
   - title: "Ingress: TLS"
     url: https://kubernetes.io/docs/concepts/services-networking/ingress/#tls

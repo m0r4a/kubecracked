@@ -14,7 +14,9 @@ description: |
 
   Then try `kubectl set image rs/frontend ...` and notice what happens (or doesn't) to the running Pods.
 hints:
+  - "A Deployment manages ReplicaSets, and a ReplicaSet keeps N Pods matching its selector alive."
   - "A ReplicaSet manifest looks almost exactly like a Deployment with `kind: ReplicaSet`."
+  - "A ReplicaSet never replaces running Pods when its template changes: `kubectl set image` only affects Pods created later. Delete one Pod to see it."
 docs:
   - title: ReplicaSet
     url: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/

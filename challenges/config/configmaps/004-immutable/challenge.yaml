@@ -10,7 +10,9 @@ description: |
   Create ConfigMap `release-info` in `kc-cm-004` with `version=1.4.2` and `channel=stable` that can **never**
   be modified. Then try `kubectl edit` on it and see what happens.
 hints:
+  - "A ConfigMap's data can be locked for good: after that, the only way to change it is to delete and recreate it."
   - "There's a top-level boolean field for this. It's not in `metadata` or `data`."
+  - "`immutable: true` at the same level as `data`. Once set, it can't be turned off either."
 docs:
   - title: Immutable ConfigMaps
     url: https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-immutable

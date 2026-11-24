@@ -13,7 +13,9 @@ description: |
   Pod `app` is already waiting for it: it reads its settings from that ConfigMap as environment variables and
   starts once the ConfigMap exists.
 hints:
+  - "`kubectl create configmap` can take each key as a literal on the command line, no file needed."
   - "`kubectl create configmap app-config --from-literal=KEY=VALUE ...`"
+  - "If `app` still shows `CreateContainerConfigError`, `kubectl describe pod app` says which ConfigMap or key it misses. The kubelet retries a few seconds after it appears."
 docs:
   - title: ConfigMaps
     url: https://kubernetes.io/docs/concepts/configuration/configmap/

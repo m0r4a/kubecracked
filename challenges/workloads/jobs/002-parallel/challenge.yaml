@@ -11,6 +11,7 @@ description: |
 
   Watch it with `kubectl get pods -w` to see the parallelism.
 hints:
+  - "A Job can need several successful Pods in total and run only some of them at the same time."
   - "`spec.completions` and `spec.parallelism`."
 docs:
   - title: Parallel execution for Jobs

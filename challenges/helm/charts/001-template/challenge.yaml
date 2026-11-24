@@ -12,7 +12,9 @@ description: |
 
   Great for code review and GitOps pipelines.
 hints:
+  - "Helm can render a chart's templates without touching the cluster, with exactly the rendering `install` would do."
   - "`helm template <release> <chart> --set ... > rendered.yaml`"
+  - "The value names are in `kc-web/values.yaml`: `--set replicaCount=4 --set image.tag=1.26-alpine`. Pass the release name first, then the chart path."
 docs:
   - title: helm template
     url: https://helm.sh/docs/helm/helm_template/

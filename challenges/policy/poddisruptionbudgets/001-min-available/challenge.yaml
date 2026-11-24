@@ -10,7 +10,9 @@ description: |
 
   Create PodDisruptionBudget `web-pdb` that enforces this. Check `kubectl get pdb`: how many disruptions are allowed?
 hints:
+  - "A PodDisruptionBudget limits *voluntary* evictions (drains), not crashes. It selects Pods by label and sets either a minimum available or a maximum unavailable."
   - "`spec.minAvailable` + `spec.selector.matchLabels`"
+  - "`kubectl create pdb web-pdb --selector=app=web --min-available=2`. With 3 healthy replicas, `ALLOWED DISRUPTIONS` is 1."
 docs:
   - title: Disruptions
     url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/

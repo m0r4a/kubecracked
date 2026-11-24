@@ -11,6 +11,7 @@ description: |
   Create Pod `configured` (`busybox:1.37`, `sleep 3600`) that gets **every key** of `settings` as environment
   variables, without listing the keys one by one.
 hints:
+  - "`env` sets variables one by one. Another container field takes a whole ConfigMap at once: `kubectl explain pod.spec.containers`."
   - "`envFrom` with a `configMapRef`."
 docs:
   - title: ConfigMaps

@@ -12,7 +12,9 @@ description: |
   `peers.kc-svc-006.svc.cluster.local` returns the **individual Pod IPs** (3 A records) instead of a single virtual IP.
   Check it with `nslookup` from `client`.
 hints:
+  - "A normal Service gets one virtual IP. A **headless** one has none, so DNS answers with the Pod IPs instead."
   - "`clusterIP: None`"
+  - "From the client: `kubectl exec client -- nslookup peers.kc-svc-006.svc.cluster.local` should print 3 addresses."
 docs:
   - title: Headless Services
     url: https://kubernetes.io/docs/concepts/services-networking/service/#headless-services

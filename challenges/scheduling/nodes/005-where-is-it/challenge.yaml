@@ -9,6 +9,7 @@ description: |
 
   Write the node name into `answer.txt`.
 hints:
+  - "Every Pod records the node it was scheduled to in its spec."
   - "`kubectl get pod lost -o wide`"
 docs:
   - title: Nodes

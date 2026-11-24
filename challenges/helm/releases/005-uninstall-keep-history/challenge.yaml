@@ -13,6 +13,7 @@ description: |
   Uninstall it accordingly. Its Kubernetes resources must be gone.
 hints:
   - "`helm uninstall --help`"
+  - "`helm uninstall legacy -n kc-helm-005 --keep-history` deletes the objects but keeps the release record (status `uninstalled`), so `helm history legacy` still works."
 docs:
   - title: helm uninstall
     url: https://helm.sh/docs/helm/helm_uninstall/

@@ -14,6 +14,7 @@ description: |
 
   Look at `kubectl explain podtemplate` while you're at it.
 hints:
+  - "`kubectl explain podtemplate` shows its fields: it's a core (`v1`) object that holds just a Pod template."
   - "The structure is `apiVersion: v1`, `kind: PodTemplate`, then `template:` (metadata + spec) at the top level, with no `spec:` wrapper."
 docs:
   - title: Pod templates

@@ -13,7 +13,9 @@ description: |
 
   Then curl `http://<any-node-ip>:31337` from your machine (if your network allows it).
 hints:
+  - "A NodePort Service opens the same port on every node and forwards it to the Pods. You can pick the port instead of letting Kubernetes choose."
   - "NodePorts must be in the range 30000-32767 by default."
+  - "`spec.type: NodePort` and, in the port entry, `port: 80`, `targetPort: 80`, `nodePort: 31337`."
 docs:
   - title: "Services: type NodePort"
     url: https://kubernetes.io/docs/concepts/services-networking/service/#type-nodeport

@@ -11,6 +11,7 @@ description: |
   Install it as release **`web`** in namespace `kc-helm-001`, then explore:
   `helm list`, `helm status web`, `helm get manifest web`.
 hints:
+  - "A release is a named install of a chart. This chart is a local directory, so no repository is needed."
   - "`helm install <release> <chart-path> -n <namespace>`"
 docs:
   - title: Using Helm

@@ -13,7 +13,9 @@ description: |
   - max skew `1`
   - if it can't be satisfied, schedule anyway (so it also works on a single-node cluster)
 hints:
+  - "Topology spread constraints count matching Pods per domain (here, per node) and keep the difference between domains small."
   - "`spec.template.spec.topologySpreadConstraints[]`: `maxSkew`, `topologyKey`, `whenUnsatisfiable`, `labelSelector`."
+  - "`whenUnsatisfiable: ScheduleAnyway` makes it a preference. The `labelSelector` must match the Deployment's own Pods (`app: spread`), or nothing is counted."
 docs:
   - title: Pod topology spread constraints
     url: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/

@@ -11,7 +11,8 @@ description: |
   Create Deployment `singleton` (1 replica, `nginx:1.27-alpine`, label `app=singleton`) using the strategy that
   kills the old Pods before starting new ones.
 hints:
-  - "There are two strategy types: `RollingUpdate` and ..."
+  - "`RollingUpdate` (the default) starts new Pods before the old ones are gone. Look at `kubectl explain deployment.spec.strategy`."
+  - "There are two strategy types: `RollingUpdate` and `Recreate`. Which one kills the old Pods first?"
 docs:
   - title: Deployment strategy
     url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy
