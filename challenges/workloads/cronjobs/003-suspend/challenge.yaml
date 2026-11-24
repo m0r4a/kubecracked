@@ -43,6 +43,8 @@ setup:
                 - name: sync
                   image: busybox:1.37
                   command: [sh, -c, 'echo syncing; sleep 90']
+  script: |
+    kubectl get cronjob sync -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.sync-uid"
 solution:
   notes: |
     `suspend: true` stops new runs without deleting anything. `concurrencyPolicy: Forbid` skips a run while the
@@ -75,3 +77,8 @@ checks:
     assert:
       - path: .spec.timeZone
         equals: America/Mexico_City
+  - name: sync is the original CronJob
+    type: script
+    run: |
+      uid=$(kubectl get cronjob sync -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "CronJob sync is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.sync-uid")" ] || { echo "sync was deleted and recreated: change it in place"; exit 1; }

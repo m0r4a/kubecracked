@@ -9,7 +9,8 @@ description: |
   In `kc-svc-004`, `client` can't reach `http://orders`: the connection just hangs.
   The Deployment `orders` is healthy.
 
-  Find the problem and fix it so `wget -qO- http://orders` works from `client`.
+  Find the problem and fix it so `wget -qO- http://orders` works from `client`. Don't change or recreate the
+  Deployment.
 hints:
   - "`kubectl get endpointslices -l kubernetes.io/service-name=orders`: are there any endpoints?"
   - "Compare `kubectl get svc orders -o yaml` with `kubectl get pods --show-labels`."
@@ -60,6 +61,8 @@ setup:
         - name: client
           image: busybox:1.37
           command: [sleep, "86400"]
+  script: |
+    kubectl get deployment orders -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.orders-uid"
 solution:
   notes: |
     A Service only routes to Pods its selector matches; here the selector had a typo, so the EndpointSlice was empty
@@ -75,3 +78,10 @@ checks:
     command: [wget, -qO-, -T, "3", http://orders]
     output:
       contains: Welcome to nginx
+  - name: Deployment orders is untouched
+    type: script
+    run: |
+      uid=$(kubectl get deployment orders -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment orders is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.orders-uid")" ] || { echo "Deployment orders was recreated: fix the Service instead"; exit 1; }
+      gen=$(kubectl get deployment orders -n "$KC_NS" -o jsonpath='{.metadata.generation}')
+      [ "$gen" = 1 ] || { echo "Deployment orders was changed: fix the Service instead"; exit 1; }

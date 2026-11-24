@@ -54,4 +54,6 @@ checks:
       desired=$(kubectl get ds monitor -n "$KC_NS" -o jsonpath='{.status.desiredNumberScheduled}')
       ready=$(kubectl get ds monitor -n "$KC_NS" -o jsonpath='{.status.numberReady}')
       [ "${desired:-0}" -ge 1 ] || { echo "desired is still ${desired:-0}"; exit 1; }
+      workers=$(kubectl get nodes -l 'kubernetes.io/os=linux,!node-role.kubernetes.io/control-plane' -o name | wc -l)
+      [ "$desired" -ge "$workers" ] || { echo "monitor runs on $desired nodes, but there are $workers Linux workers"; exit 1; }
       [ "$desired" = "$ready" ] || { echo "ready $ready of $desired"; exit 1; }

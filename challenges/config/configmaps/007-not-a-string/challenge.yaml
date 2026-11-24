@@ -72,3 +72,22 @@ checks:
     command: [sh, -c, 'echo "$port $debug $ratio $region"']
     output:
       equals: 8080 true 0.75 eu-west
+  - name: the settings live in ConfigMap app-settings
+    resource: configmaps
+    objName: app-settings
+    assert:
+      - path: .data.port
+        equals: "8080"
+      - path: .data.debug
+        equals: "true"
+      - path: .data.ratio
+        equals: "0.75"
+      - path: .data.region
+        equals: eu-west
+  - name: reader still loads app-settings
+    resource: pods
+    objName: reader
+    assert:
+      - path: '.spec.containers[0].envFrom[*].configMapRef.name'
+        contains: app-settings
+        message: reader no longer loads its environment from app-settings

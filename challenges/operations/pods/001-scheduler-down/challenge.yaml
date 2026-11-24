@@ -82,6 +82,13 @@ checks:
       - path: '.status.conditions[?(@.type=="Ready")].status'
         equals: "True"
         message: the kube-scheduler Pod is not Ready
+  - name: web wasn't changed to bypass the scheduler
+    resource: deployments
+    objName: web
+    assert:
+      - path: .metadata.generation
+        equals: 1
+        message: "Deployment web was changed (a nodeName skips the scheduler): fix the scheduler instead"
 cleanup:
   script: |
     cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')

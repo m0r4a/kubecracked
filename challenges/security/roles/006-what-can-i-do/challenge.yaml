@@ -11,7 +11,8 @@ description: |
   give you the whole answer.
 
   Write the resource names (plural, like `kubectl api-resources` prints them, without the API group), **one per
-  line**, into `answer.txt` in the workspace.
+  line**, into `answer.txt` in the workspace. Answer the question as it stands: don't change `reporter`'s Roles
+  or bindings.
 hints:
   - "kubectl can ask the API server for the complete list of what a subject may do in a namespace, combining every binding."
   - "`kubectl auth can-i --list --as=system:serviceaccount:kc-role-007:reporter -n kc-role-007`, then look for `delete` in the Verbs column."
@@ -96,6 +97,13 @@ checks:
       want=$(kubectl auth can-i --list --as="system:serviceaccount:$KC_NS:reporter" -n "$KC_NS" --no-headers \
         | awk '$NF ~ /delete/ {print $1}' | sed 's/\..*//' | sort -u | tr '\n' ' ')
       [ "$got" = "$want" ] || { echo "that's not the full list (or it has extra resources): $got"; exit 1; }
+  - name: reporter's permissions are unchanged
+    type: script
+    run: |
+      for r in pods events jobs.batch; do
+        [ "$(kubectl auth can-i delete "$r" --as="system:serviceaccount:$KC_NS:reporter" -n "$KC_NS")" = yes ] \
+          || { echo "reporter can no longer delete $r: don't change its permissions"; exit 1; }
+      done
 cleanup:
   resources:
     - {resource: clusterroles, name: kc-role-007-janitor}

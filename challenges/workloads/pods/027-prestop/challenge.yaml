@@ -82,6 +82,15 @@ checks:
     assert:
       - path: .spec.template.spec.terminationGracePeriodSeconds
         equals: 45
+  - name: api keeps its image and command
+    resource: deployments
+    objName: api
+    assert:
+      - path: '.spec.template.spec.containers[?(@.name=="api")].image'
+        equals: busybox:1.37
+      - path: '.spec.template.spec.containers[?(@.name=="api")].command'
+        matches: "trap 'exit 0' TERM"
+        message: the api container's command was changed
   - name: a deleted api Pod says goodbye to registry
     type: script
     timeout: 120s

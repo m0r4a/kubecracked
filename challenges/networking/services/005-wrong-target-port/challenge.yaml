@@ -9,7 +9,7 @@ description: |
   `client` in `kc-svc-005` gets **connection refused** from `http://billing`. The Service has endpoints
   and the Pods are Ready.
 
-  Fix it so `wget -qO- http://billing` returns the nginx page. Don't touch the Deployment.
+  Fix it so `wget -qO- http://billing` returns the nginx page. Don't change or recreate the Deployment.
 hints:
   - "Endpoints exist, so the selector is fine. Look at the ports."
   - "What port does the container listen on (`kubectl get deploy billing -o yaml`)? Compare it with the Service's `targetPort`."
@@ -61,6 +61,8 @@ setup:
         - name: client
           image: busybox:1.37
           command: [sleep, "86400"]
+  script: |
+    kubectl get deployment billing -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.billing-uid"
 solution:
   notes: |
     The Service sent traffic to `targetPort: 8080`, but nginx listens on 80, so every connection was refused even
@@ -77,3 +79,10 @@ checks:
     command: [wget, -qO-, -T, "3", http://billing]
     output:
       contains: Welcome to nginx
+  - name: Deployment billing is untouched
+    type: script
+    run: |
+      uid=$(kubectl get deployment billing -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment billing is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.billing-uid")" ] || { echo "Deployment billing was recreated: fix the Service instead"; exit 1; }
+      gen=$(kubectl get deployment billing -n "$KC_NS" -o jsonpath='{.metadata.generation}')
+      [ "$gen" = 1 ] || { echo "Deployment billing was changed: fix the Service instead"; exit 1; }
