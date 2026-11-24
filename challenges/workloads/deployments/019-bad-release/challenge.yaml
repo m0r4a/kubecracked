@@ -1,0 +1,254 @@
+id: deploy-019
+title: The release that took the shop down
+category: workloads
+resource: deployments
+resources: [configmaps]
+type: incident
+difficulty: 6
+tags: [cka, ckad]
+prereqs: [deploy-001]
+description: |
+  A few minutes ago the team released **v2** of Deployment `shop` in `kc-deploy-019`. Since then the shop
+  answers nothing: every request from Pod `client` to `http://shop` fails, and customers can't buy.
+
+  This incident has two tasks. Restore service first, then fix the release properly.
+tasks:
+  - title: Stop the outage
+    description: |
+      Get the shop answering again **now**, with the least risky action: `client` must get the shop's page
+      from `http://shop`, served by 3 available replicas. Don't delete or recreate the Deployment.
+    solution:
+      notes: |
+        In an outage, restore service first and look for the cause later. The previous revision worked, so
+        `kubectl rollout undo` brings it back in one step, without having to understand v2 yet.
+      script: |
+        kubectl rollout undo deployment/shop -n "$KC_NS"
+        kubectl rollout status deployment/shop -n "$KC_NS" --timeout=120s
+    checks:
+      - name: client gets the shop's page
+        type: exec
+        pod: client
+        timeout: 90s
+        command: [wget, -qO-, -T, "3", http://shop]
+        output:
+          matches: '^shop v'
+      - name: shop has 3 available replicas
+        resource: deployments
+        objName: shop
+        timeout: 90s
+        assert:
+          - path: .status.availableReplicas
+            equals: 3
+      - name: shop is the original Deployment
+        type: script
+        run: |
+          uid=$(kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment shop is gone"; exit 1; }
+          [ "$uid" = "$(cat "$KC_WORKSPACE/.shop-uid")" ] || { echo "shop was deleted and recreated"; exit 1; }
+  - title: Ship v2 safely
+    description: |
+      The shop is up again, but v2 still has to go live today. Its manifest is `shop-v2.yaml` in your
+      workspace, exactly as it was released.
+
+      - Find out why the v2 Pods never became Ready, and fix the cause (v2 keeps reading its page from
+        ConfigMap `shop-v2`).
+      - Release v2: every request to `http://shop` is answered by **v2**, from 3 available replicas.
+      - Make sure a bad release can never take the shop down again: change the Deployment's strategy so that
+        **no Pod is removed before its replacement is Ready**.
+    solution:
+      notes: |
+        The readiness probe asks for `/healthz`, but ConfigMap `shop-v2` has the key `health`, so the file the
+        probe wants doesn't exist and the Pods never become Ready. With `strategy: Recreate` the controller had
+        already killed every v1 Pod before starting v2, which is why a broken release meant a full outage.
+
+        `RollingUpdate` with `maxUnavailable: 0` keeps the old Pods serving until each new one is Ready: a
+        broken release just stalls (and `progressDeadlineSeconds` reports it) while v1 keeps answering.
+      script: |
+        kubectl patch configmap shop-v2 -n "$KC_NS" --type merge -p '{"data":{"healthz":"ok\n"}}'
+        sed -e 's/type: Recreate/type: RollingUpdate\n    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}/' \
+          "$KC_WORKSPACE/shop-v2.yaml" | kubectl apply -n "$KC_NS" -f -
+        kubectl rollout status deployment/shop -n "$KC_NS" --timeout=120s
+    checks:
+      - name: every request is answered by v2
+        type: script
+        timeout: 90s
+        run: |
+          got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do wget -qO- -T 2 http://shop || echo failed; done' | sort -u | tr '\n' ' ')
+          [ "$got" = "shop v2 " ] || { echo "requests were answered with: $got"; exit 1; }
+      - name: shop runs 3 available v2 replicas
+        resource: deployments
+        objName: shop
+        timeout: 90s
+        assert:
+          - path: .status.availableReplicas
+            equals: 3
+          - path: .status.updatedReplicas
+            equals: 3
+          - path: .spec.template.spec.volumes[*].configMap.name
+            contains: shop-v2
+      - name: a bad release can't take the shop down
+        resource: deployments
+        objName: shop
+        assert:
+          - path: .spec.strategy.type
+            equals: RollingUpdate
+            message: with Recreate, every old Pod is killed before the new ones start
+          - path: .spec.strategy.rollingUpdate.maxUnavailable
+            matches: '^0%?$'
+            message: maxUnavailable lets old Pods go before their replacement is Ready
+      - name: shop is still the original Deployment
+        type: script
+        run: |
+          uid=$(kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment shop is gone"; exit 1; }
+          [ "$uid" = "$(cat "$KC_WORKSPACE/.shop-uid")" ] || { echo "shop was deleted and recreated"; exit 1; }
+hints:
+  - "`kubectl rollout history deployment shop` and `kubectl get pods`: what changed, and what state are the new Pods in?"
+  - "`kubectl rollout undo` brings the previous revision back in one command. For the second task, `kubectl describe pod` on a v2 Pod says why it never gets Ready: compare the path the probe asks for with the keys of ConfigMap `shop-v2`."
+  - "The probe wants `/healthz`, the ConfigMap has `health`. `strategy: Recreate` kills every old Pod before starting new ones; `RollingUpdate` with `maxUnavailable: 0` keeps v1 serving until v2 is Ready."
+docs:
+  - title: "Deployments: rolling back"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
+    summary: Undo a rollout to a previous revision, and read a Deployment's history
+  - title: "Deployments: strategy"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy
+    summary: Recreate and RollingUpdate, maxSurge and maxUnavailable
+    explain: deployments.spec.strategy.rollingUpdate.maxUnavailable
+  - title: Readiness probes
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/#define-readiness-probes
+    summary: How a readiness probe keeps a Pod out of Service endpoints until it's ready
+files:
+  shop-v2.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 3
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop, version: v2}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              readinessProbe:
+                httpGet: {path: /healthz, port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: site
+                  mountPath: /usr/share/nginx/html
+          volumes:
+            - name: site
+              configMap:
+                name: shop-v2
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: shop-v1
+    data:
+      index.html: "shop v1\n"
+      healthz: "ok\n"
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: shop-v2
+    data:
+      index.html: "shop v2\n"
+      health: "ok\n"
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 3
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop, version: v1}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              readinessProbe:
+                httpGet: {path: /healthz, port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: site
+                  mountPath: /usr/share/nginx/html
+          volumes:
+            - name: site
+              configMap:
+                name: shop-v1
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/shop, pod/client]
+  script: |
+    kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.shop-uid"
+    # The release that broke the shop. Applied from here, not from the workspace copy, which the user may edit.
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 3
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop, version: v2}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              readinessProbe:
+                httpGet: {path: /healthz, port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: site
+                  mountPath: /usr/share/nginx/html
+          volumes:
+            - name: site
+              configMap:
+                name: shop-v2
+    YAML
+    for _ in $(seq 1 60); do
+      avail=$(kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      updated=$(kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.status.updatedReplicas}')
+      [ "${avail:-0}" = 0 ] && [ "$updated" = 3 ] && break
+      sleep 2
+    done
+    [ "${avail:-0}" = 0 ] && [ "$updated" = 3 ] || { echo "the v2 release didn't take shop down"; exit 1; }
+solution:
+  notes: |
+    Two different jobs, in this order: **mitigate** (restore service with the safest known action, here a
+    rollback), then **fix** (find the root cause, repair it, and make the same failure impossible). Doing them in
+    the other order keeps customers waiting while you debug.
