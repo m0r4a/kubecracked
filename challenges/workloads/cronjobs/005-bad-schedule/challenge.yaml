@@ -10,6 +10,8 @@ description: |
 
   Fix and apply it: `report` runs `busybox:1.37` with `echo report` **every 15 minutes**, at minutes 0, 15, 30
   and 45 of every hour.
+
+  `kc verify` also runs it once (`kubectl create job --from=cronjob/report`) and expects `report` in its output.
 hints:
   - "The error points at `spec.schedule`. A cron schedule has a fixed number of fields: count them."
   - "Five fields: minute, hour, day of month, month, day of week. `*/15 * * * *`."

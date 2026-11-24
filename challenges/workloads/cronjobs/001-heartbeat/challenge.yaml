@@ -53,7 +53,8 @@ checks:
     objName: heartbeat
     assert:
       - path: .spec.schedule
-        in: ["*/5 * * * *", "0/5 * * * *", "0,5,10,15,20,25,30,35,40,45,50,55 * * * *"]
+        matches: '^(\*/5|0/5|0-59/5|0,5,10,15,20,25,30,35,40,45,50,55) \* \* \* \*$'
+        message: the schedule doesn't run every 5 minutes
   - name: History limits 2/1
     resource: cronjobs
     objName: heartbeat

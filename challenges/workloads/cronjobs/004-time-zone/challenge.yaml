@@ -56,7 +56,8 @@ checks:
     objName: standup
     assert:
       - path: .spec.schedule
-        in: ["0 9 * * 1-5", "0 9 * * MON-FRI", "00 09 * * 1-5", "00 09 * * MON-FRI"]
+        matches: '(?i)^0?0 0?9 \* \* (1-5|mon-fri|1,2,3,4,5|mon,tue,wed,thu,fri)$'
+        message: the schedule isn't 09:00, Monday to Friday
       - path: .spec.timeZone
         equals: America/Mexico_City
   - name: late runs are skipped after 300 seconds
