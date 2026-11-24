@@ -1,0 +1,154 @@
+id: cm-008
+title: The config file that never updates
+category: config
+resource: configmaps
+resources: [deployments]
+type: troubleshoot
+difficulty: 4
+prereqs: [cm-003]
+description: |
+  Deployment `web` in `kc-cm-008` serves the file `/usr/share/nginx/html/motd.txt`, which comes from ConfigMap
+  `site` (key `motd.txt`). The team changes the message several times a day and expects nginx to serve the new
+  one within a minute or two, **without restarting anything**. It never does: the running Pods keep the old text
+  until someone restarts them.
+
+  Fix the Deployment so that changes to `site` reach the **running** Pods by themselves:
+
+  - nginx must keep serving `/usr/share/nginx/html/motd.txt` with the ConfigMap's content, and `index.html` must
+    still be nginx's own page.
+  - Keep using ConfigMap `site` and 2 replicas.
+
+  To check it, `kc verify` changes the message in `site` and then waits for the **Pods that were already
+  running** to serve it. The first verify after your fix starts that test: verify again a minute later.
+hints:
+  - "`kubectl describe pod` shows how the ConfigMap is mounted. Compare it with the note about `subPath` in the ConfigMap docs."
+  - "A file mounted with `subPath` is copied once and never refreshed. Mount the ConfigMap as a directory instead, somewhere it doesn't hide `index.html`."
+  - "Mount the ConfigMap at `/etc/site`, and have the container's command create the symlink `/usr/share/nginx/html/motd.txt -> /etc/site/motd.txt` before it starts nginx."
+docs:
+  - title: "ConfigMaps: mounted ConfigMaps are updated automatically"
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically
+    summary: Which ways of consuming a ConfigMap see updates, and why subPath mounts don't
+    explain: pods.spec.containers.volumeMounts.subPath
+  - title: Volumes, using subPath
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#using-subpath
+    summary: Mount a single file or subdirectory of a volume, and its limits
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: site
+    data:
+      motd.txt: |
+        Welcome, maintenance window on Friday
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: site
+                  mountPath: /usr/share/nginx/html/motd.txt
+                  subPath: motd.txt
+          volumes:
+            - name: site
+              configMap:
+                name: site
+  waitFor: [deployment/web]
+solution:
+  notes: |
+    A `subPath` mount bind-mounts one file of the volume when the container starts. The kubelet refreshes a
+    ConfigMap volume by writing the new files into a new directory and swapping a `..data` symlink, but a
+    `subPath` mount still points at the old file, so it never changes. Mounting the whole volume as a directory
+    lets the kubelet's update show through (after its sync period plus the cache delay, up to a minute or two).
+
+    Mounting it straight at `/usr/share/nginx/html` would hide `index.html`, so mount it elsewhere and link the
+    file. A symlink to `/etc/site/motd.txt` follows the `..data` swap, because it resolves the name each time.
+    Pods have to be replaced once for the new mount to exist; after that, no restart is needed.
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+              command: [sh, -c, "ln -sf /etc/site/motd.txt /usr/share/nginx/html/motd.txt && exec nginx -g 'daemon off;'"]
+              volumeMounts:
+                - name: site
+                  mountPath: /etc/site
+          volumes:
+            - name: site
+              configMap:
+                name: site
+    YAML
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+checks:
+  - name: web has 2 available replicas
+    resource: deployments
+    objName: web
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+  - name: web still uses ConfigMap site
+    resource: deployments
+    objName: web
+    assert:
+      - path: .spec.template.spec.volumes[*].configMap.name
+        contains: site
+  - name: index.html is still nginx's page
+    type: script
+    timeout: 60s
+    run: |
+      p=$(kubectl get pods -n "$KC_NS" -l app=web --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+      [ -n "$p" ] || { echo "no web Pod is running"; exit 1; }
+      kubectl exec "$p" -n "$KC_NS" -- wget -qO- -T 3 http://127.0.0.1/ 2>/dev/null | grep -q 'Welcome to nginx' \
+        || { echo "/ on $p no longer serves nginx's index.html"; exit 1; }
+  - name: a changed message reaches the running Pods
+    type: script
+    timeout: 240s
+    run: |
+      marker="$KC_WORKSPACE/.motd-marker"
+      cur=$(kubectl get configmap site -n "$KC_NS" -o jsonpath='{.data.motd\.txt}')
+      if [ ! -f "$marker" ] || [ "$cur" != "$(cat "$marker")" ]; then
+        # Start the test: a new message, and remember when it was written.
+        msg="kc test $(date +%s)"
+        kubectl patch configmap site -n "$KC_NS" --type merge -p "{\"data\":{\"motd.txt\":\"$msg\"}}" > /dev/null
+        printf '%s' "$msg" > "$marker"
+        echo "changed motd.txt to '$msg': the kubelet takes a minute or two to update volumes, verify again then"
+        exit 1
+      fi
+      want=$(cat "$marker")
+      since=$(stat -c %Y "$marker")
+      pods=$(kubectl get pods -n "$KC_NS" -l app=web --field-selector=status.phase=Running \
+        -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.deletionTimestamp}{"\n"}{end}' | awk 'NF == 1')
+      [ -n "$pods" ] || { echo "no web Pod is running"; exit 1; }
+      old=0
+      for p in $pods; do
+        started=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.status.containerStatuses[0].state.running.startedAt}')
+        [ "$(date -d "$started" +%s)" -lt "$since" ] && old=$((old + 1))
+        got=$(kubectl exec "$p" -n "$KC_NS" -- wget -qO- -T 3 http://127.0.0.1/motd.txt 2>/dev/null || true)
+        [ "$got" = "$want" ] || { echo "$p still serves '${got%%$'\n'*}' instead of '$want'"; exit 1; }
+      done
+      [ "$old" -gt 0 ] || { echo "every web Pod started after the message changed, so nothing proves a running Pod picks up changes: verify again later"; rm -f "$marker"; exit 1; }
