@@ -127,7 +127,7 @@ func Evaluate(obj any, a challenge.Assertion) string {
 // EvaluateValues applies a to already extracted values.
 func EvaluateValues(vals []any, a challenge.Assertion) string {
 	// Drop nils produced by AllowMissingKeys.
-	clean := vals[:0:0]
+	var clean []any
 	for _, v := range vals {
 		if v != nil {
 			clean = append(clean, v)

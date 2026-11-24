@@ -84,11 +84,13 @@ func (e *Engine) Verify(ctx context.Context, ch *challenge.Challenge, opts Optio
 
 // VerifyCleanup checks that everything the challenge created is gone.
 func (e *Engine) VerifyCleanup(ctx context.Context, ch *challenge.Challenge, opts Options) Report {
-	var checks []challenge.Check
-	nss := append([]string{}, ch.Cleanup.Namespaces...)
+	var nss []string
 	if ch.NS() != "" {
-		nss = append([]string{ch.NS()}, nss...)
+		nss = append(nss, ch.NS())
 	}
+	nss = append(nss, ch.Cleanup.Namespaces...)
+
+	var checks []challenge.Check
 	for _, ns := range nss {
 		checks = append(checks, challenge.Check{Name: "namespace " + ns + " deleted", Resource: "namespaces", ObjName: ns, Absent: true})
 	}
@@ -218,41 +220,43 @@ func (e *Engine) checkResource(ctx context.Context, ch *challenge.Challenge, ck 
 		return ""
 	}
 	if ck.Count != nil {
-		if msg := EvaluateValues([]any{len(objs)}, withLabel(*ck.Count, "count of "+ck.Resource)); msg != "" {
+		msg := EvaluateValues([]any{len(objs)}, withLabel(*ck.Count, "count of "+ck.Resource))
+		if msg != "" || len(objs) == 0 {
 			return msg
 		}
 	}
 	if len(objs) == 0 {
-		if ck.Count != nil {
-			return ""
-		}
 		if ck.ObjName != "" {
 			return what + " not found"
 		}
 		return "no " + ck.Resource + " found"
 	}
-	if len(ck.Assert) == 0 {
-		return ""
-	}
-	matchAny := ck.Match == "any"
-	var firstFail string
-	for _, o := range objs {
+
+	// Name the object in the message when there are several.
+	check := func(o unstructured.Unstructured) string {
 		msg := evalAll(o.Object, ck.Assert)
 		if msg != "" && len(objs) > 1 {
 			msg = o.GetName() + ": " + msg
 		}
-		if matchAny && msg == "" {
-			return ""
+		return msg
+	}
+	if ck.Match == "any" {
+		var firstFail string
+		for _, o := range objs {
+			msg := check(o)
+			if msg == "" {
+				return ""
+			}
+			if firstFail == "" {
+				firstFail = msg
+			}
 		}
-		if !matchAny && msg != "" {
+		return "none matched: " + firstFail
+	}
+	for _, o := range objs {
+		if msg := check(o); msg != "" {
 			return msg
 		}
-		if firstFail == "" {
-			firstFail = msg
-		}
-	}
-	if matchAny {
-		return "none matched: " + firstFail
 	}
 	return ""
 }
@@ -393,17 +397,17 @@ func (e *Engine) checkHelm(ctx context.Context, ch *challenge.Challenge, ck chal
 	var args []string
 	switch ck.Query {
 	case "", "status":
-		args = []string{"status", ck.Release, "-n", ns, "-o", "json"}
+		args = []string{"status", ck.Release}
 	case "history":
-		args = []string{"history", ck.Release, "-n", ns, "-o", "json", "--max", "100"}
+		args = []string{"history", ck.Release, "--max", "100"}
 	case "values":
-		args = []string{"get", "values", ck.Release, "-n", ns, "-o", "json"}
+		args = []string{"get", "values", ck.Release}
 	case "allValues":
-		args = []string{"get", "values", ck.Release, "-n", ns, "-o", "json", "--all"}
+		args = []string{"get", "values", ck.Release, "--all"}
 	default:
 		return "unknown helm query " + ck.Query
 	}
-	r := kube.Helm(ctx, args...)
+	r := kube.Helm(ctx, append(args, "-n", ns, "-o", "json")...)
 	notFound := r.ExitCode != 0 && strings.Contains(strings.ToLower(r.Stderr), "not found")
 	if ck.Absent {
 		if notFound {
