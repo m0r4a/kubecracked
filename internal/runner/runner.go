@@ -75,13 +75,39 @@ func (r *Runner) Start(ctx context.Context, ch *challenge.Challenge, log Log) er
 	if err := r.writeWorkspace(ch, log); err != nil {
 		return err
 	}
-	if m := strings.TrimSpace(ch.Setup.Manifests); m != "" {
-		log("applying setup manifests")
-		if err := r.apply(ctx, ns, m); err != nil {
-			return fmt.Errorf("setup: %w", err)
+	if err := r.runSetup(ctx, ch, ch.Setup, "setup", log); err != nil {
+		return err
+	}
+	if len(ch.Tasks) > 0 {
+		if err := r.startTask(ctx, ch, 0, log); err != nil {
+			return err
 		}
 	}
-	for _, w := range ch.Setup.WaitFor {
+	if err := r.Store.MarkStarted(ch.ID); err != nil {
+		return err
+	}
+	return r.Store.SetActive(ch.ID)
+}
+
+// startTask makes task i (0-based) the current one and runs its setup.
+func (r *Runner) startTask(ctx context.Context, ch *challenge.Challenge, i int, log Log) error {
+	if err := r.Store.SetTask(ch.ID, i); err != nil {
+		return err
+	}
+	return r.runSetup(ctx, ch, ch.Tasks[i].Setup, fmt.Sprintf("task %d setup", i+1), log)
+}
+
+// runSetup applies a setup: its manifests, then waits for its resources,
+// then runs its script. what names it in errors ("setup", "task 2 setup").
+func (r *Runner) runSetup(ctx context.Context, ch *challenge.Challenge, st challenge.Setup, what string, log Log) error {
+	ns := ch.NS()
+	if m := strings.TrimSpace(st.Manifests); m != "" {
+		log("applying %s manifests", what)
+		if err := r.apply(ctx, ns, m); err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		}
+	}
+	for _, w := range st.WaitFor {
 		log("waiting for %s", w)
 		var res kube.Result
 		if strings.HasPrefix(w, "pod/") || strings.HasPrefix(w, "pods/") {
@@ -93,16 +119,13 @@ func (r *Runner) Start(ctx context.Context, ch *challenge.Challenge, log Log) er
 			return fmt.Errorf("waiting for %s: %s", w, res.Output())
 		}
 	}
-	if s := strings.TrimSpace(ch.Setup.Script); s != "" {
-		log("running setup script")
+	if s := strings.TrimSpace(st.Script); s != "" {
+		log("running %s script", what)
 		if res := r.Kube.Settings.Bash(ctx, s, r.Env(ch), r.Workspace(ch)); res.ExitCode != 0 {
-			return fmt.Errorf("setup script: %s", res.Output())
+			return fmt.Errorf("%s script: %s", what, res.Output())
 		}
 	}
-	if err := r.Store.MarkStarted(ch.ID); err != nil {
-		return err
-	}
-	return r.Store.SetActive(ch.ID)
+	return nil
 }
 
 // createNamespace creates ch's namespace with the challenge label.
@@ -202,7 +225,7 @@ func commandDriven(ch *challenge.Challenge) bool {
 // checksSolutionFile reports whether a file check reads solution.yaml, which
 // makes writing the manifest part of the challenge.
 func checksSolutionFile(ch *challenge.Challenge) bool {
-	for _, ck := range ch.Checks {
+	for _, ck := range ch.AllChecks() {
 		if ck.Type == challenge.CheckFile && filepath.Clean(ck.Path) == "solution.yaml" {
 			return true
 		}
@@ -324,6 +347,12 @@ func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspa
 	if err := r.Store.ClearActive(ch.ID); err != nil {
 		errs = append(errs, err)
 	}
+	if len(ch.Tasks) > 0 {
+		// The cluster no longer has the later tasks' state: start over at the first.
+		if err := r.Store.SetTask(ch.ID, 0); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -377,14 +406,20 @@ func (r *Runner) deleteAll(ctx context.Context, ch *challenge.Challenge, log Log
 
 // ApplySolution applies the reference solution (used by `kc dev test`).
 func (r *Runner) ApplySolution(ctx context.Context, ch *challenge.Challenge) error {
-	if m := strings.TrimSpace(ch.Solution.Manifests); m != "" {
+	return r.applySolution(ctx, ch, ch.Solution, "solution")
+}
+
+// applySolution applies a solution's manifests, then runs its script. what
+// names it in errors ("solution", "task 2 solution").
+func (r *Runner) applySolution(ctx context.Context, ch *challenge.Challenge, sol challenge.Solution, what string) error {
+	if m := strings.TrimSpace(sol.Manifests); m != "" {
 		if err := r.apply(ctx, ch.NS(), m); err != nil {
-			return fmt.Errorf("solution manifests: %w", err)
+			return fmt.Errorf("%s manifests: %w", what, err)
 		}
 	}
-	if s := strings.TrimSpace(ch.Solution.Script); s != "" {
+	if s := strings.TrimSpace(sol.Script); s != "" {
 		if res := r.Kube.Settings.Bash(ctx, s, r.Env(ch), r.Workspace(ch)); res.ExitCode != 0 {
-			return fmt.Errorf("solution script: %s", res.Output())
+			return fmt.Errorf("%s script: %s", what, res.Output())
 		}
 	}
 	return nil
@@ -409,11 +444,32 @@ type VerifyResult struct {
 	JustCompleted bool
 	Points        int
 	Tip           string // extra advice for a failed report, e.g. "did you apply pod.yaml?"
+	// Unlocked is the task (1-based) this verify unlocked by passing the one
+	// before it, or 0.
+	Unlocked int
 }
 
 // Verify runs checks and records the attempt.
 func (r *Runner) Verify(ctx context.Context, ch *challenge.Challenge, opts verify.Options) (VerifyResult, error) {
-	rep := r.Engine.Verify(ctx, ch, opts)
+	task := 0
+	if len(ch.Tasks) > 0 {
+		p, err := r.Store.Get(ch.ID)
+		if err != nil {
+			return VerifyResult{}, err
+		}
+		task = p.Task
+	}
+	rep := r.Engine.VerifyChecks(ctx, ch, ch.ChecksFor(task), opts)
+	if rep.Passed() && task < len(ch.Tasks)-1 {
+		// A task passed, not the challenge: unlock the next one.
+		if _, err := r.Store.RecordAttempt(ch.ID, false, 0, len(rep.Results), nil); err != nil {
+			return VerifyResult{}, err
+		}
+		if err := r.startTask(ctx, ch, task+1, nopLog); err != nil {
+			return VerifyResult{Report: rep}, err
+		}
+		return VerifyResult{Report: rep, Unlocked: task + 2}, nil
+	}
 	var pts int
 	done, err := r.Store.RecordAttempt(ch.ID, rep.Passed(), rep.Failed(), len(rep.Results), func(p store.Progress) int {
 		pts = Points(ch, p)
@@ -496,6 +552,40 @@ func (r *Runner) VerifyCleanup(ctx context.Context, ch *challenge.Challenge) (ve
 	return rep, ok, err
 }
 
+// solveAndVerify applies the reference solution and verifies it. With tasks
+// it does so task by task, unlocking each next one as a user would, and the
+// report has every task's results, named "task N: ...".
+func (r *Runner) solveAndVerify(ctx context.Context, ch *challenge.Challenge) (verify.Report, error) {
+	opts := verify.Options{MinTimeout: 120 * time.Second, StopOnFail: true}
+	if len(ch.Tasks) == 0 {
+		if err := r.ApplySolution(ctx, ch); err != nil {
+			return verify.Report{}, err
+		}
+		return r.Engine.Verify(ctx, ch, opts), nil
+	}
+	all := verify.Report{ChallengeID: ch.ID}
+	for i, t := range ch.Tasks {
+		if i > 0 {
+			if err := r.startTask(ctx, ch, i, nopLog); err != nil {
+				return verify.Report{}, err
+			}
+		}
+		if err := r.applySolution(ctx, ch, t.Solution, fmt.Sprintf("task %d solution", i+1)); err != nil {
+			return verify.Report{}, err
+		}
+		rep := r.Engine.VerifyChecks(ctx, ch, t.Checks, opts)
+		for _, res := range rep.Results {
+			res.Name = fmt.Sprintf("task %d: %s", i+1, res.Name)
+			all.Results = append(all.Results, res)
+		}
+		all.Duration += rep.Duration
+		if !rep.Passed() {
+			break
+		}
+	}
+	return all, nil
+}
+
 // TestMode says what SelfTest does between starting and verifying.
 type TestMode int
 
@@ -543,16 +633,16 @@ func (r *Runner) SelfTest(ctx context.Context, ch *challenge.Challenge, mode Tes
 		}
 	}
 	if mode != TestSolve {
-		rep := r.Engine.Verify(ctx, ch, verify.Options{NoWait: true})
+		// With tasks, the first one must fail: the others aren't set up yet.
+		rep := r.Engine.VerifyChecks(ctx, ch, ch.ChecksFor(0), verify.Options{NoWait: true})
 		cleanUp()
 		return rep, nil
 	}
-	if err := r.ApplySolution(ctx, ch); err != nil {
-		cleanUp()
+	rep, err := r.solveAndVerify(ctx, ch)
+	cleanUp()
+	if err != nil {
 		return verify.Report{}, err
 	}
-	rep := r.Engine.Verify(ctx, ch, verify.Options{MinTimeout: 120 * time.Second, StopOnFail: true})
-	cleanUp()
 	hasCleanup := len(ch.Cleanup.Resources) > 0 || len(ch.Cleanup.Helm) > 0 || len(ch.Cleanup.Checks) > 0
 	if keep || !rep.Passed() || !hasCleanup {
 		return rep, nil

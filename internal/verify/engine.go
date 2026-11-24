@@ -82,6 +82,11 @@ func (e *Engine) Verify(ctx context.Context, ch *challenge.Challenge, opts Optio
 	return e.run(ctx, ch, ch.Checks, opts)
 }
 
+// VerifyChecks runs the given checks of ch, such as one task's.
+func (e *Engine) VerifyChecks(ctx context.Context, ch *challenge.Challenge, checks []challenge.Check, opts Options) Report {
+	return e.run(ctx, ch, checks, opts)
+}
+
 // VerifyCleanup checks that everything the challenge created is gone.
 func (e *Engine) VerifyCleanup(ctx context.Context, ch *challenge.Challenge, opts Options) Report {
 	var nss []string

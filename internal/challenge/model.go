@@ -84,8 +84,11 @@ type Challenge struct {
 	Setup       Setup             `json:"setup,omitzero"`
 	Files       map[string]string `json:"files,omitempty"`
 	Solution    Solution          `json:"solution,omitzero"`
-	Checks      []Check           `json:"checks"`
-	Cleanup     Cleanup           `json:"cleanup,omitzero"`
+	Checks      []Check           `json:"checks,omitempty"`
+	// Tasks split a challenge in stages: each one unlocks when the previous
+	// one passes. A challenge has either Checks or Tasks.
+	Tasks   []Task  `json:"tasks,omitempty"`
+	Cleanup Cleanup `json:"cleanup,omitzero"`
 
 	// Dir is the challenge directory inside the challenges FS.
 	Dir string `json:"-"`
@@ -144,6 +147,34 @@ func (c *Challenge) DocsVisible(hintsUsed int, done bool) bool {
 		return true
 	}
 	return hintsUsed > 0 || done
+}
+
+// Task is one stage of a challenge with tasks. Its checks are its subtasks,
+// shown as a checklist. Its setup runs when it unlocks.
+type Task struct {
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Setup       Setup    `json:"setup,omitzero"`
+	Solution    Solution `json:"solution,omitzero"`
+	Checks      []Check  `json:"checks"`
+}
+
+// ChecksFor returns the checks to verify while task is the current one: that
+// task's, or the challenge's own checks when it has no tasks.
+func (c *Challenge) ChecksFor(task int) []Check {
+	if len(c.Tasks) == 0 {
+		return c.Checks
+	}
+	return c.Tasks[min(task, len(c.Tasks)-1)].Checks
+}
+
+// AllChecks returns every check of the challenge: its own and its tasks'.
+func (c *Challenge) AllChecks() []Check {
+	all := slices.Clone(c.Checks)
+	for _, t := range c.Tasks {
+		all = append(all, t.Checks...)
+	}
+	return all
 }
 
 // Solution is the reference solution, shown by kc solution and applied by kc dev test.
@@ -341,14 +372,29 @@ func (c *Challenge) Validate() []error {
 			add("file %q must be a relative path inside the workspace", name)
 		}
 	}
-	if len(c.Checks) == 0 {
+	switch {
+	case len(c.Tasks) > 0 && len(c.Checks) > 0:
+		add("has both checks and tasks: put the checks in the tasks")
+	case len(c.Tasks) == 0 && len(c.Checks) == 0:
 		add("no checks")
-	}
-	if c.Solution.Manifests == "" && c.Solution.Script == "" {
+	case len(c.Tasks) == 0 && c.Solution.Manifests == "" && c.Solution.Script == "":
 		add("no solution")
 	}
 	scripts := map[string]string{"setup": c.Setup.Script, "solution": c.Solution.Script, "cleanup": c.Cleanup.Script}
-	for _, ck := range slices.Concat(c.Checks, c.Cleanup.Checks) {
+	for i, t := range c.Tasks {
+		if t.Title == "" || strings.TrimSpace(t.Description) == "" {
+			add("task %d: needs a title and a description", i+1)
+		}
+		if len(t.Checks) == 0 {
+			add("task %d: no checks", i+1)
+		}
+		if t.Solution.Manifests == "" && t.Solution.Script == "" {
+			add("task %d: no solution", i+1)
+		}
+		scripts[fmt.Sprintf("task %d setup", i+1)] = t.Setup.Script
+		scripts[fmt.Sprintf("task %d solution", i+1)] = t.Solution.Script
+	}
+	for _, ck := range slices.Concat(c.AllChecks(), c.Cleanup.Checks) {
 		scripts["check "+ck.Name] = ck.Run
 	}
 	for where, script := range scripts {
@@ -356,7 +402,7 @@ func (c *Challenge) Validate() []error {
 			add("%s: an apostrophe in a comment ends the single-quoted kc_node command early: %q", where, line)
 		}
 	}
-	for i, ck := range slices.Concat(c.Checks, c.Cleanup.Checks) {
+	for i, ck := range slices.Concat(c.AllChecks(), c.Cleanup.Checks) {
 		if ck.Name == "" {
 			add("check %d has no name", i)
 		}

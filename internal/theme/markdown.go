@@ -33,6 +33,9 @@ func markdownStyle() ansi.StyleConfig {
 	s.Item.Color = sp("#A78BFA")
 	s.BlockQuote.Color = sp("#A5B4FC")
 	s.HorizontalRule.Color = sp("#4B4870")
+	// Task lists ("- [ ] ..."), used for a task's subtasks.
+	s.Task.Ticked = IconChecked + " "
+	s.Task.Unticked = IconUnchecked + " "
 	return s
 }
 

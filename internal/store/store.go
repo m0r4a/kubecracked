@@ -56,6 +56,7 @@ var migrations = []string{
 		score       INTEGER NOT NULL DEFAULT 0,
 		max_score   INTEGER NOT NULL DEFAULT 0
 	)`,
+	`ALTER TABLE progress ADD COLUMN task INTEGER NOT NULL DEFAULT 0`,
 }
 
 // Store is the progress database.
@@ -72,6 +73,8 @@ type Progress struct {
 	Points         int
 	CleanupPoints  int
 	Attempts       int
+	// Task is the current task (0-based) of a challenge with tasks.
+	Task int
 }
 
 // Done reports whether the challenge was completed.
@@ -255,7 +258,7 @@ func (s *Store) ResetProgress(id string) error {
 
 const selectProgress = `
 	SELECT p.challenge_id, p.started_at, p.completed_at, p.cleaned_at, p.hints_used, p.solution_viewed,
-	       p.points, p.cleanup_points, (SELECT COUNT(*) FROM attempts a WHERE a.challenge_id = p.challenge_id)
+	       p.points, p.cleanup_points, (SELECT COUNT(*) FROM attempts a WHERE a.challenge_id = p.challenge_id), p.task
 	FROM progress p`
 
 // scanner is a *sql.Row or *sql.Rows.
@@ -265,7 +268,7 @@ func scanProgress(sc scanner) (Progress, error) {
 	var p Progress
 	var started, completed, cleaned sql.NullTime
 	err := sc.Scan(&p.ChallengeID, &started, &completed, &cleaned, &p.HintsUsed, &p.SolutionViewed,
-		&p.Points, &p.CleanupPoints, &p.Attempts)
+		&p.Points, &p.CleanupPoints, &p.Attempts, &p.Task)
 	p.StartedAt, p.CompletedAt, p.CleanedAt = localTime(started), localTime(completed), localTime(cleaned)
 	return p, err
 }
@@ -450,5 +453,14 @@ func (s *Store) Setting(key string) (string, error) {
 // SetSetting stores a value kc keeps between runs.
 func (s *Store) SetSetting(key, value string) error {
 	_, err := s.db.Exec(`INSERT INTO state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, "setting:"+key, value)
+	return err
+}
+
+// SetTask stores the current task (0-based) of a challenge with tasks.
+func (s *Store) SetTask(id string, task int) error {
+	if err := s.ensure(id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE progress SET task = ? WHERE challenge_id = ?`, task, id)
 	return err
 }
