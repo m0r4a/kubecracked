@@ -23,6 +23,10 @@ docs:
     summary: "Run Pods to completion: completions, parallelism, retries and failure handling"
     explain: jobs.spec
 solution:
+  notes: |
+    `preemptionPolicy: Never` keeps the Pod's place in the scheduling queue (higher priority goes first) but stops
+    the scheduler from evicting other Pods to make room. It waits for free capacity instead. The Job's Pod template
+    carries `priorityClassName`, so every Pod it creates gets the value.
   manifests: |
     apiVersion: scheduling.k8s.io/v1
     kind: PriorityClass

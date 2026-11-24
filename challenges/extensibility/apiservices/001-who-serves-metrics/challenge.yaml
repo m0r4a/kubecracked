@@ -26,6 +26,11 @@ docs:
 files:
   answer.txt: ""
 solution:
+  notes: |
+    An APIService tells the API server to proxy one group/version to a Service in the cluster, here metrics-server
+    in `kube-system`. `kubectl get apiservices` lists them, and its `AVAILABLE` column shows whether the backend
+    answers; a `False` there is why `kubectl top` or HPAs sometimes fail. Built-in groups appear as APIServices too,
+    with `Local` as their service.
   script: |
     kubectl get apiservice v1beta1.metrics.k8s.io -o jsonpath='{.spec.service.name}' > "$KC_WORKSPACE/answer.txt"
 checks:

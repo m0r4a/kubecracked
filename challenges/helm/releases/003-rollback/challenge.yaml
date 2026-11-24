@@ -26,6 +26,10 @@ setup:
     helm install api ./kc-web -n "$KC_NS" --wait
     helm upgrade api ./kc-web -n "$KC_NS" --set image.tag=9.99-nope
 solution:
+  notes: |
+    Every upgrade and rollback adds a revision; `helm history api` shows them with their status. `helm rollback api
+    1` renders revision 1 again and applies it as a **new** revision (3), so the history stays complete. Kubernetes
+    then rolls the Deployment back to the old image.
   script: |
     helm rollback api 1 -n "$KC_NS" --wait
 checks:

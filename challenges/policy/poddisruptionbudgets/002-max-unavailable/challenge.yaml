@@ -43,6 +43,11 @@ setup:
               image: busybox:1.37
               command: [sleep, "86400"]
 solution:
+  notes: |
+    `maxUnavailable: 1` adapts when you scale, unlike `minAvailable`, which is fixed. `unhealthyPodEvictionPolicy:
+    AlwaysAllow` lets Pods that aren't Ready be evicted even when the budget is used up, so a crash-looping Pod
+    can't block a node drain forever. The default, `IfHealthyBudget`, only allows that while the budget isn't
+    exhausted.
   manifests: |
     apiVersion: policy/v1
     kind: PodDisruptionBudget

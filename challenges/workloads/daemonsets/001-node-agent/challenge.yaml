@@ -24,6 +24,11 @@ docs:
     url: https://kubernetes.io/docs/tasks/manage-daemon/create-daemon-set/
     summary: A task that writes and applies a DaemonSet
 solution:
+  notes: |
+    A DaemonSet creates one Pod per eligible node and adds one when a node joins. A `hostPath` volume exposes a
+    directory of the node itself, which is how log collectors and node agents read host files; `readOnly: true` on
+    the mount keeps the agent from changing them. hostPath gives Pods access to the host, so Pod Security's
+    `baseline` level forbids it.
   manifests: |
     apiVersion: apps/v1
     kind: DaemonSet

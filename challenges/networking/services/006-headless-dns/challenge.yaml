@@ -54,6 +54,10 @@ setup:
           image: busybox:1.37
           command: [sleep, "86400"]
 solution:
+  notes: |
+    `clusterIP: None` makes the Service headless: no virtual IP and no load balancing, and DNS answers with one A
+    record per ready Pod. Clients then pick a Pod themselves, which is what StatefulSets and peer discovery need.
+    The selector still drives the EndpointSlices, so not-ready Pods are left out of DNS too.
   manifests: |
     apiVersion: v1
     kind: Service

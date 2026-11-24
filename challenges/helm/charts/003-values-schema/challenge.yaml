@@ -26,6 +26,10 @@ docs:
     url: https://helm.sh/docs/helm/helm_lint/
     summary: Check a chart, including its values against the schema
 solution:
+  notes: |
+    When a chart has `values.schema.json`, Helm validates the merged values against it on `install`, `upgrade`,
+    `template` and `lint`, and fails before anything reaches the cluster. JSON Schema's `minimum` and `enum` cover
+    the two mistakes from the description. Subcharts validate their own values with their own schemas.
   script: |
     cat > kc-web/values.schema.json <<'JSON'
     {

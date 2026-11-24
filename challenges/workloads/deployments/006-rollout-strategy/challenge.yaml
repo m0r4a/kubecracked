@@ -23,6 +23,11 @@ docs:
     url: https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/
     summary: A rolling update watched step by step
 solution:
+  notes: |
+    `maxUnavailable: 0` with `maxSurge: 1` adds one new Pod, waits until it's available, then removes an old one, so
+    capacity never drops. `minReadySeconds: 5` makes a Pod count as available only after 5 seconds Ready, which
+    catches Pods that crash right after starting. `revisionHistoryLimit` is how many old ReplicaSets are kept for
+    rollbacks.
   manifests: |
     apiVersion: apps/v1
     kind: Deployment

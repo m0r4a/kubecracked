@@ -46,6 +46,11 @@ setup:
                   name: api-settings
                   key: url
 solution:
+  notes: |
+    `CreateContainerConfigError` means the kubelet can't build the container's environment: here `configMapKeyRef`
+    points at a ConfigMap that doesn't exist. `kubectl describe pod api` names it. Creating it with the expected key
+    is enough, because the kubelet keeps retrying. Mark a reference `optional: true` when the Pod should start
+    without it.
   script: |
     kubectl create configmap api-settings -n "$KC_NS" --from-literal=url=https://api.kubecracked.dev
 checks:

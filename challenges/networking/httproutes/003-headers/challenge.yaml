@@ -132,6 +132,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/api-v1, deployment/api-v2, pod/client]
 solution:
+  notes: |
+    A rule with a `headers` match only applies to requests carrying that header and value; the rule without
+    `matches` catches everything else. Among matching rules, more matched headers make a rule more specific, so the
+    header rule wins for testers. Header values are compared exactly unless the match type is `RegularExpression`.
   manifests: |
     apiVersion: gateway.networking.k8s.io/v1
     kind: HTTPRoute

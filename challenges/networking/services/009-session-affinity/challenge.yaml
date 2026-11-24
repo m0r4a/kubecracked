@@ -52,6 +52,11 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/shop, pod/client]
 solution:
+  notes: |
+    `sessionAffinity: ClientIP` makes the Service proxy keep sending a client IP to the same Pod, for
+    `sessionAffinityConfig.clientIP.timeoutSeconds` (3 hours by default). It's best effort: if that Pod goes away
+    the client moves, and every client behind the same NAT counts as one. State that matters belongs outside the
+    Pods.
   manifests: |
     apiVersion: v1
     kind: Service

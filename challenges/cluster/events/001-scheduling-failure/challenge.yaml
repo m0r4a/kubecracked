@@ -33,6 +33,11 @@ setup:
       containers:
         - {name: g, image: busybox:1.37, command: [sleep, "3600"]}
 solution:
+  notes: |
+    Events are separate objects linked to the Pod through `involvedObject`. `kubectl describe pod` shows them at the
+    bottom, and `kubectl get events --field-selector involvedObject.name=ghost` lists them alone. `FailedScheduling`
+    comes from the scheduler, and its message says why each node was rejected. Events expire after an hour by
+    default.
   script: |
     echo FailedScheduling > "$KC_WORKSPACE/answer.txt"
 checks:

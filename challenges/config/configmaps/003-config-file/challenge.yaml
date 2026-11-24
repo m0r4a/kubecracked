@@ -35,6 +35,10 @@ files:
         }
     }
 solution:
+  notes: |
+    Each key of a ConfigMap volume becomes a file, so `default.conf` lands at `/etc/nginx/conf.d/default.conf` and
+    replaces the image's own file there: mounting a volume hides whatever the directory had. nginx reads its config
+    at startup, so a later change to the ConfigMap updates the file but needs `nginx -s reload` or a new Pod.
   manifests: |
     apiVersion: v1
     kind: ConfigMap

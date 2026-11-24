@@ -26,6 +26,11 @@ docs:
     summary: Volumes on a node's disk and delayed binding
     explain: storageclasses.volumeBindingMode
 solution:
+  notes: |
+    `kubernetes.io/no-provisioner` means volumes are created by hand, and `WaitForFirstConsumer` delays binding
+    until a Pod uses the claim, so the scheduler can choose a node where a matching local volume exists.
+    `reclaimPolicy` applies to the volumes the class provisions or that refer to it. The default class is set by the
+    annotation `storageclass.kubernetes.io/is-default-class`.
   manifests: |
     apiVersion: storage.k8s.io/v1
     kind: StorageClass

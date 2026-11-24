@@ -60,6 +60,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/web, pod/client]
 solution:
+  notes: |
+    `podSelector: {}` selects every Pod in the namespace, and listing `Ingress` in `policyTypes` with no ingress
+    rules allows nothing in. NetworkPolicies are allow lists that add up: once any policy selects a Pod for ingress,
+    only traffic some policy allows gets in. Egress isn't affected, so Pods here can still connect out.
   manifests: |
     apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy

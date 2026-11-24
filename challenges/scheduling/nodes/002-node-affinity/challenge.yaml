@@ -24,6 +24,10 @@ docs:
     url: https://kubernetes.io/docs/tasks/configure-pod-container/assign-pods-nodes-using-node-affinity/
     summary: Required and preferred node affinity, step by step
 solution:
+  notes: |
+    `requiredDuringScheduling...` filters nodes; `preferredDuringScheduling...` only adds `weight` to the score of
+    matching nodes. Since no node has `zone-a`, the preference changes nothing and the Pod still runs.
+    `IgnoredDuringExecution` means a running Pod stays even if node labels change later.
   manifests: |
     apiVersion: v1
     kind: Pod

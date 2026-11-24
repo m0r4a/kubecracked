@@ -26,6 +26,10 @@ docs:
     summary: PVs, PVCs, binding, access modes and reclaim policies
     explain: persistentvolumes.spec
 solution:
+  notes: |
+    A PVC without `storageClassName` gets the default StorageClass, whose provisioner creates a PersistentVolume and
+    binds it. The volume outlives the Pod: delete and recreate `writer` and the file is still there. With kind's
+    `local-path` the data sits on one node's disk, so the new Pod is scheduled to that node.
   manifests: |
     apiVersion: v1
     kind: PersistentVolumeClaim

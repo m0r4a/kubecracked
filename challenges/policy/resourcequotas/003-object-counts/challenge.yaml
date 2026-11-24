@@ -25,6 +25,11 @@ docs:
     url: https://kubernetes.io/docs/tasks/administer-cluster/quota-api-object/
     summary: A task that limits how many objects of a kind a namespace may have
 solution:
+  notes: |
+    Object count quotas use `count/<resource>` (or the older names like `persistentvolumeclaims`), and
+    `services.nodeports: "0"` forbids NodePort Services specifically. Quotas are checked in admission, so the create
+    fails right away with `exceeded quota`. Objects that existed before the quota count toward it but aren't
+    removed.
   manifests: |
     apiVersion: v1
     kind: ResourceQuota

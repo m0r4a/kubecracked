@@ -33,6 +33,11 @@ setup:
     data=$(kubectl get pod "etcd-$cp" -n kube-system -o jsonpath='{.spec.volumes[?(@.name=="etcd-data")].hostPath.path}')
     kc_node "$cp" "rm -f $data/kc-snapshot.db"
 solution:
+  notes: |
+    `etcdctl snapshot save` needs an HTTPS endpoint and a client certificate etcd trusts; on kubeadm clusters
+    they're under `/etc/kubernetes/pki/etcd/`, the same files the etcd static Pod uses. Running it inside the etcd
+    Pod (or with `etcdctl` on the node) writes the file to the node, since `/var/lib/etcd` is a hostPath. `etcdutl
+    snapshot status` checks a snapshot. Copy it off the node: a backup on the machine that fails doesn't help.
   script: |
     cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
     kubectl exec -n kube-system "etcd-$cp" -- etcdctl --endpoints=https://127.0.0.1:2379 \

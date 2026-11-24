@@ -49,6 +49,10 @@ setup:
               image: busybox:1.37
               command: [sleep, "86400"]
 solution:
+  notes: |
+    The ResourceQuota allowed only 2 Pods, so the ReplicaSet's create calls for the other two were rejected with
+    `exceeded quota` (visible in `kubectl describe rs`, as events). Raising `hard.pods` to 4 lets the ReplicaSet
+    controller create them on its next retry. `kubectl describe quota` shows usage next to each limit.
   script: |
     kubectl patch quota team-quota -n "$KC_NS" -p '{"spec":{"hard":{"pods":"4"}}}'
 checks:

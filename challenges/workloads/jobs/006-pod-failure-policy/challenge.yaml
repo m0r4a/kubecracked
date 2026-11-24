@@ -28,6 +28,11 @@ docs:
     url: https://kubernetes.io/docs/tasks/job/pod-failure-policy/
     summary: Worked examples of Pod failure policies
 solution:
+  notes: |
+    A `podFailurePolicy` rule is evaluated when a Pod fails: `FailJob` on exit code 42 marks the Job Failed at once,
+    while other failures still count against `backoffLimit`. It requires `restartPolicy: Never`, because the
+    controller has to see the failed Pod. Other actions are `Ignore` (don't count it, useful for disruptions) and
+    `FailIndex`.
   manifests: |
     apiVersion: batch/v1
     kind: Job

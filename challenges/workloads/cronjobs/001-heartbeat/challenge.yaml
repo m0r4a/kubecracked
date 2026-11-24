@@ -23,6 +23,10 @@ docs:
     url: https://kubernetes.io/docs/tasks/job/automated-tasks-with-cron-jobs/
     summary: A task that creates a CronJob and watches its Jobs
 solution:
+  notes: |
+    The schedule is standard 5-field cron: `*/5 * * * *` is every 5 minutes. The controller creates a Job for each
+    run, and `successfulJobsHistoryLimit`/`failedJobsHistoryLimit` decide how many finished Jobs (and their Pods and
+    logs) it keeps. The Job template needs `restartPolicy: OnFailure` or `Never`.
   manifests: |
     apiVersion: batch/v1
     kind: CronJob

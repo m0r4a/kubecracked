@@ -97,6 +97,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/payments, pod/gateway, pod/random]
 solution:
+  notes: |
+    `payments-from-gateway` didn't match: its `podSelector` used a label the gateway Pod doesn't have, and its port
+    wasn't the one the Pod listens on. NetworkPolicy ports refer to the **Pod's** port (`targetPort`), not the
+    Service port. Fixing the selector and the port lets gateway in while the default deny keeps blocking `random`.
   script: |
     kubectl patch netpol payments-from-gateway -n "$KC_NS" --type=json -p='[
       {"op":"replace","path":"/spec/ingress/0/from/0/podSelector/matchLabels","value":{"role":"gateway"}},

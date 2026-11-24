@@ -21,6 +21,10 @@ docs:
     url: https://helm.sh/docs/helm/helm_install/
     summary: Install a chart from a directory, repo or registry
 solution:
+  notes: |
+    A release is one installation of a chart, with its own name, namespace and revision history. Helm stores each
+    revision in a Secret in the release's namespace (`sh.helm.release.v1.web.v1`). `helm get manifest` shows exactly
+    what was applied, and `helm status` shows the state and the chart's notes.
   script: |
     helm install web ./kc-web -n "$KC_NS" --wait
 checks:

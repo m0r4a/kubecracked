@@ -22,6 +22,10 @@ docs:
     url: https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/
     summary: A rolling update watched step by step
 solution:
+  notes: |
+    `strategy.type: Recreate` scales the old ReplicaSet to zero and waits for its Pods to terminate before creating
+    new ones. There's downtime during each rollout, but never two versions at once, which is what an exclusive lock
+    or a single-writer volume needs. `RollingUpdate` always overlaps them.
   manifests: |
     apiVersion: apps/v1
     kind: Deployment

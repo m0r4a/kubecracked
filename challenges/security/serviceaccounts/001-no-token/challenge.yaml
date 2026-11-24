@@ -26,6 +26,10 @@ docs:
     summary: Identities for workloads and how their tokens are issued
     explain: serviceaccounts
 solution:
+  notes: |
+    `automountServiceAccountToken: false` on the Pod (or on the ServiceAccount) stops the kubelet from mounting the
+    projected API token at `/var/run/secrets/kubernetes.io/serviceaccount`. A Pod that never talks to the API then
+    has no credentials to steal. The Pod field wins over the ServiceAccount's setting.
   manifests: |
     apiVersion: v1
     kind: ServiceAccount

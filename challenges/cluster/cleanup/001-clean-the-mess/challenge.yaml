@@ -109,6 +109,11 @@ setup:
       storageClassName: kc-mess
       hostPath: {path: /tmp/kc-mess}
 solution:
+  notes: |
+    `kubectl delete deploy,svc,job,cronjob,secret --all` clears several kinds at once. ConfigMaps need care:
+    `keep-me` must stay and `kube-root-ca.crt` is recreated by a controller anyway, so delete the others by name.
+    ClusterRoles and PersistentVolumes aren't namespaced, which is why deleting the namespace would never have
+    removed them.
   script: |
     kubectl delete deploy,svc,job,cronjob,secret -n "$KC_NS" --all --wait=true
     kubectl delete configmap experiment-a experiment-b -n "$KC_NS"

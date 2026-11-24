@@ -91,6 +91,11 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/web, pod/client]
 solution:
+  notes: |
+    The GatewayClass names the controller (Cilium), the Gateway is the entry point with its listeners, and the
+    HTTPRoute attaches to it with `parentRefs`. `hostnames` limits the route to requests whose `Host` header
+    matches, so other hosts get a 404 from the Gateway. Both objects report their state in `status`: the Gateway
+    should be `Programmed`, the route `Accepted` with `ResolvedRefs`.
   manifests: |
     apiVersion: gateway.networking.k8s.io/v1
     kind: Gateway

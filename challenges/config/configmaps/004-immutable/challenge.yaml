@@ -22,6 +22,10 @@ docs:
     url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
     summary: Creating ConfigMaps and consuming them from Pods
 solution:
+  notes: |
+    `immutable: true` is a top-level field, next to `data`. The API server then rejects every change to `data` or
+    `binaryData`, and the kubelet stops watching the ConfigMap, which takes load off the API server in big clusters.
+    The only way to change it is to delete and recreate it, and you can't turn `immutable` back off either.
   manifests: |
     apiVersion: v1
     kind: ConfigMap

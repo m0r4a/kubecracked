@@ -30,6 +30,10 @@ setup:
     metadata:
       name: viewer
 solution:
+  notes: |
+    A Role lists rules (API groups, resources, verbs) in one namespace, and a RoleBinding grants it to subjects.
+    RBAC only adds permissions, so anything not listed is denied. `kubectl auth can-i ...
+    --as=system:serviceaccount:<ns>:<name>` asks the API server the same question it asks for real requests.
   script: |
     kubectl create role pod-reader -n "$KC_NS" --verb=get,list,watch --resource=pods
     kubectl create rolebinding viewer-reads-pods -n "$KC_NS" --role=pod-reader --serviceaccount="$KC_NS:viewer"

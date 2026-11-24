@@ -24,6 +24,10 @@ docs:
     url: https://kubernetes.io/docs/tasks/administer-cluster/manage-resources/memory-default-namespace/
     summary: Set namespace defaults for memory with a LimitRange
 solution:
+  notes: |
+    A LimitRange of type `Container` fills in `defaultRequest` and `default` (limits) for containers that don't set
+    them. It acts in admission, when a Pod is created, so `kubectl run --dry-run=server` already shows the result
+    and Pods created earlier keep what they had. It can also enforce `min` and `max`.
   manifests: |
     apiVersion: v1
     kind: LimitRange

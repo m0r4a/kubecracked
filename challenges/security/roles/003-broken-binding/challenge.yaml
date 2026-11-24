@@ -54,6 +54,11 @@ setup:
         name: ci
         namespace: default
 solution:
+  notes: |
+    Two things were wrong. The Role listed `deployments` under the core group `""`, but Deployments are in `apps`,
+    so the rule never matched. And the RoleBinding's subject named the ServiceAccount in another namespace, so it
+    bound someone else. `kubectl auth can-i patch deployments --as=system:serviceaccount:kc-role-003:ci` checks both
+    at once.
   script: |
     kubectl patch role ci-deployer -n "$KC_NS" --type=json -p='[{"op":"replace","path":"/rules/0/apiGroups","value":["apps"]}]'
     kubectl patch rolebinding ci-deployer -n "$KC_NS" --type=json -p="[{\"op\":\"replace\",\"path\":\"/subjects/0/namespace\",\"value\":\"$KC_NS\"}]"

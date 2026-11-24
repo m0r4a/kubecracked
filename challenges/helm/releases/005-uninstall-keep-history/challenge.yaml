@@ -25,6 +25,10 @@ setup:
   script: |
     helm install legacy ./kc-web -n "$KC_NS" --wait
 solution:
+  notes: |
+    `helm uninstall` deletes the release's objects and, by default, its history. `--keep-history` keeps the revision
+    Secrets with status `uninstalled`, so `helm history legacy` still works and `helm rollback legacy <revision>`
+    can bring it back. `helm list --uninstalled` lists such releases.
   script: |
     helm uninstall legacy -n "$KC_NS" --keep-history
 checks:

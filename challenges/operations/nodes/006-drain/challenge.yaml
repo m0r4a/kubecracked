@@ -70,6 +70,11 @@ setup:
     YAML
     kubectl rollout status deployment/web -n "$KC_NS" --timeout=180s
 solution:
+  notes: |
+    `kubectl cordon` marks the node unschedulable; `kubectl drain` cordons it and evicts its Pods.
+    `--ignore-daemonsets` is needed because DaemonSet Pods would come right back, and `--delete-emptydir-data`
+    accepts losing emptyDir data. Evictions respect PodDisruptionBudgets, so drain waits until `web` has room to
+    lose a Pod instead of taking it below its minimum. `kubectl uncordon` ends the maintenance.
   script: |
     node=$(kubectl get nodes -l kubecracked.dev/maintenance=ops-007 -o jsonpath='{.items[0].metadata.name}')
     kubectl drain "$node" --ignore-daemonsets --delete-emptydir-data --timeout=240s

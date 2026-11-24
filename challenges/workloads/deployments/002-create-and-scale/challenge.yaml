@@ -21,6 +21,10 @@ docs:
     summary: Set the replica count of a workload
     explain: deployments.spec.replicas
 solution:
+  notes: |
+    `kubectl create deployment` writes a Deployment with the label `app=<name>`. `kubectl scale` only changes
+    `spec.replicas`, so no rollout happens: the ReplicaSet just adds Pods. If an HPA manages the Deployment, it
+    would undo a manual scale.
   script: |
     kubectl create deployment api -n "$KC_NS" --image=nginx:1.27-alpine --replicas=2
     kubectl scale deployment api -n "$KC_NS" --replicas=4

@@ -23,6 +23,11 @@ docs:
     url: https://kubernetes.io/docs/setup/production-environment/container-runtimes/
     summary: Container runtimes and how the kubelet talks to them
 solution:
+  notes: |
+    A RuntimeClass maps a name to a `handler` configured in the node's container runtime (containerd's `runc` here).
+    Pods choose it with `runtimeClassName`, and the kubelet passes the handler to containerd when creating the
+    sandbox. A handler the node doesn't know makes the Pod fail to start with an event like `no runtime for "x" is
+    configured`. `scheduling.nodeSelector` on the RuntimeClass can keep Pods on nodes that have it.
   manifests: |
     apiVersion: node.k8s.io/v1
     kind: RuntimeClass

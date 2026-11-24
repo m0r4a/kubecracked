@@ -30,6 +30,10 @@ docs:
     url: https://helm.sh/docs/helm/helm_dependency_update/
     summary: Download or copy the dependencies listed in Chart.yaml
 solution:
+  notes: |
+    `dependencies` in `Chart.yaml` declares subcharts, and `helm dependency update` copies them into `charts/` (a
+    `file://` repository is a local path). Values under a key named after the subchart, here `kc-web:`, go to that
+    subchart. Its objects are named after the parent's release, which is why the Deployment is `shop-kc-web`.
   script: |
     cat >> kc-shop/Chart.yaml <<'YAML'
     dependencies:

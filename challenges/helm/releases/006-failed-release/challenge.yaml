@@ -25,6 +25,11 @@ setup:
   script: |
     helm install broken ./kc-web -n "$KC_NS" --set service.type=LoadBalancr || true
 solution:
+  notes: |
+    `helm status broken` shows `failed` and `helm history` the error: the chart rendered a Service type the API
+    server rejected. A failed release can be fixed in place with `helm upgrade` and corrected values; it becomes a
+    new, `deployed` revision. If the very first install failed and the upgrade refuses, uninstall and install again
+    with the same name. `--reset-values` drops the bad value the failed install stored.
   script: |
     helm upgrade broken ./kc-web -n "$KC_NS" --reset-values --set service.type=ClusterIP --wait \
       || { helm uninstall broken -n "$KC_NS" --wait; helm install broken ./kc-web -n "$KC_NS" --wait; }

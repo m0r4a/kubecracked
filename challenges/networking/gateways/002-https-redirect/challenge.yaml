@@ -101,6 +101,11 @@ setup:
     kubectl create secret tls shop-tls -n "$KC_NS" --cert="$d/tls.crt" --key="$d/tls.key"
     rm -rf "$d"
 solution:
+  notes: |
+    A listener with `protocol: HTTPS` and `tls.mode: Terminate` decrypts traffic with the certificate in
+    `certificateRefs`. `sectionName` in `parentRefs` attaches a route to one listener only, so the backend route
+    serves HTTPS and the redirect route serves plain HTTP. A `RequestRedirect` filter with `scheme: https` and
+    `statusCode: 301` answers without contacting any backend.
   manifests: |
     apiVersion: gateway.networking.k8s.io/v1
     kind: Gateway

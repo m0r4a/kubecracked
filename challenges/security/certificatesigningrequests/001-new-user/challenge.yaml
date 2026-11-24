@@ -30,6 +30,12 @@ docs:
     summary: How the CN and O of a certificate become user and groups
 namespace: ""
 solution:
+  notes: |
+    The CSR's `CN` becomes the username and each `O` a group. A CertificateSigningRequest with signer
+    `kubernetes.io/kube-apiserver-client` is signed by the controller manager with the cluster CA once someone with
+    `approve` permission approves it, and the certificate appears in `status.certificate`. The certificate grants no
+    permissions by itself: RBAC bindings for `kc-dev` or `kc-devs` do. A client certificate can't be revoked, so
+    keep `expirationSeconds` short.
   script: |
     cd "$KC_WORKSPACE"
     openssl genrsa -out kc-dev.key 2048 2>/dev/null

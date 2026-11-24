@@ -21,6 +21,10 @@ docs:
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/
     summary: Read the logs of a Pod or a Job
 solution:
+  notes: |
+    A Job runs Pods until the requested number succeed. `kubectl create job` sets `restartPolicy: Never`, and the
+    Job keeps its Pods after completion, so `kubectl logs job/hello` still works. `ttlSecondsAfterFinished` can
+    delete finished Jobs automatically.
   script: |
     kubectl create job hello -n "$KC_NS" --image=busybox:1.37 -- sh -c 'echo "hello from a job"'
 checks:

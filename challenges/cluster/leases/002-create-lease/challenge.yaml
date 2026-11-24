@@ -23,6 +23,11 @@ docs:
     url: https://kubernetes.io/docs/concepts/cluster-administration/coordinated-leader-election/
     summary: How control plane components elect a leader through Leases
 solution:
+  notes: |
+    A Lease is just an object: leader election means clients agree to respect it. Whoever writes its name in
+    `holderIdentity` and keeps `renewTime` fresh holds the lock, and the others wait until `renewTime +
+    leaseDurationSeconds` has passed. `renewTime` is a `MicroTime`, so it needs microseconds. Optimistic concurrency
+    (`resourceVersion`) stops two clients from taking it at the same time.
   manifests: |
     apiVersion: coordination.k8s.io/v1
     kind: Lease

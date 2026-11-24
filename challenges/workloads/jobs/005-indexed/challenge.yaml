@@ -24,6 +24,11 @@ docs:
     url: https://kubernetes.io/docs/tasks/job/indexed-parallel-processing-static/
     summary: A worked example that splits static work by index
 solution:
+  notes: |
+    `completionMode: Indexed` gives each Pod an index from 0 to `completions - 1`, in the env var
+    `JOB_COMPLETION_INDEX` and the annotation `batch.kubernetes.io/job-completion-index`. The Job completes when
+    every index has one successful Pod, and a failed index is retried with the same number. That's how static work
+    splitting (shards, frames) works without a queue.
   manifests: |
     apiVersion: batch/v1
     kind: Job

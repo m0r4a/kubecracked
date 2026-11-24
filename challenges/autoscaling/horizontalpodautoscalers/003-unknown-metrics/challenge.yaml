@@ -56,6 +56,11 @@ setup:
             name: cpu
             target: {type: Utilization, averageUtilization: 50}
 solution:
+  notes: |
+    Utilization is usage divided by the container's CPU request. The Deployment had no request, so the HPA had
+    nothing to divide by and showed `<unknown>`. Setting a request rolls out new Pods, and after the next metrics
+    scrape (up to a minute) the HPA shows a percentage. Every container of the Pod needs a request for that
+    resource.
   script: |
     kubectl set resources deployment api -n "$KC_NS" --requests=cpu=50m
 checks:

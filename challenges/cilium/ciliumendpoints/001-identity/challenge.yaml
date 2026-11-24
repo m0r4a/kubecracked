@@ -35,6 +35,11 @@ setup:
         - {name: web, image: nginx:1.27-alpine}
   waitFor: [pod/payments]
 solution:
+  notes: |
+    Cilium derives a numeric identity from a Pod's security-relevant labels, namespace included, and every Pod with
+    the same labels shares it. The CiliumEndpoint stores it in `status.identity.id`, and `kubectl get ciliumidentity
+    <id> -o yaml` shows the labels behind it. Policies are enforced on these numbers, not on IPs, so a Pod that gets
+    a new IP keeps its permissions.
   script: |
     for i in $(seq 30); do
       id=$(kubectl get cep payments -n "$KC_NS" -o jsonpath='{.status.identity.id}' 2>/dev/null) && [ -n "$id" ] && break

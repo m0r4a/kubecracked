@@ -38,6 +38,10 @@ setup:
               image: busybox:1.37
               command: [sh, -c, 'echo "connecting to db..."; exit 1']
 solution:
+  notes: |
+    A Job fails for good when its failed Pods exceed `backoffLimit` (reason `BackoffLimitExceeded`) or when it runs
+    past `activeDeadlineSeconds` (`DeadlineExceeded`). The condition's `reason` and `message` say which, and the
+    Pods' logs say why they failed. Between retries the controller waits longer each time.
   script: |
     kubectl wait job/importer -n "$KC_NS" --for=condition=Failed --timeout=120s
     echo BackoffLimitExceeded > "$KC_WORKSPACE/answer.txt"

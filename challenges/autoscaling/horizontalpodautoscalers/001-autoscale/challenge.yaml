@@ -44,6 +44,10 @@ setup:
                 requests: {cpu: 50m, memory: 32Mi}
                 limits: {cpu: 200m, memory: 64Mi}
 solution:
+  notes: |
+    `kubectl autoscale` creates an `autoscaling/v2` HPA named after its target, with one CPU metric of type
+    `Utilization`. Utilization is a percentage of the Pods' CPU **requests**, which is why `web` declares them.
+    Below `minReplicas` the HPA scales up right away, without waiting for metrics.
   script: |
     kubectl autoscale deployment web -n "$KC_NS" --cpu=50% --min=2 --max=6 2>/dev/null \
       || kubectl autoscale deployment web -n "$KC_NS" --cpu-percent=50 --min=2 --max=6

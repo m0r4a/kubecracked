@@ -24,6 +24,9 @@ setup:
     for i in 1 2 3 4 5; do kubectl run tmp-$i -n "$KC_NS" --image=busybox:1.37 --labels=temporary=true,app=load-test -- sleep 86400 >/dev/null; done
     for n in api worker cache; do kubectl run $n -n "$KC_NS" --image=busybox:1.37 --labels=app=$n -- sleep 86400 >/dev/null; done
 solution:
+  notes: |
+    `-l temporary=true` makes `kubectl delete` act only on the objects that match the selector. Run `kubectl get
+    pods -l temporary=true` first: the same selector shows exactly what will go.
   script: |
     kubectl delete pods -n "$KC_NS" -l temporary=true --wait=true
 checks:

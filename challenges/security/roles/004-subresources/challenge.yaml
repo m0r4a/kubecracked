@@ -32,6 +32,10 @@ setup:
     metadata:
       name: debugger
 solution:
+  notes: |
+    Logs and exec are subresources with their own RBAC entries: `pods/log` needs `get`, `pods/exec` needs `create`
+    (and `get` for older clients that use GET for the upgrade). Access to `pods` doesn't include them. Exec runs
+    commands as the container's user, so it can read whatever the container can, mounted Secrets included.
   manifests: |
     apiVersion: rbac.authorization.k8s.io/v1
     kind: Role

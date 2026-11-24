@@ -28,6 +28,11 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-storage
     summary: volumeClaimTemplates give each replica its own claim
 solution:
+  notes: |
+    `persistentVolumeClaimRetentionPolicy` decides what happens to the claims from `volumeClaimTemplates`:
+    `whenScaled: Delete` removes the claims of Pods removed by a scale down, and `whenDeleted: Delete` removes them
+    all with the StatefulSet. Both default to `Retain`. With a `Delete` reclaim policy on the StorageClass, the
+    volumes and their data go too.
   manifests: |
     apiVersion: v1
     kind: Service

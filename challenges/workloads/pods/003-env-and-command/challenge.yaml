@@ -24,6 +24,10 @@ docs:
     summary: Set env vars on a container and use them in its command
     explain: pods.spec.containers.env
 solution:
+  notes: |
+    `command` replaces the image's entrypoint and `args` its arguments. With `[sh, -c]` as the command, the shell
+    expands `$GREETING` and `$HOSTNAME` when the container starts; the kubelet's own `$(VAR)` syntax would also
+    work. A Pod's hostname is its name, which is why the log says `from printer`.
   manifests: |
     apiVersion: v1
     kind: Pod

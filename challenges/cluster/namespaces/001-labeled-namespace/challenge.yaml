@@ -22,6 +22,10 @@ docs:
     summary: Non-identifying metadata, and how it differs from labels
     explain: namespaces.metadata.annotations
 solution:
+  notes: |
+    Labels are for selecting (`kubectl get ns -l team=platform`, a NetworkPolicy `namespaceSelector`, Pod Security
+    labels). Annotations carry information for people and tools and can't be selected on. Deleting a namespace
+    deletes everything in it, so it's the quickest cleanup, and also the most dangerous one.
   script: |
     kubectl create namespace kc-sandbox
     kubectl label namespace kc-sandbox env=dev team=platform

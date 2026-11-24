@@ -40,6 +40,10 @@ setup:
       name: db-config
     data: {host: db.internal}
 solution:
+  notes: |
+    `resourceNames` restricts a rule to named objects. It works for `get`, `update`, `patch` and `delete`, but not
+    for `list`, `watch` or `create`, because those requests don't name a single object. So `flag-bot` can read and
+    update `feature-flags`, while `db-config` stays out of reach.
   script: |
     kubectl create role flag-editor -n "$KC_NS" --verb=get,update --resource=configmaps --resource-name=feature-flags
     kubectl create rolebinding flag-bot-editor -n "$KC_NS" --role=flag-editor --serviceaccount="$KC_NS:flag-bot"

@@ -76,6 +76,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/backend, pod/frontend, pod/stranger]
 solution:
+  notes: |
+    Once a policy selects `app=backend` with an ingress rule, that endpoint only accepts what some rule allows.
+    `fromEndpoints` matches identities by label, in the policy's own namespace unless the selector names another
+    one. `stranger` doesn't carry `app=frontend`, so its packets are dropped.
   manifests: |
     apiVersion: cilium.io/v2
     kind: CiliumNetworkPolicy

@@ -75,6 +75,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/web-v1, deployment/web-v2, pod/client]
 solution:
+  notes: |
+    `targetPort` can be a port **name**. For each Pod, the EndpointSlice controller looks up the container port with
+    that name, so v1 gets 80 and v2 gets 8080 behind the same Service port. That makes port changes during a
+    migration invisible to clients.
   manifests: |
     apiVersion: v1
     kind: Service

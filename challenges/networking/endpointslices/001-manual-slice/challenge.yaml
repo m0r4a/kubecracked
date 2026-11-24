@@ -48,6 +48,11 @@ setup:
           command: [sleep, "86400"]
   waitFor: [pod/backend]
 solution:
+  notes: |
+    A Service without a selector is ignored by the EndpointSlice controller, so it has no backends until you add
+    them. An EndpointSlice joins a Service through the label `kubernetes.io/service-name`, and its port must match
+    the Service port's name (both unnamed here). kube-proxy or Cilium then routes the Service's IP to the address
+    you listed. This is how Services can point at databases outside the cluster.
   script: |
     ip=$(kubectl get pod backend -n "$KC_NS" -o jsonpath='{.status.podIP}')
     kubectl apply -n "$KC_NS" -f - <<YAML

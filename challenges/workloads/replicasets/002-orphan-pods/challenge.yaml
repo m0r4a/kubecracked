@@ -41,6 +41,10 @@ setup:
   script: |
     kubectl wait pods -n "$KC_NS" -l app=legacy --for=condition=Ready --timeout=120s
 solution:
+  notes: |
+    `--cascade=orphan` deletes the owner but leaves its dependents: the garbage collector removes the Pods'
+    `ownerReferences` instead of deleting them. The Pods keep running as bare Pods that nothing recreates. A new
+    ReplicaSet with a matching selector would adopt them again.
   script: |
     kubectl delete rs legacy -n "$KC_NS" --cascade=orphan
 checks:

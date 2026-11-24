@@ -25,6 +25,10 @@ docs:
     summary: Delete finished Jobs after a TTL
     explain: jobs.spec.ttlSecondsAfterFinished
 solution:
+  notes: |
+    `activeDeadlineSeconds` limits the whole Job's run time and kills its Pods when reached, whatever `backoffLimit`
+    says. `backoffLimit` is the number of retries before the Job is marked Failed. `ttlSecondsAfterFinished` lets
+    the TTL controller delete the Job and its Pods after it finishes, success or failure.
   manifests: |
     apiVersion: batch/v1
     kind: Job

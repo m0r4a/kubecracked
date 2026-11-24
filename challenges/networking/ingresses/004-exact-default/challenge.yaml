@@ -110,6 +110,11 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/web, deployment/health, pod/client]
 solution:
+  notes: |
+    `pathType: Exact` matches the path only as written, so `/healthz/details` falls through to the `/` prefix rule.
+    `spec.defaultBackend` receives every request that matches no rule, including requests for hosts no rule names.
+    With a shared controller like Cilium's, a default backend in one Ingress can catch other hosts, so use it with
+    care.
   manifests: |
     apiVersion: networking.k8s.io/v1
     kind: Ingress

@@ -69,6 +69,11 @@ setup:
         - port: 80
   waitFor: [deployment/frontend-stable]
 solution:
+  notes: |
+    The EndpointSlice controller lists every Pod the selector matches, and marks each endpoint with
+    `conditions.ready`. Only ready endpoints get traffic. `kubectl get endpointslices -l
+    kubernetes.io/service-name=frontend -o yaml` shows them all; `kubectl describe svc frontend` lists only the
+    ready addresses. A Pod is ready when all its containers pass their readiness probes.
   script: |
     echo 3 > "$KC_WORKSPACE/answer.txt"
 checks:

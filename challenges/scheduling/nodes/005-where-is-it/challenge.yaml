@@ -34,6 +34,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [pod/lost]
 solution:
+  notes: |
+    The scheduler writes its decision to `spec.nodeName`; `kubectl get pod -o wide` shows it in the `NODE` column.
+    Until that field is set the Pod is Pending, and once set the kubelet on that node starts it. Setting `nodeName`
+    yourself skips the scheduler entirely.
   script: |
     kubectl get pod lost -n "$KC_NS" -o jsonpath='{.spec.nodeName}' > "$KC_WORKSPACE/answer.txt"
 checks:

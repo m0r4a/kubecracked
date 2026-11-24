@@ -91,6 +91,10 @@ setup:
     kubectl create secret tls secure-tls -n "$KC_NS" --cert="$d/tls.crt" --key="$d/tls.key"
     rm -rf "$d"
 solution:
+  notes: |
+    `spec.tls` lists the hosts to serve over HTTPS and the Secret holding their certificate and key (type
+    `kubernetes.io/tls`). The host must also appear in a rule, or there's nothing to route after decrypting. The
+    controller terminates TLS, so the backend still receives plain HTTP on port 80.
   manifests: |
     apiVersion: networking.k8s.io/v1
     kind: Ingress

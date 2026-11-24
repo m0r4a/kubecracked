@@ -43,6 +43,10 @@ setup:
   script: |
     kubectl set image daemonset/agent -n "$KC_NS" agent=busybox:0.0-does-not-exist
 solution:
+  notes: |
+    DaemonSets keep their history in ControllerRevisions, so `kubectl rollout undo ds/agent` restores the previous
+    template and the update strategy replaces the Pods node by node. `kubectl rollout history ds/agent` lists the
+    revisions. As with Deployments, the undo becomes a new revision.
   script: |
     kubectl rollout undo daemonset/agent -n "$KC_NS"
     kubectl rollout status daemonset/agent -n "$KC_NS" --timeout=120s

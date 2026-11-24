@@ -40,6 +40,10 @@ setup:
               image: nginx:1.27-alpine
   waitFor: [deployment/web]
 solution:
+  notes: |
+    `minAvailable: 2` with 3 healthy Pods leaves `ALLOWED DISRUPTIONS` at 1: a drain may evict one Pod and must wait
+    for its replacement before the next. PDBs only limit evictions through the Eviction API (drains, cluster
+    autoscaler); they don't stop crashes, `kubectl delete pod` or node failures.
   script: |
     kubectl create pdb web-pdb -n "$KC_NS" --selector=app=web --min-available=2
 checks:

@@ -71,6 +71,11 @@ setup:
     kubectl wait pod/caller -n kc-netpol-003-trusted --for=condition=Ready --timeout=120s
     kubectl wait pod/caller -n kc-netpol-003-other --for=condition=Ready --timeout=120s
 solution:
+  notes: |
+    A `from` entry with only a `namespaceSelector` allows every Pod in the matching namespaces, and none from
+    others, including the policy's own namespace. Namespaces carry the automatic label
+    `kubernetes.io/metadata.name`, handy for selecting one by name. Putting `namespaceSelector` and `podSelector` in
+    the **same** entry would mean "these Pods in those namespaces"; as two entries it means either.
   manifests: |
     apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy

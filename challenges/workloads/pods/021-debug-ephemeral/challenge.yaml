@@ -36,6 +36,11 @@ setup:
           image: registry.k8s.io/pause:3.10.2
   waitFor: [pod/silent]
 solution:
+  notes: |
+    `kubectl debug --target=app` adds an ephemeral container that joins `app`'s process namespace, so `ps` shows the
+    target's processes, here `/pause` as PID 1. Its filesystem is reachable through `/proc/1/root`. Ephemeral
+    containers can't be removed or restarted and they stay in the Pod spec, but they leave the running containers
+    untouched.
   script: |
     kubectl debug silent -n "$KC_NS" --image=busybox:1.37 --target=app -c debugger -- sh -c 'ps; sleep 600'
     echo /pause > "$KC_WORKSPACE/answer.txt"

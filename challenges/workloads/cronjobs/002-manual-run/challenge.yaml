@@ -37,6 +37,10 @@ setup:
                   image: busybox:1.37
                   command: [sh, -c, 'echo "generating invoices"']
 solution:
+  notes: |
+    `kubectl create job --from=cronjob/invoices` copies the CronJob's `jobTemplate` into a new Job and marks it with
+    the annotation `cronjob.kubernetes.io/instantiate: manual`. It's the usual way to test a CronJob or run it
+    off-schedule. The CronJob's own history limits don't clean up manual Jobs.
   script: |
     kubectl create job invoices-manual -n "$KC_NS" --from=cronjob/invoices
 checks:

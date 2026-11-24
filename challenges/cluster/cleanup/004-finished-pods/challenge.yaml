@@ -28,6 +28,10 @@ setup:
     kubectl wait pod -n "$KC_NS" done-1 done-2 done-3 --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s
     kubectl wait pod -n "$KC_NS" failed-1 failed-2 --for=jsonpath='{.status.phase}'=Failed --timeout=120s
 solution:
+  notes: |
+    Pods support the field selector `status.phase`, so `--field-selector=status.phase=Succeeded` matches only
+    finished Pods. Field selectors can't express OR, which is why it takes two commands. Unlike labels, field
+    selectors only work on a few fields per resource.
   script: |
     kubectl delete pods -n "$KC_NS" --field-selector=status.phase=Succeeded
     kubectl delete pods -n "$KC_NS" --field-selector=status.phase=Failed

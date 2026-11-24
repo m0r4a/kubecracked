@@ -37,6 +37,11 @@ setup:
     YAML
     kubectl delete namespace $ns --wait=false
 solution:
+  notes: |
+    A namespace stays `Terminating` until every object in it is gone, and an object with finalizers is only removed
+    once its `finalizers` list is empty. Here a ConfigMap carried a finalizer that no controller would ever remove;
+    clearing it let the namespace controller finish. `kubectl get ns <name> -o yaml` shows conditions naming what's
+    left. Only remove finalizers you understand: they usually guard some external cleanup.
   script: |
     kubectl patch configmap holder -n kc-cleanup-003-stuck --type=merge -p '{"metadata":{"finalizers":null}}'
 checks:

@@ -24,6 +24,11 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/
     summary: What an Ingress controller does and how several can share a cluster
 solution:
+  notes: |
+    An IngressClass maps a name to a `controller` string, and each Ingress controller only handles the classes with
+    its own string. `example.com/internal-ingress` has no controller here, so Ingresses using `kc-internal` would
+    just be ignored. The annotation `ingressclass.kubernetes.io/is-default-class: "true"` makes a class the default
+    for Ingresses that don't name one, and there should be only one.
   manifests: |
     apiVersion: networking.k8s.io/v1
     kind: IngressClass

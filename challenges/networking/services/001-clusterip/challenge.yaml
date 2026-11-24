@@ -51,6 +51,10 @@ setup:
           image: busybox:1.37
           command: [sleep, "86400"]
 solution:
+  notes: |
+    A ClusterIP Service gets a stable virtual IP and a DNS name, `web.kc-svc-001.svc.cluster.local`, that short
+    names like `web` resolve to from the same namespace. Its selector picks the Pods, and `targetPort` is the port
+    they listen on. Pods come and go with new IPs; the Service's address stays.
   manifests: |
     apiVersion: v1
     kind: Service

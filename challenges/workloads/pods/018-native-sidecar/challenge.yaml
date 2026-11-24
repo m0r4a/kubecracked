@@ -28,6 +28,10 @@ docs:
     url: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
     summary: A scratch volume shared by the containers of a Pod
 solution:
+  notes: |
+    An init container with `restartPolicy: Always` is a **native sidecar**: it starts before the app containers,
+    keeps running beside them, is restarted if it exits, and is stopped after them. Unlike an ordinary second
+    container, it doesn't keep a Job's Pod from completing. Sharing the `emptyDir` lets it read nginx's log files.
   manifests: |
     apiVersion: v1
     kind: Pod

@@ -24,6 +24,10 @@ docs:
     url: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
     summary: Share files between init and app containers
 solution:
+  notes: |
+    Init containers run one after another, each to completion, before the app containers start; if one fails, the
+    kubelet retries it and the app never starts. Sharing an `emptyDir` hands their output to the main container.
+    They're also used to wait for dependencies or to fix permissions with tools the main image doesn't ship.
   manifests: |
     apiVersion: v1
     kind: Pod

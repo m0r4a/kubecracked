@@ -22,6 +22,11 @@ docs:
     url: https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
     summary: How the kubelet picks Pods to evict, priority included
 solution:
+  notes: |
+    A PriorityClass maps a name to an integer. The Priority admission plugin reads `priorityClassName` when the Pod
+    is created and writes the value into `.spec.priority`, which is why you never set it yourself. Higher values are
+    scheduled first, can preempt lower ones and are evicted last under node pressure. `globalDefault: true` would
+    apply it to Pods without a class.
   manifests: |
     apiVersion: scheduling.k8s.io/v1
     kind: PriorityClass

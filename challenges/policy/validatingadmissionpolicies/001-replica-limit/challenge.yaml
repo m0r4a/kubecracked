@@ -28,6 +28,11 @@ docs:
     summary: The CEL language and the variables available to expressions
 namespace: kc-vap-001
 solution:
+  notes: |
+    The policy holds the logic: which requests it matches and the CEL `validations`. Nothing happens until a binding
+    says where it applies and what to do. `matchResources.namespaceSelector` on `kubernetes.io/metadata.name` limits
+    it to one namespace, and `validationActions: [Deny]` rejects (`Warn` and `Audit` only report). It runs inside
+    the API server, with no webhook to deploy or keep available.
   manifests: |
     apiVersion: admissionregistration.k8s.io/v1
     kind: ValidatingAdmissionPolicy

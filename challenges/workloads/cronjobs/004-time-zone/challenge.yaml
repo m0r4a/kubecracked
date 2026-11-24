@@ -25,6 +25,10 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
     summary: Schedule syntax, missed runs and the starting deadline
 solution:
+  notes: |
+    `0 9 * * 1-5` is 09:00, Monday to Friday. `timeZone` uses an IANA name, so the run follows Mexico City's clock
+    whatever zone the control plane uses. `startingDeadlineSeconds: 300` skips a run the controller couldn't start
+    within 5 minutes, instead of running it late, for example after an outage.
   manifests: |
     apiVersion: batch/v1
     kind: CronJob

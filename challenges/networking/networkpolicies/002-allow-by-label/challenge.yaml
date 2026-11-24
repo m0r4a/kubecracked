@@ -81,6 +81,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/backend, pod/frontend, pod/intruder]
 solution:
+  notes: |
+    Policies add up, so `allow-frontend` opens a hole in the default deny without removing it. A `podSelector` in
+    `from` only matches Pods in the policy's own namespace, and `ports` limits the rule to TCP 80. `intruder`
+    doesn't carry `role=frontend`, so the default deny still applies to it.
   manifests: |
     apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy

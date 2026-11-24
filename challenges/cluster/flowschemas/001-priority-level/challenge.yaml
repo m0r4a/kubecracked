@@ -25,6 +25,11 @@ docs:
 files:
   answer.txt: ""
 solution:
+  notes: |
+    For every request, the API server picks the matching FlowSchema with the lowest `matchingPrecedence` and queues
+    the request in that schema's priority level. `system-leader-election` sends the controllers' lease renewals to
+    the `leader-election` level, so they never wait behind ordinary traffic. `kubectl get flowschemas` lists them in
+    precedence order.
   script: |
     kubectl get flowschema system-leader-election -o jsonpath='{.spec.priorityLevelConfiguration.name}' > "$KC_WORKSPACE/answer.txt"
 checks:

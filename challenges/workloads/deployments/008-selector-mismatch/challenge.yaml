@@ -39,6 +39,10 @@ files:
             - name: app
               image: nginx:1.27-alpine
 solution:
+  notes: |
+    The template's label was `app: inventroy` while the selector asked for `app: inventory`. The API server rejects
+    a Deployment whose selector doesn't match its own template (`selector does not match template labels`), because
+    its Pods would never be counted. Copying the label from the selector, not retyping it, avoids it.
   manifests: |
     apiVersion: apps/v1
     kind: Deployment

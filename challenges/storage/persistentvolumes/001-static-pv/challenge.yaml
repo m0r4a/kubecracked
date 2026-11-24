@@ -25,6 +25,10 @@ docs:
     url: https://kubernetes.io/docs/tutorials/configuration/configure-persistent-volume-storage/
     summary: Create a hostPath PV, claim it and use it
 solution:
+  notes: |
+    With static provisioning an admin creates the PV and the claim must match it: same `storageClassName`, an access
+    mode it offers and a size it can satisfy. `volumeName` in the claim reserves that exact PV. The class name
+    doesn't need a StorageClass object; it's only used for matching here.
   manifests: |
     apiVersion: v1
     kind: PersistentVolume

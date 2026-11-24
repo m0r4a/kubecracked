@@ -26,6 +26,10 @@ docs:
     url: https://helm.sh/docs/chart_template_guide/builtin_objects/
     summary: Release, Values, Chart and the other objects templates can use
 solution:
+  notes: |
+    Templates see `.Release`, `.Values`, `.Chart` and a few more built-in objects, so `{{ .Release.Name }}-message`
+    changes with each install. `values.yaml` holds the defaults and `--set` or `-f` overrides them per release.
+    `quote` keeps the value a string even if it looks like a number or a boolean.
   script: |
     helm create kc-api >/dev/null
     printf '\nmessage: hello from helm\n' >> kc-api/values.yaml

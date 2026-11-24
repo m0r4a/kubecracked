@@ -27,6 +27,10 @@ docs:
     url: https://kubernetes.io/docs/tutorials/stateful-application/basic-stateful-set/
     summary: A tutorial on StatefulSet identity, ordering and storage
 solution:
+  notes: |
+    `volumeClaimTemplates` creates one PVC per replica, named `<template>-<statefulset>-<ordinal>` (`data-store-0`).
+    A Pod that's deleted and recreated gets the same claim back, with its data. The claims are kept when the
+    StatefulSet scales down or is deleted, unless its retention policy says otherwise (sts-005).
   manifests: |
     apiVersion: v1
     kind: Service

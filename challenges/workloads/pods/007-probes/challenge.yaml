@@ -24,6 +24,10 @@ docs:
     summary: HTTP, TCP and exec probes with their timing fields
     explain: pods.spec.containers.readinessProbe
 solution:
+  notes: |
+    A failing readiness probe removes the Pod from Service endpoints but never restarts it; a failing liveness probe
+    restarts the container. `initialDelaySeconds` gives the app time to start before the liveness probe counts, and
+    `periodSeconds` sets how often each probe runs. A TCP probe only checks that the port accepts connections.
   manifests: |
     apiVersion: v1
     kind: Pod

@@ -22,6 +22,10 @@ docs:
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_label/
     summary: Add and remove labels on any object
 solution:
+  notes: |
+    `nodeSelector` is the simplest constraint: the Pod only fits nodes carrying every listed label. The label lives
+    on the Node object, so it outlives the namespace and the Pod: remove it with `kubectl label node NAME
+    kubecracked.dev/disk-`. Node affinity can say the same thing with operators such as `In` or `NotIn`.
   script: |
     node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
     [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')

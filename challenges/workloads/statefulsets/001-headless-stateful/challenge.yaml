@@ -24,6 +24,10 @@ docs:
     url: https://kubernetes.io/docs/tutorials/stateful-application/basic-stateful-set/
     summary: A tutorial on ordered Pods, stable names and their DNS
 solution:
+  notes: |
+    `serviceName` points the StatefulSet at a headless Service, which creates a DNS record per Pod:
+    `db-0.db.<ns>.svc.cluster.local`. Pods get ordinal names and are created in order, each only after the previous
+    one is Ready. A replacement Pod keeps the same name and DNS record, which is what clustered databases rely on.
   manifests: |
     apiVersion: v1
     kind: Service

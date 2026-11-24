@@ -25,6 +25,10 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
     summary: A controller that embeds the same kind of Pod template
 solution:
+  notes: |
+    A PodTemplate stores only a Pod template: no controller acts on it and nothing runs. Deployments, Jobs and
+    DaemonSets embed the same `template` structure, which is why it looks familiar. It's rarely used directly, but
+    shows that the template is an API type of its own.
   manifests: |
     apiVersion: v1
     kind: PodTemplate

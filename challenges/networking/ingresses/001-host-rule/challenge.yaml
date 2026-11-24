@@ -78,6 +78,11 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/web, pod/client]
 solution:
+  notes: |
+    `kubectl create ingress --rule="host/*=svc:port"` writes a rule with a `Prefix` path `/`, which matches every
+    path. The `host` field makes the rule apply only to requests with that `Host` header; other hosts match nothing
+    and get a 404 from the controller. `--class=cilium` sets `ingressClassName`, without which no controller picks
+    the Ingress up.
   script: |
     kubectl create ingress web -n "$KC_NS" --class=cilium --rule="web.kubecracked.local/*=web:80"
 checks:

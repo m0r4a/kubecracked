@@ -38,6 +38,11 @@ setup:
           envFrom:
             - configMapRef: {name: app-config}
 solution:
+  notes: |
+    Each `--from-literal` becomes a key under `data`. Pod `app` uses `envFrom`, so every key becomes an environment
+    variable. A Pod that references a missing ConfigMap waits in `CreateContainerConfigError` while the kubelet
+    retries. Environment variables are read once, at container start: later changes to the ConfigMap don't reach a
+    running container.
   script: |
     kubectl create configmap app-config -n "$KC_NS" --from-literal=LOG_LEVEL=debug --from-literal=MODE=development
 checks:

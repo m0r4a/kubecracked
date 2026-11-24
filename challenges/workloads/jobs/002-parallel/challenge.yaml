@@ -22,6 +22,9 @@ docs:
     url: https://kubernetes.io/docs/tasks/job/
     summary: Tasks for the common parallel Job patterns
 solution:
+  notes: |
+    `completions: 6` is how many Pods must succeed and `parallelism: 2` how many may run at once, so the Job runs
+    three waves of two. Each Pod here does the same work; an Indexed Job (job-005) gives each one its own piece.
   manifests: |
     apiVersion: batch/v1
     kind: Job

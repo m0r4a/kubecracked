@@ -134,6 +134,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/catalog, deployment/cart, pod/client]
 solution:
+  notes: |
+    Each rule has `matches` and `backendRefs`; a `PathPrefix` match on `/catalog` also matches `/catalog/items` but
+    not `/catalogue`. When a request matches no rule of any route, the Gateway answers 404 by itself. When several
+    rules match, the most specific one wins (exact path, then the longest prefix).
   manifests: |
     apiVersion: gateway.networking.k8s.io/v1
     kind: HTTPRoute

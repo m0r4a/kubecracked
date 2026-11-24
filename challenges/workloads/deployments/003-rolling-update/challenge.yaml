@@ -43,6 +43,10 @@ setup:
               image: nginx:1.27-alpine
   waitFor: [deployment/shop]
 solution:
+  notes: |
+    `kubectl set image` changes the Pod template, which starts a rolling update with a new ReplicaSet. The
+    `kubernetes.io/change-cause` annotation on the Deployment is copied to the new ReplicaSet and shown in `kubectl
+    rollout history`; it replaces the deprecated `--record` flag.
   script: |
     kubectl set image deployment/shop -n "$KC_NS" nginx=nginx:1.28-alpine
     kubectl annotate deployment/shop -n "$KC_NS" kubernetes.io/change-cause="upgrade to 1.28" --overwrite

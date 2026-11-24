@@ -29,6 +29,11 @@ docs:
     summary: Key/value tags that Services and controllers use to find Pods
     explain: pods.metadata.labels
 solution:
+  notes: |
+    A Pod is the smallest thing Kubernetes schedules: one or more containers sharing a network namespace and
+    volumes. `containerPort` is informational (the container listens anyway), but it documents the port and lets
+    Services refer to it by name. A bare Pod isn't recreated if it dies or its node goes away; that's what
+    Deployments are for.
   manifests: |
     apiVersion: v1
     kind: Pod

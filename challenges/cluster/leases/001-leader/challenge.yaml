@@ -27,6 +27,10 @@ docs:
 files:
   answer.txt: ""
 solution:
+  notes: |
+    The leader keeps updating the Lease's `renewTime`; if it stops for longer than `leaseDurationSeconds`, another
+    replica takes it over. The holder identity is the node's hostname plus a random suffix that changes on every
+    restart. Node heartbeats use the same object type, one Lease per node in `kube-node-lease`.
   script: |
     kubectl get lease kube-scheduler -n kube-system -o jsonpath='{.spec.holderIdentity}' > "$KC_WORKSPACE/answer.txt"
 checks:

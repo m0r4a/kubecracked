@@ -34,6 +34,11 @@ setup:
         - name: web
           image: nginx:1.27-alpinee
 solution:
+  notes: |
+    `ImagePullBackOff` means the kubelet couldn't pull the image (a typo, a missing tag or a private registry) and
+    retries with growing delays; `kubectl describe pod` shows the pull error. A container's `image` is one of the
+    few Pod fields you can change in place, so `kubectl set image pod/storefront web=...` fixes it without
+    recreating the Pod.
   script: |
     kubectl set image pod/storefront web=nginx:1.27-alpine -n "$KC_NS"
 checks:

@@ -27,6 +27,10 @@ docs:
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_taint/
     summary: Add and remove node taints
 solution:
+  notes: |
+    A `NoSchedule` taint keeps every Pod off the node unless it tolerates the taint. A toleration only **allows**
+    the node; it doesn't attract the Pod, which is why it also needs `nodeName` or a nodeSelector. Dedicated nodes
+    usually combine a taint (keep others out) with a label (pull the right Pods in).
   script: |
     node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
     [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')

@@ -112,6 +112,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/api, deployment/static, pod/client]
 solution:
+  notes: |
+    With `pathType: Prefix`, `/api` matches `/api` and `/api/orders` (whole path segments), but not `/apiary`. Each
+    path sends to its own Service and port, and the backend port must be one the Service exposes, here 8080 for
+    `api`. A path that matches no rule gets a 404 from the controller.
   manifests: |
     apiVersion: networking.k8s.io/v1
     kind: Ingress

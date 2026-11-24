@@ -22,6 +22,10 @@ docs:
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_role/
     summary: Create a Role from the command line
 solution:
+  notes: |
+    Human users don't exist as objects in Kubernetes: the name comes from the authenticator (a certificate's CN, an
+    OIDC claim), and a binding just refers to it with `kind: User`. Deployments live in the `apps` group, which
+    `--resource=deployments.apps` sets. Because it's a Role, nothing applies outside `kc-role-002`.
   script: |
     kubectl create role deployer -n "$KC_NS" --verb=get,list,create,update,patch,delete --resource=deployments.apps
     kubectl create rolebinding jane-deployer -n "$KC_NS" --role=deployer --user=jane

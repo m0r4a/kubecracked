@@ -39,6 +39,11 @@ setup:
             requests:
               cpu: "500"
 solution:
+  notes: |
+    The Pod requested `500` CPUs (500 cores, not `500m`), more than any node has, so the scheduler left it Pending
+    with `Insufficient cpu`. Most Pod spec fields are immutable, so the usual fix is to delete and recreate the Pod
+    with a sane request: `kubectl replace --force` does both in one step. That's also why you normally run Pods
+    through a Deployment and change the template instead.
   script: |
     kubectl get pod hungry -n "$KC_NS" -o json \
       | sed 's/"cpu": "500"/"cpu": "100m"/' \

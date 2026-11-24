@@ -32,6 +32,10 @@ setup:
       FEATURE_X: "on"
       REGION: mx-central
 solution:
+  notes: |
+    `envFrom` with a `configMapRef` turns every key of the ConfigMap into an environment variable with the same
+    name. Keys that aren't valid variable names are skipped (and reported in an event). Use `env` with
+    `configMapKeyRef` instead when you want only some keys, or different names.
   manifests: |
     apiVersion: v1
     kind: Pod

@@ -44,6 +44,10 @@ setup:
                 httpGet: {path: /, port: 8080}
                 periodSeconds: 3
 solution:
+  notes: |
+    The readiness probe checked port 8080, but nginx listens on 80, so the probe failed forever: Running containers,
+    no restarts (readiness never kills anything), and no endpoints. `kubectl describe pod` shows `Readiness probe
+    failed: ... connection refused`. Pointing the probe at the real port makes the Pods Ready.
   script: |
     kubectl patch deployment checkout -n "$KC_NS" --type=json \
       -p='[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/port","value":80}]'

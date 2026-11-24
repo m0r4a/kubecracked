@@ -55,6 +55,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/web, pod/client]
 solution:
+  notes: |
+    A NodePort Service opens the same port on every node and forwards it to the Pods, on top of its ClusterIP. Ports
+    come from 30000-32767 by default, and a fixed `nodePort` fails if another Service already uses it. With the
+    default `externalTrafficPolicy: Cluster` any node forwards the traffic, even one without a local Pod.
   manifests: |
     apiVersion: v1
     kind: Service

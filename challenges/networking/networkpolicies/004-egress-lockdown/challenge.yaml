@@ -87,6 +87,11 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/api, deployment/web, pod/worker]
 solution:
+  notes: |
+    Listing `Egress` in `policyTypes` blocks every outgoing connection the rules don't allow, DNS included: without
+    the rule to `kube-dns` on port 53 (UDP and TCP), `http://api` fails because the name can't be resolved. The
+    policy selects only `app=worker`, so other Pods keep their open egress. Rules allow by Pod label and port, never
+    by Service name: Services are resolved to Pod IPs first.
   manifests: |
     apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy

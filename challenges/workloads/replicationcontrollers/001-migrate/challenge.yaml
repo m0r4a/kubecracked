@@ -44,6 +44,11 @@ setup:
             - name: web
               image: nginx:1.27-alpine
 solution:
+  notes: |
+    ReplicationControllers predate ReplicaSets: equality-only selectors and no Deployment-managed rollouts. Creating
+    the Deployment first and deleting the RC afterwards means Pods are always running; with matching labels the
+    Deployment's ReplicaSet doesn't adopt the RC's Pods (they still have an owner), so deleting the RC removes them.
+    The Deployment then owns all `app=legacy-web` Pods.
   script: |
     kubectl create deployment legacy-web -n "$KC_NS" --image=nginx:1.27-alpine --replicas=2 --dry-run=client -o yaml \
       | sed 's/app: legacy-web/app: legacy-web/' | kubectl apply -f -

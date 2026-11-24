@@ -34,6 +34,10 @@ setup:
       storageClassName: kc-precious
       hostPath: {path: /tmp/kc-pv-precious}
 solution:
+  notes: |
+    `persistentVolumeReclaimPolicy` decides what happens when the claim is deleted: `Delete` removes the volume and
+    its data, `Retain` keeps it as `Released` for an admin to recover. It's one of the few PV fields you can change
+    at any time. Dynamically provisioned PVs inherit the policy of their StorageClass, which is usually `Delete`.
   script: |
     kubectl patch pv kc-pv-precious -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
 checks:

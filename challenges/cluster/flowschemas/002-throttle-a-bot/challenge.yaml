@@ -32,6 +32,12 @@ setup:
     metadata:
       name: scraper
 solution:
+  notes: |
+    A `Limited` priority level gets a share of the API server's concurrency (`nominalConcurrencyShares`, relative to
+    the other levels). Requests beyond it wait in queues: `handSize` is shuffle sharding, each flow uses 4 of the 16
+    queues, and `ByUser` makes each user a separate flow. `matchingPrecedence: 1000` is checked before the catch-all
+    schemas, so scraper's requests land there, and the FlowSchema's `Dangling` condition is False only when its
+    priority level exists.
   manifests: |
     apiVersion: flowcontrol.apiserver.k8s.io/v1
     kind: PriorityLevelConfiguration

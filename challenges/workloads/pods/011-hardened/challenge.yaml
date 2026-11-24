@@ -27,6 +27,11 @@ docs:
     url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
     summary: What the privileged, baseline and restricted profiles require
 solution:
+  notes: |
+    The `restricted` Pod Security Standard wants a non-root user, no privilege escalation, all capabilities dropped
+    and a seccomp profile; `readOnlyRootFilesystem` is a further hardening step. Pod-level `securityContext` sets
+    defaults for every container, and container-level fields override them. busybox's `sleep` needs no writable
+    files or capabilities, which is why it still runs.
   manifests: |
     apiVersion: v1
     kind: Pod

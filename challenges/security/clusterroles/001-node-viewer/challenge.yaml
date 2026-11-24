@@ -32,6 +32,10 @@ setup:
     metadata:
       name: monitoring
 solution:
+  notes: |
+    Nodes have no namespace, so only a ClusterRole can name them, and only a ClusterRoleBinding grants a ClusterRole
+    across the cluster. The binding's subject is the ServiceAccount, written `namespace:name`. Both objects are
+    cluster-scoped and survive deleting the namespace, which is why they need explicit cleanup.
   script: |
     kubectl create clusterrole kc-node-viewer --verb=get,list,watch --resource=nodes
     kubectl create clusterrolebinding kc-node-viewer --clusterrole=kc-node-viewer --serviceaccount="$KC_NS:monitoring"

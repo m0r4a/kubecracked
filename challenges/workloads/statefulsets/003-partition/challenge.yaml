@@ -50,6 +50,10 @@ setup:
               image: nginx:1.27-alpine
   waitFor: [statefulset/ledger]
 solution:
+  notes: |
+    With `updateStrategy.rollingUpdate.partition: 2`, only Pods whose ordinal is **2 or higher** are updated to the
+    new template; lower ordinals keep the old revision even if deleted and recreated. Lowering the partition to 0
+    finishes the rollout. It's a canary built into StatefulSets.
   script: |
     kubectl patch sts ledger -n "$KC_NS" -p '{"spec":{"updateStrategy":{"type":"RollingUpdate","rollingUpdate":{"partition":2}}}}'
     kubectl set image sts/ledger -n "$KC_NS" app=nginx:1.28-alpine

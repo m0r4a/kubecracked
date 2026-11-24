@@ -25,6 +25,10 @@ docs:
     summary: How requests drive scheduling and limits drive enforcement
     explain: pods.spec.containers.resources
 solution:
+  notes: |
+    A Pod is `Guaranteed` when every container has CPU and memory limits equal to its requests. Setting only limits
+    works because requests then default to the limits. Guaranteed Pods are the last to be evicted under node
+    pressure, and with the static CPU manager they can get whole cores.
   manifests: |
     apiVersion: v1
     kind: Pod

@@ -28,6 +28,11 @@ docs:
     url: https://kubernetes.io/docs/reference/using-api/cel/
     summary: String and list functions you can use in expressions
 solution:
+  notes: |
+    `object.spec.containers.all(c, ...)` evaluates the rule for every container. An image without `:` has no tag
+    (Docker treats it as `:latest`), so the rule demands a tag and refuses `:latest`. A registry port
+    (`registry:5000/app`) also contains `:`, which a stricter rule would handle. The binding's `namespaceSelector`
+    makes the label on the namespace the switch.
   manifests: |
     apiVersion: admissionregistration.k8s.io/v1
     kind: ValidatingAdmissionPolicy

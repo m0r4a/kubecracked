@@ -34,6 +34,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [pod/client]
 solution:
+  notes: |
+    An ExternalName Service has no selector, no endpoints and no IP: cluster DNS just answers its name with a
+    `CNAME` to `externalName`. The apps keep using `database`, and moving the database means changing one field. No
+    proxying happens, so ports and TLS hostnames are whatever the external host expects.
   manifests: |
     apiVersion: v1
     kind: Service

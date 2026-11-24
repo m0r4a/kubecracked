@@ -45,6 +45,11 @@ setup:
                 requests: {cpu: 50m, memory: 32Mi}
                 limits: {cpu: 200m, memory: 64Mi}
 solution:
+  notes: |
+    In `autoscaling/v2` every metric proposes a replica count and the HPA takes the highest.
+    `behavior.scaleDown.stabilizationWindowSeconds: 120` makes it use the highest recommendation of the last 120
+    seconds before removing Pods, so a short dip doesn't shrink the Deployment. A `scaleUp` policy of type `Pods`
+    caps how many Pods it may add per period.
   manifests: |
     apiVersion: autoscaling/v2
     kind: HorizontalPodAutoscaler

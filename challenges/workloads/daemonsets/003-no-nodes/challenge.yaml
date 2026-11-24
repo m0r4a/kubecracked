@@ -40,6 +40,10 @@ setup:
               image: busybox:1.37
               command: [sleep, "86400"]
 solution:
+  notes: |
+    The template's `nodeSelector` asked for `disk: nvme-ultra`, a label no node has, so the DaemonSet controller
+    found zero eligible nodes: `DESIRED 0`, no Pods and no error. Comparing the selector with `kubectl get nodes
+    --show-labels` shows it. Selecting `kubernetes.io/os: linux`, a label every Linux node carries, fixes it.
   script: |
     kubectl patch ds monitor -n "$KC_NS" --type=json -p='[{"op":"replace","path":"/spec/template/spec/nodeSelector","value":{"kubernetes.io/os":"linux"}}]'
 checks:

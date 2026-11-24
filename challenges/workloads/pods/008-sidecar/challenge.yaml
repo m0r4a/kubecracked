@@ -25,6 +25,10 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
     summary: Helper containers that run next to the main one
 solution:
+  notes: |
+    Containers of a Pod don't share a filesystem, but they can share volumes: an `emptyDir` is created empty with
+    the Pod and deleted with it. `tail -F` keeps following the file even before it exists. This sidecar pattern is
+    how log shippers read an app's files; pods-018 shows the native sidecar version.
   manifests: |
     apiVersion: v1
     kind: Pod

@@ -25,6 +25,11 @@ docs:
     url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
     summary: "The other placement tools: node selectors, affinity and anti-affinity"
 solution:
+  notes: |
+    The scheduler counts Pods matching `labelSelector` in each `topologyKey` domain, here each node, and keeps the
+    difference within `maxSkew`. `ScheduleAnyway` turns the rule into a scoring preference, so Pods still run when
+    the spread can't be met; `DoNotSchedule` would leave them Pending. The selector must match the Deployment's own
+    Pods, or nothing is counted.
   manifests: |
     apiVersion: apps/v1
     kind: Deployment

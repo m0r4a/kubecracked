@@ -36,6 +36,10 @@ setup:
           image: busybox:1.37
           command: [sh, -c, 'echo "crunching numbers..."; sleep 2; echo "out of coffee" >&2; exit 42']
 solution:
+  notes: |
+    The exit code of the previous run is in `status.containerStatuses[].lastState.terminated.exitCode`, also shown
+    by `kubectl describe pod` under `Last State`. `kubectl logs --previous` prints what that run wrote. Codes above
+    128 mean a signal (137 is SIGKILL, often the OOM killer); small ones are the program's own.
   script: |
     kubectl wait pod/cruncher -n "$KC_NS" --for=jsonpath='{.status.containerStatuses[0].lastState.terminated.exitCode}'=42 --timeout=90s
     echo 42 > "$KC_WORKSPACE/answer.txt"

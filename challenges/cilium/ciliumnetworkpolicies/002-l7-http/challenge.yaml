@@ -77,6 +77,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/api, pod/client]
 solution:
+  notes: |
+    Adding `rules.http` to a `toPorts` entry sends the traffic on that port through Cilium's Envoy proxy, which
+    checks every request. Paths are regular expressions, so `/public/.*` matches everything under `/public/`. The
+    TCP connection is allowed, and a request that matches no rule gets `403 Access denied` from the proxy.
   manifests: |
     apiVersion: cilium.io/v2
     kind: CiliumNetworkPolicy

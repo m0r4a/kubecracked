@@ -45,6 +45,11 @@ setup:
     stringData:
       token: kc-bundle-token
 solution:
+  notes: |
+    A `projected` volume merges several sources (ConfigMaps, Secrets, downward API, ServiceAccount tokens) into one
+    directory, each `items` entry choosing the file name. The token source asks the kubelet for a token with its own
+    audience and lifetime, refreshed before it expires. It's the same mechanism behind the default
+    `kube-api-access-*` volume every Pod gets.
   manifests: |
     apiVersion: v1
     kind: Pod

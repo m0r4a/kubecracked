@@ -42,6 +42,10 @@ setup:
   script: |
     kubectl set image deployment/payments -n "$KC_NS" app=nginx:9.99-does-not-exist
 solution:
+  notes: |
+    `kubectl rollout undo` scales the previous ReplicaSet back up and becomes a **new** revision (3), so the history
+    isn't rewritten. The broken ReplicaSet stays around (scaled to 0) until `revisionHistoryLimit` drops it.
+    `kubectl rollout status` waits until the rollback is complete.
   script: |
     kubectl rollout undo deployment/payments -n "$KC_NS"
 checks:

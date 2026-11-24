@@ -29,6 +29,10 @@ setup:
     metadata:
       name: auditor
 solution:
+  notes: |
+    A RoleBinding can reference a ClusterRole: the permissions then apply only in the binding's namespace. That lets
+    you define a set of rules once (`view` here) and grant it per namespace. The built-in `view` deliberately leaves
+    out Secrets, since reading them could reveal tokens with more access.
   script: |
     kubectl create rolebinding auditor-view -n "$KC_NS" --clusterrole=view --serviceaccount="$KC_NS:auditor"
 checks:

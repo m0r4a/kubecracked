@@ -23,6 +23,11 @@ docs:
     url: https://helm.sh/docs/chart_template_guide/values_files/
     summary: How values from the chart, files and flags are merged
 solution:
+  notes: |
+    `helm template` runs the same rendering as `helm install`, locally, and prints the manifests without contacting
+    the cluster (so `lookup` returns nothing and `.Capabilities` uses defaults). It's how GitOps pipelines and
+    reviews see exactly what a values change produces. `--set` overrides `values.yaml` the same way it would for an
+    install.
   script: |
     helm template preview ./kc-web --set replicaCount=4 --set image.tag=1.26-alpine > rendered.yaml
 checks:

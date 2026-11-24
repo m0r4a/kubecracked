@@ -23,6 +23,11 @@ docs:
     url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
     summary: Claims, volumes and the classes that describe them
 solution:
+  notes: |
+    A VolumeAttributesClass carries driver-specific `parameters`, like a StorageClass, but for settings that can
+    change during a volume's life. A PVC refers to it with `volumeAttributesClassName`, and switching the PVC to
+    another class asks the CSI driver to modify the volume in place. The parameters are opaque to Kubernetes: only
+    the driver knows what `iops` means.
   manifests: |
     apiVersion: storage.k8s.io/v1
     kind: VolumeAttributesClass

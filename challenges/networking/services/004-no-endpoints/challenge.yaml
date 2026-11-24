@@ -61,6 +61,10 @@ setup:
           image: busybox:1.37
           command: [sleep, "86400"]
 solution:
+  notes: |
+    A Service only routes to Pods its selector matches; here the selector had a typo, so the EndpointSlice was empty
+    and connections hung. `kubectl get endpointslices -l kubernetes.io/service-name=orders` showing no endpoints is
+    the giveaway: compare `kubectl get svc orders -o wide` with `kubectl get pods --show-labels`.
   script: |
     kubectl patch svc orders -n "$KC_NS" -p '{"spec":{"selector":{"app":"orders"}}}'
 checks:

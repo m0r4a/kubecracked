@@ -27,6 +27,11 @@ docs:
     url: https://kubernetes.io/docs/concepts/security/service-accounts/
     summary: Workload identities and how their tokens are issued
 solution:
+  notes: |
+    A projected `serviceAccountToken` source asks the kubelet for a token with its own `audience` and
+    `expirationSeconds`, and the kubelet renews the file before it expires. A service that validates tokens (with a
+    TokenReview or the cluster's OIDC keys) can then reject tokens meant for anyone else.
+    `automountServiceAccountToken: false` removes the default API token, so the Pod carries only the vault one.
   manifests: |
     apiVersion: v1
     kind: ServiceAccount

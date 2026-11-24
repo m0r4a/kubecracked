@@ -44,6 +44,10 @@ setup:
                   image: busybox:1.37
                   command: [sh, -c, 'echo syncing; sleep 90']
 solution:
+  notes: |
+    `suspend: true` stops new runs without deleting anything. `concurrencyPolicy: Forbid` skips a run while the
+    previous one is still going (`Replace` would kill it instead). `startingDeadlineSeconds` drops runs that
+    couldn't start in time, and `timeZone` makes the schedule use an IANA zone instead of the controller manager's.
   script: |
     kubectl patch cronjob sync -n "$KC_NS" -p '{"spec":{"suspend":true,"concurrencyPolicy":"Forbid","startingDeadlineSeconds":100,"timeZone":"America/Mexico_City"}}'
 checks:

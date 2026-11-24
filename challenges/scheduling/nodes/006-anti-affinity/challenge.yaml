@@ -24,6 +24,10 @@ docs:
     url: https://kubernetes.io/docs/reference/labels-annotations-taints/
     summary: Topology labels such as kubernetes.io/hostname
 solution:
+  notes: |
+    Required pod anti-affinity with `topologyKey: kubernetes.io/hostname` means no two Pods matching the selector
+    share a node. It's symmetric and checked at scheduling only, and with more replicas than eligible nodes the
+    extra ones stay Pending. A topology spread constraint is the softer, more scalable way to spread Pods.
   manifests: |
     apiVersion: apps/v1
     kind: Deployment

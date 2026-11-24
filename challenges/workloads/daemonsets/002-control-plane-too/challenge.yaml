@@ -23,6 +23,10 @@ docs:
     summary: How nodes repel Pods and how Pods tolerate that
     explain: pods.spec.tolerations
 solution:
+  notes: |
+    Control plane nodes carry the taint `node-role.kubernetes.io/control-plane:NoSchedule`, which keeps ordinary
+    Pods off them. A toleration with `operator: Exists` for that key lets the DaemonSet's Pods in. DaemonSets add
+    some tolerations automatically (for `not-ready` and `unreachable` nodes, for example), but not this one.
   manifests: |
     apiVersion: apps/v1
     kind: DaemonSet

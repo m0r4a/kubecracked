@@ -26,6 +26,11 @@ docs:
     summary: A downwardAPI volume with labels and annotations
     explain: pods.spec.volumes.downwardAPI
 solution:
+  notes: |
+    The downward API exposes Pod fields with `fieldRef` (`metadata.name`, `metadata.namespace`, `spec.nodeName`,
+    `status.podIP`...) and resource values with `resourceFieldRef`. As environment variables they're set once at
+    start; in a `downwardAPI` volume, labels and annotations are updated when they change. No API access or
+    ServiceAccount permissions are needed.
   manifests: |
     apiVersion: v1
     kind: Pod

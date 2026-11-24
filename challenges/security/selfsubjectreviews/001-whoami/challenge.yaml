@@ -24,6 +24,11 @@ docs:
 files:
   answer.txt: ""
 solution:
+  notes: |
+    `kubectl auth whoami` creates a SelfSubjectReview, and the API server answers with the user and groups it
+    authenticated from your credentials. On kubeadm and kind the admin kubeconfig uses a client certificate in the
+    group `kubeadm:cluster-admins` (older versions used `system:masters`, which bypasses RBAC entirely). It's the
+    quickest way to see which identity your kubeconfig actually uses.
   script: |
     kubectl auth whoami -o jsonpath='{.status.userInfo.username}' > "$KC_WORKSPACE/answer.txt"
 checks:

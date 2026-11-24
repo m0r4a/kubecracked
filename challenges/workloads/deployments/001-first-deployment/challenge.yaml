@@ -23,6 +23,10 @@ docs:
     url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
     summary: Key/value tags that Services and controllers use to find objects
 solution:
+  notes: |
+    A Deployment manages a ReplicaSet, and the ReplicaSet keeps the number of Pods matching its selector at
+    `replicas`. The selector must match the template's labels and can't be changed later. Deleting a Pod makes the
+    ReplicaSet create a replacement within seconds, with a new name and IP.
   manifests: |
     apiVersion: apps/v1
     kind: Deployment

@@ -26,6 +26,10 @@ docs:
     url: https://helm.sh/docs/topics/registries/
     summary: Install charts straight from an OCI registry
 solution:
+  notes: |
+    A chart repository is an `index.yaml` plus chart packages over HTTP, added with `helm repo add`; an OCI registry
+    stores charts as artifacts and needs no `repo add`. `--version` accepts a semver range such as `>=6.0.0 <7.0.0`,
+    and `helm show values` lists what you can override before installing.
   script: |
     helm install podinfo oci://ghcr.io/stefanprodan/charts/podinfo -n "$KC_NS" --version '>=6.0.0 <7.0.0' --set replicaCount=2 --wait
 checks:

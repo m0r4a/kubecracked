@@ -45,6 +45,10 @@ setup:
       kubectl rollout status deployment/catalog -n "$KC_NS" --timeout=120s
     done
 solution:
+  notes: |
+    Every Pod template a Deployment has run is kept as an old ReplicaSet, up to `revisionHistoryLimit`. `kubectl
+    rollout history deployment/catalog --revision=1` shows that revision's template, and `undo --to-revision=1`
+    brings it back as a new revision (4). Once old ReplicaSets are pruned, their revisions can't be restored.
   script: |
     kubectl rollout undo deployment/catalog -n "$KC_NS" --to-revision=1
 checks:

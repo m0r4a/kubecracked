@@ -59,6 +59,12 @@ setup:
     spec:
       containers: [{name: main, image: busybox:1.37, command: [sleep, "86400"]}]
 solution:
+  notes: |
+    Each requirement maps to a field or an object. `maxUnavailable: 0` plus a readiness probe means a new Pod must
+    be Ready before an old one goes. The unprivileged nginx image is what makes `runAsNonRoot`, no privilege
+    escalation and `capabilities.drop: [ALL]` possible on port 8080. `automountServiceAccountToken: false` keeps the
+    token out, the Service maps 80 to 8080, the NetworkPolicy allows only `role=gateway`, the PDB keeps 2 Pods
+    through drains, and the HPA works because the containers request CPU.
   manifests: |
     apiVersion: v1
     kind: ServiceAccount

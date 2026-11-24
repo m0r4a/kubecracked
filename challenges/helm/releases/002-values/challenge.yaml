@@ -29,6 +29,10 @@ files:
   my-values.yaml: |
     # override kc-web/values.yaml here
 solution:
+  notes: |
+    `-f my-values.yaml` merges the file over the chart's `values.yaml`, key by key, and keeps the file's values as
+    the release's user-supplied values. `helm get values shop` shows only those; `--all` shows the merged result the
+    templates saw. A values file in Git is easier to review than a long list of `--set` flags.
   script: |
     cat > my-values.yaml <<YAML
     replicaCount: 3

@@ -38,6 +38,10 @@ setup:
               image: nginx:1.27-alpine
   waitFor: [deployment/cache]
 solution:
+  notes: |
+    `kubectl rollout restart` sets the annotation `kubectl.kubernetes.io/restartedAt` in the Pod template. Any
+    template change starts a rollout, so the Pods are replaced following the Deployment's strategy, gradually and
+    respecting readiness. Deleting Pods by hand replaces them too, but all at once and without the rollout's safety.
   script: |
     kubectl rollout restart deployment/cache -n "$KC_NS"
 checks:

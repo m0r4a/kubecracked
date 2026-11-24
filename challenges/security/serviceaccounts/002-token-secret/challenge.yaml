@@ -23,6 +23,11 @@ docs:
     summary: Identities for workloads and how their tokens are issued
     explain: serviceaccounts
 solution:
+  notes: |
+    A Secret of type `kubernetes.io/service-account-token` with the annotation `kubernetes.io/service-account.name`
+    gets a token from the token controller. That token never expires and stays valid until the Secret is deleted,
+    which is why it's discouraged. `kubectl create token ci-bot` gives a short-lived token instead, bound to an
+    expiry and an audience.
   manifests: |
     apiVersion: v1
     kind: ServiceAccount

@@ -53,6 +53,10 @@ setup:
           image: busybox:1.37
           command: [sleep, "86400"]
 solution:
+  notes: |
+    `kubectl expose` copies the Deployment's Pod selector into a new Service, so the Service always matches its
+    Pods. `--port` is what clients use, `--target-port` what the container listens on. Check the result with
+    `kubectl get endpointslices -l kubernetes.io/service-name=api`.
   script: |
     kubectl expose deployment api -n "$KC_NS" --port=8080 --target-port=80
 checks:

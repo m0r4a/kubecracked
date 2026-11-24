@@ -47,6 +47,11 @@ setup:
       sleep 2
     done
 solution:
+  notes: |
+    DaemonSets and StatefulSets store each version of their Pod template as a ControllerRevision with an increasing
+    `revision` number. `kubectl rollout history ds/collector --revision=2` reads them, and `kubectl rollout undo
+    --to-revision=N` copies one back. They are listed with `kubectl get controllerrevisions -l <the workload's
+    labels>`.
   script: |
     echo 2 > "$KC_WORKSPACE/answer.txt"
 checks:

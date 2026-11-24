@@ -53,6 +53,10 @@ setup:
                 requests: {memory: 256Mi}
                 limits: {memory: 512Mi}
 solution:
+  notes: |
+    `memory-cap` sets `max: 128Mi` for containers, and the Deployment asked for a 512Mi limit, so admission rejected
+    every Pod; the error shows up in the ReplicaSet's events (`kubectl describe rs`), not on any Pod. Bringing the
+    limit to 128Mi or less (and the request at or below the limit) fixes it, and the Deployment rolls out new Pods.
   script: |
     kubectl set resources deployment cache -n "$KC_NS" --requests=memory=64Mi --limits=memory=128Mi
 checks:

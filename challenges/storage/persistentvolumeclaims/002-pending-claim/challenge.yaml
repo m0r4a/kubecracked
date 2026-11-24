@@ -50,6 +50,11 @@ setup:
           persistentVolumeClaim:
             claimName: reports-data
 solution:
+  notes: |
+    The claim asked for StorageClass `fast-ssd-premium`, which doesn't exist, so nothing could provision or bind it
+    (`kubectl describe pvc` says so). A PVC's `storageClassName` can't be changed after creation, so the claim has
+    to be deleted and recreated, and the Pod with it because it uses the claim. Leaving out the class uses the
+    cluster's default.
   script: |
     kubectl delete pod reports -n "$KC_NS" --wait=true
     kubectl delete pvc reports-data -n "$KC_NS" --wait=true

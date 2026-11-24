@@ -40,6 +40,10 @@ setup:
       containers:
         - {name: web, image: nginx:1.27-alpine}
 solution:
+  notes: |
+    With LB IPAM, Cilium gives a `type: LoadBalancer` Service an address from every pool whose `serviceSelector`
+    matches it, and writes it to `status.loadBalancer.ingress`. Without a matching pool the Service stays
+    `<pending>` on bare metal. Assigning the IP doesn't make it reachable: BGP or L2 announcements do that.
   manifests: |
     apiVersion: cilium.io/v2
     kind: CiliumLoadBalancerIPPool

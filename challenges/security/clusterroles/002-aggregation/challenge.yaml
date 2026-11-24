@@ -45,6 +45,11 @@ setup:
       - {kind: ServiceAccount, name: monitor}
     roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kc-monitoring}
 solution:
+  notes: |
+    A ClusterRole with an `aggregationRule` gets its `rules` filled in by a controller, from every ClusterRole
+    matching the selector; whatever you write there yourself is overwritten. Adding a labelled ClusterRole extends
+    every role that aggregates it, which is how CRDs add their resources to the built-in `view`, `edit` and `admin`.
+    `monitor` gets the permissions through its existing binding the moment the rules appear.
   manifests: |
     apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRole

@@ -45,6 +45,10 @@ setup:
               image: nginx:1.27-alpine
   waitFor: [deployment/catalog]
 solution:
+  notes: |
+    While a Deployment is paused, changes to its template are recorded but not rolled out. `rollout pause`, several
+    `kubectl set` commands, then `rollout resume` produce one new ReplicaSet with every change. The same is true of
+    a single `kubectl apply` or `kubectl edit` that changes everything at once.
   script: |
     kubectl rollout pause deployment/catalog -n "$KC_NS"
     kubectl set image deployment/catalog -n "$KC_NS" web=nginx:1.28-alpine

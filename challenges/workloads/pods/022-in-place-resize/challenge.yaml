@@ -48,6 +48,11 @@ setup:
     uid=$(kubectl get pod elastic -n "$KC_NS" -o jsonpath='{.metadata.uid}')
     kubectl create configmap original -n "$KC_NS" --from-literal=uid="$uid"
 solution:
+  notes: |
+    Since 1.33 a running Pod's CPU and memory can change through the `resize` subresource (`kubectl patch
+    --subresource resize`). The kubelet applies it to the container's cgroup and reports the result in
+    `status.containerStatuses[].resources`, while `resizePolicy` decides per resource whether a restart is needed
+    (CPU defaults to no restart). If the node can't fit the new request, the resize stays pending.
   script: |
     kubectl patch pod elastic -n "$KC_NS" --subresource resize --patch \
       '{"spec":{"containers":[{"name":"app","resources":{"requests":{"cpu":"200m"},"limits":{"cpu":"400m"}}}]}}'

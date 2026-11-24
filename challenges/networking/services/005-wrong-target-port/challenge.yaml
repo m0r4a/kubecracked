@@ -62,6 +62,11 @@ setup:
           image: busybox:1.37
           command: [sleep, "86400"]
 solution:
+  notes: |
+    The Service sent traffic to `targetPort: 8080`, but nginx listens on 80, so every connection was refused even
+    though the endpoints were Ready (readiness says nothing about the port the Service uses). `targetPort` must be
+    the container's port; `port` is only what clients dial. Naming the container port and using the name as
+    `targetPort` avoids this kind of mismatch.
   script: |
     kubectl patch svc billing -n "$KC_NS" --type=json -p='[{"op":"replace","path":"/spec/ports/0/targetPort","value":80}]'
 checks:

@@ -26,6 +26,10 @@ docs:
     summary: What a Pod is, how its containers share network and storage, and its lifecycle
     explain: pods.spec
 solution:
+  notes: |
+    `kubectl run` creates a single Pod. Everything after `--` becomes the container's arguments (with `--command`,
+    the command itself), and `--labels` sets labels. `--dry-run=client -o yaml` prints the manifest without creating
+    anything, the quickest way to start a YAML file you then edit.
   script: |
     kubectl run probe -n "$KC_NS" --image=busybox:1.37 --labels=tier=debug -- sleep 3600
 checks:

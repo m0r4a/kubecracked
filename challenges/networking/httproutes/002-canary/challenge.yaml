@@ -130,6 +130,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/api-v1, deployment/api-v2, pod/client]
 solution:
+  notes: |
+    Weights in `backendRefs` are relative: 90 and 10 send about 90% and 10% of requests, decided per request.
+    Shifting a canary is then a one-line change, unlike a plain Service, whose split depends on how many Pods each
+    version runs. A weight of 0 keeps a backend listed but sends it nothing.
   manifests: |
     apiVersion: gateway.networking.k8s.io/v1
     kind: HTTPRoute

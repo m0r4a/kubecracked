@@ -74,6 +74,10 @@ setup:
           command: [sleep, "86400"]
   waitFor: [pod/web, pod/sick, pod/client]
 solution:
+  notes: |
+    A CiliumClusterwideNetworkPolicy has no namespace, so its `endpointSelector` matches Pods everywhere.
+    `ingressDeny` rules win over every allow, from any policy, so a quarantined Pod stays closed even if its
+    namespace allows traffic. `fromEntities: [all]` means every source, inside the cluster or not.
   manifests: |
     apiVersion: cilium.io/v2
     kind: CiliumClusterwideNetworkPolicy
