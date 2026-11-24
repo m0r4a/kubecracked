@@ -93,7 +93,8 @@ checks:
         [ "${2:-}" = dry ] && body="$body,\"deleteOptions\":{\"dryRun\":[\"All\"]}"
         kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body}" 2>&1
       }
-      p=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{.items[0].metadata.name}')
+      p=$(kubectl get pods -n "$KC_NS" -l app=web --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+      [ -n "$p" ] || { echo "no web Pod is running"; exit 1; }
       out=$(evict "$p" dry) || { echo "evicting $p fails: $out"; exit 1; }
   - name: web is still protected by a budget
     resource: poddisruptionbudgets
