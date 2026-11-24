@@ -6,6 +6,7 @@ resources: [nodes]
 type: troubleshoot
 difficulty: 7
 requires: [node-access]
+prereqs: [ops-005]
 description: |
   Right after you started this challenge, someone edited the control plane. Now every `kubectl` command fails
   with `connection refused`, and kc can't verify anything either.

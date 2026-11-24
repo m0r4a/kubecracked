@@ -6,6 +6,7 @@ resources: [referencegrants, gateways]
 type: troubleshoot
 difficulty: 5
 requires: [gateway-api]
+prereqs: [hr-001]
 description: |
   The platform team runs Gateway `shared-gw` (HTTP on port 80) in `kc-hr-005`. The billing team runs Service
   `billing` (port 80) in **their own namespace**, `kc-hr-005-billing`.

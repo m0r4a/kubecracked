@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: imperative
 difficulty: 3
+prereqs: [deploy-002]
 description: |
   Deployment `catalog` in `kc-deploy-010` runs `nginx:1.27-alpine`. You need to ship three changes:
 

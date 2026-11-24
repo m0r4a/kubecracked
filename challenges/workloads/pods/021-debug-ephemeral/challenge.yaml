@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: imperative
 difficulty: 4
+prereqs: [pods-001]
 description: |
   Pod `silent` in `kc-pods-021` runs a minimal image with **no shell and no tools**: `kubectl exec` has nothing
   to run in it.

@@ -6,6 +6,7 @@ resources: [gateways]
 type: build
 difficulty: 4
 requires: [gateway-api]
+prereqs: [hr-001]
 description: |
   `kc-hr-003` runs Services `api-v1` and `api-v2` (port 80) behind Gateway `api-gw` (HTTP on port 80).
   Testers want to try `api-v2` without affecting anyone else.

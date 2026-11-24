@@ -6,6 +6,7 @@ resources: [gateways, services]
 type: troubleshoot
 difficulty: 4
 requires: [gateway-api]
+prereqs: [hr-001]
 description: |
   In `kc-hr-010`, HTTPRoute `store` publishes two Services through Gateway `store-gw` for host
   **`store.kubecracked.local`**: `/inventory` should reach Service `inventory` and `/orders` Service `orders`.

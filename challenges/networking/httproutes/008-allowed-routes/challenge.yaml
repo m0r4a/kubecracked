@@ -6,6 +6,7 @@ resources: [gateways, namespaces]
 type: troubleshoot
 difficulty: 5
 requires: [gateway-api]
+prereqs: [hr-001]
 description: |
   The platform team runs Gateway `shared-gw` in `kc-hr-008`. Two teams publish through it from their own
   namespaces:

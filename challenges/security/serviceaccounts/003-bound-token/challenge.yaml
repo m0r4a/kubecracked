@@ -4,6 +4,7 @@ category: security
 resource: serviceaccounts
 type: build
 difficulty: 4
+prereqs: [sa-001]
 description: |
   A Pod needs to log in to an external secrets service that accepts Kubernetes tokens issued **for it**. It must
   not carry the usual API token.

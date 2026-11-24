@@ -6,6 +6,7 @@ resources: [pods, deployments, clusterroles]
 type: troubleshoot
 difficulty: 5
 requires: [node-access]
+prereqs: [ops-002]
 description: |
   Deployment `web` in `kc-ops-017` must run on the worker named in ConfigMap **`target`** (key `node`), but its
   Pods keep getting evicted. Someone already removed the node's taint by hand, and a few seconds later it was

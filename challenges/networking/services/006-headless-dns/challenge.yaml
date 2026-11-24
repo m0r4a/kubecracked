@@ -4,6 +4,7 @@ category: networking
 resource: services
 type: build
 difficulty: 3
+prereqs: [svc-002]
 description: |
   Deployment `peers` in `kc-svc-006` runs 3 Pods (`app=peers`).
 

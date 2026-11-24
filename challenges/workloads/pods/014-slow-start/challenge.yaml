@@ -5,6 +5,7 @@ resource: pods
 resources: [deployments]
 type: fix
 difficulty: 4
+prereqs: [pods-001]
 description: |
   Deployment `slowpoke` in `kc-pods-014` runs an app that needs about **40 seconds** to warm up before it
   serves HTTP on port 80. Its Pods restart over and over and never become available.

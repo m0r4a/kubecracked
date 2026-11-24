@@ -6,6 +6,7 @@ resources: [leases, validatingadmissionpolicies]
 type: troubleshoot
 difficulty: 6
 requires: [node-access]
+prereqs: [ops-002]
 description: |
   The worker named in ConfigMap **`target`** (key `node`) in `kc-ops-018` keeps flapping: every minute or so it
   shows up as unreachable and gets the `node.kubernetes.io/unreachable` taint, then recovers. Its kubelet is

@@ -5,6 +5,7 @@ resource: nodes
 type: troubleshoot
 difficulty: 5
 requires: [node-access]
+prereqs: [ops-002]
 description: |
   One worker went `NotReady` after someone edited "a network file" on it. The kubelet is running, but its log is
   full of connection errors.

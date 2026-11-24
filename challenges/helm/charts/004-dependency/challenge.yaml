@@ -6,6 +6,7 @@ resources: [releases]
 type: helm
 difficulty: 5
 requires: [helm]
+prereqs: [helm-007]
 description: |
   Your workspace has two charts: `./kc-shop`, the shop's own chart (it only ships a ConfigMap), and `./kc-web`,
   a web server chart. The shop should ship the web server **as a dependency**, not as a copy.

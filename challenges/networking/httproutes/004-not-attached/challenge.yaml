@@ -6,6 +6,7 @@ resources: [gateways]
 type: troubleshoot
 difficulty: 4
 requires: [gateway-api]
+prereqs: [hr-001]
 description: |
   In `kc-hr-004`, Gateway `web-gw` serves `*.kubecracked.local` and Service `docs` (port 80) is up. HTTPRoute
   `docs` should publish it at **`http://docs.kubecracked.local`**, but every request gets a **404**.

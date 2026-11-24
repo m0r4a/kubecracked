@@ -5,6 +5,7 @@ resource: networkpolicies
 resources: [namespaces]
 type: troubleshoot
 difficulty: 5
+prereqs: [netpol-001]
 description: |
   Service `db` in `kc-netpol-006` must only be reachable by **Prometheus in the monitoring namespace**. The
   NetworkPolicy `db-ingress` was meant to say exactly that, but a security review found that **other Pods** in

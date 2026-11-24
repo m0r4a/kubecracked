@@ -4,6 +4,7 @@ category: workloads
 resource: jobs
 type: build
 difficulty: 3
+prereqs: [job-001]
 description: |
   Create Job `report` in `kc-job-004` (`busybox:1.37`, `echo done`) that:
 

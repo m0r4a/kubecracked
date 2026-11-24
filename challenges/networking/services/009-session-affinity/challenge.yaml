@@ -4,6 +4,7 @@ category: networking
 resource: services
 type: build
 difficulty: 3
+prereqs: [svc-002]
 description: |
   Deployment `shop` in `kc-svc-009` runs 3 replicas that keep each user's cart **in memory** (each Pod answers
   with its own name). Users lose their cart when the Service sends them to another Pod.

@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: fix
 difficulty: 4
+prereqs: [deploy-002]
 description: |
   Deployment `orders` is running in `kc-deploy-012`. `solution.yaml` in your workspace holds its next version,
   which adds the label `track: stable` to the selector and the Pods. `kubectl apply` refuses it.

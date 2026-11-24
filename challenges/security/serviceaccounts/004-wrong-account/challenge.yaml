@@ -5,6 +5,7 @@ resource: serviceaccounts
 resources: [pods, roles, rolebindings]
 type: troubleshoot
 difficulty: 4
+prereqs: [sa-001]
 description: |
   Pod `pod-lister` in `kc-sa-004` asks the API for the Pods in its namespace every few seconds, and its log is
   full of `HTTP 403`. ServiceAccount `lister`, Role `pod-reader` and RoleBinding `lister-reads-pods` were set up

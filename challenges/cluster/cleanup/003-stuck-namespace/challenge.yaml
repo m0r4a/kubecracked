@@ -4,6 +4,7 @@ category: cluster
 resource: namespaces
 type: cleanup
 difficulty: 6
+prereqs: [ns-001]
 namespace: ""
 description: |
   Namespace **`kc-cleanup-003-stuck`** was deleted ages ago but is still `Terminating`.

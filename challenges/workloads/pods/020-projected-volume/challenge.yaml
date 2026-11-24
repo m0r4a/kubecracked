@@ -5,6 +5,7 @@ resource: pods
 resources: [configmaps, secrets, serviceaccounts]
 type: build
 difficulty: 4
+prereqs: [pods-001]
 description: |
   A **projected** volume combines several sources into one directory.
 

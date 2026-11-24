@@ -5,6 +5,7 @@ resource: nodes
 type: troubleshoot
 difficulty: 5
 requires: [node-access]
+prereqs: [ops-002]
 description: |
   Someone "cleaned up" the kubelet settings on one worker. Since then the node is `NotReady` and the kubelet
   restarts every second.

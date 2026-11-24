@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: troubleshoot
 difficulty: 4
+prereqs: [pods-001]
 description: |
   Pod `hungry` in `kc-pods-012` has been **Pending** forever.
 

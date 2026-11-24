@@ -6,6 +6,7 @@ resources: [gateways]
 type: build
 difficulty: 4
 requires: [gateway-api]
+prereqs: [hr-001]
 description: |
   In `kc-hr-009`, Service `reports` (port 80) sits behind Gateway `reports-gw` (HTTP on port 80). Its endpoint
   `/cgi-bin/report` takes 8 seconds to answer, and clients pile up waiting for it.

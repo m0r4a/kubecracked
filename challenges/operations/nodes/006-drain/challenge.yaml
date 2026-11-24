@@ -6,6 +6,7 @@ resources: [poddisruptionbudgets, deployments]
 type: imperative
 difficulty: 4
 requires: [node-access]
+prereqs: [ops-002]
 description: |
   The worker labeled `kubecracked.dev/maintenance=ops-007` needs a kernel update. Prepare it:
 

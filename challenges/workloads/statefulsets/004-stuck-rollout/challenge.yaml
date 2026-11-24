@@ -4,6 +4,7 @@ category: workloads
 resource: statefulsets
 type: rollback
 difficulty: 5
+prereqs: [sts-001]
 description: |
   StatefulSet `ledger` in `kc-sts-004` (3 replicas) was updated to a broken image. `ledger-2` is stuck in
   `ImagePullBackOff` and the rollout went nowhere.

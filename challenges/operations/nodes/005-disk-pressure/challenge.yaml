@@ -6,6 +6,7 @@ resources: [pods]
 type: troubleshoot
 difficulty: 5
 requires: [node-access]
+prereqs: [ops-002]
 description: |
   One worker reports `DiskPressure`, is tainted, and its Pods get evicted. Yet `df -h` on the node shows plenty of
   free space.

@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 5
+prereqs: [pods-001]
 description: |
   Create Pod `hardened` in `kc-pods-011` (`busybox:1.37`, command `sleep 3600`) that follows the *restricted* Pod Security Standard:
 

@@ -5,6 +5,7 @@ resource: ingresses
 type: build
 difficulty: 4
 requires: [ingress, cilium]
+prereqs: [ing-001]
 description: |
   Services `api` (port **8080**) and `static` (port **80**) run in `kc-ing-002`. Create Ingress `shop` with the
   IngressClass `cilium` for host `shop.kubecracked.local`:

@@ -4,6 +4,7 @@ category: workloads
 resource: jobs
 type: build
 difficulty: 4
+prereqs: [job-001]
 description: |
   You need to process **4 shards** of data, at most **2 at a time**, and each Pod must know which shard is
   its own.

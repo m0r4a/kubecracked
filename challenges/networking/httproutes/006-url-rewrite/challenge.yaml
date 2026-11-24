@@ -6,6 +6,7 @@ resources: [gateways]
 type: build
 difficulty: 4
 requires: [gateway-api]
+prereqs: [hr-001]
 description: |
   The `catalog` service in `kc-hr-006` moved its API from `/api/v1/...` to `/v2/...`, but old clients still call
   the old paths. Gateway `shop-gw` (HTTP on port 80) and Service `catalog` (port 80) are running.

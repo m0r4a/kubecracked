@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: build
 difficulty: 3
+prereqs: [deploy-002]
 description: |
   Create Deployment `careful` in `kc-deploy-006` (4 replicas, `nginx:1.27-alpine`, label `app=careful`) tuned for zero downtime:
 

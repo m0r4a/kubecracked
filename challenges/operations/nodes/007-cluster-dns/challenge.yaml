@@ -6,6 +6,7 @@ resources: [pods]
 type: troubleshoot
 difficulty: 6
 requires: [node-access]
+prereqs: [ops-002]
 description: |
   Pod `probe` in `kc-ops-010` can't resolve **any** name, not even `kubernetes.default`. Pods on other nodes
   resolve fine, and CoreDNS is healthy.

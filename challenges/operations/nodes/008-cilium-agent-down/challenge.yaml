@@ -6,6 +6,7 @@ resources: [pods, ciliumnodeconfigs, daemonsets]
 type: troubleshoot
 difficulty: 6
 requires: [node-access, cilium]
+prereqs: [ops-002]
 description: |
   New Pods on one worker never start: Pod `probe` in `kc-ops-015` is stuck in `ContainerCreating`, while the same
   Pod on any other node starts in seconds. Nobody changed the node itself.

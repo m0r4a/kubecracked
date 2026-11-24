@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: rollback
 difficulty: 3
+prereqs: [deploy-002]
 description: |
   Someone just rolled Deployment `payments` in `kc-deploy-004` to a broken image and the new Pods can't start.
 

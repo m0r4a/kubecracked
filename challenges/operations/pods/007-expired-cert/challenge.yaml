@@ -6,6 +6,7 @@ resources: [nodes, certificatesigningrequests]
 type: troubleshoot
 difficulty: 7
 requires: [node-access]
+prereqs: [ops-013]
 description: |
   Nobody renewed the cluster's certificates in time. Every `kubectl` command now fails with:
 

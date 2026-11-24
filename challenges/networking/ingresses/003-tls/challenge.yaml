@@ -6,6 +6,7 @@ resources: [secrets]
 type: build
 difficulty: 4
 requires: [ingress, cilium]
+prereqs: [ing-001]
 description: |
   In `kc-ing-003`, a TLS Secret `secure-tls` (for `secure.kubecracked.local`) and a Service `web` (port 80)
   already exist.

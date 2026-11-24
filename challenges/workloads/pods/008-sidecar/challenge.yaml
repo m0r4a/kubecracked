@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 4
+prereqs: [pods-001]
 description: |
   Create Pod `logger` in `kc-pods-008` with two containers that share an `emptyDir` volume named `logs`, mounted at `/data` in both:
 

@@ -4,6 +4,7 @@ category: config
 resource: configmaps
 type: troubleshoot
 difficulty: 3
+prereqs: [cm-001]
 description: |
   Pod `api` in `kc-cm-005` is stuck and never starts its container.
 

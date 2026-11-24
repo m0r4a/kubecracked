@@ -4,6 +4,7 @@ category: networking
 resource: services
 type: troubleshoot
 difficulty: 3
+prereqs: [svc-002]
 description: |
   In `kc-svc-004`, `client` can't reach `http://orders`: the connection just hangs.
   The Deployment `orders` is healthy.

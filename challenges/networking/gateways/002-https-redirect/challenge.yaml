@@ -6,6 +6,7 @@ resources: [httproutes, secrets]
 type: build
 difficulty: 5
 requires: [gateway-api]
+prereqs: [gw-001]
 description: |
   In `kc-gw-002`, Service `shop` (port 80) and the TLS Secret `shop-tls` for `shop.kubecracked.local` exist.
   Serve the shop **only over HTTPS**:

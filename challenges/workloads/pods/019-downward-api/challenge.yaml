@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 3
+prereqs: [pods-001]
 description: |
   The **downward API** exposes a Pod's own metadata to its containers, without talking to the API server.
 

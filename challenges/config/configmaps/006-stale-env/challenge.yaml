@@ -5,6 +5,7 @@ resource: configmaps
 resources: [deployments]
 type: troubleshoot
 difficulty: 3
+prereqs: [cm-001]
 description: |
   Deployment `greeter` in `kc-cm-006` reads its greeting from ConfigMap `greeting` (key `MESSAGE`).
   Someone updated the ConfigMap to `hola` a while ago, but every Pod still says `hello`.
