@@ -1,0 +1,94 @@
+id: cj-006
+title: Runs pile up on each other
+category: workloads
+resource: cronjobs
+resources: [jobs]
+type: troubleshoot
+difficulty: 4
+prereqs: [cj-003]
+description: |
+  CronJob `report` in `kc-cj-006` starts every minute, but each run takes several minutes, so runs keep piling
+  up: `kubectl get jobs` shows several `report` Jobs active at once, all writing the same report.
+
+  Fix it:
+
+  - A new run must **never start while another one is still running**, and a run that's in progress must
+    **not be killed** to make room for the next one.
+  - Right now, at most **one** `report` Job may be active (Jobs carry the label `app=report`).
+  - Keep the schedule and the Job's work as they are.
+hints:
+  - "`kubectl explain cronjob.spec.concurrencyPolicy` lists three values. One of them kills the running Job."
+  - "`concurrencyPolicy: Forbid` skips a run while one is active, but it doesn't touch the Jobs that already overlap: delete the extra ones (`kubectl delete job`)."
+docs:
+  - title: "CronJob: concurrency policy"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#concurrency-policy
+    summary: Allow, Forbid and Replace, and what each does when a run is still going
+    explain: cronjobs.spec.concurrencyPolicy
+  - title: Running automated tasks with a CronJob
+    url: https://kubernetes.io/docs/tasks/job/automated-tasks-with-cron-jobs/
+    summary: Create and inspect CronJobs and the Jobs they start
+setup:
+  manifests: |
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: report
+    spec:
+      schedule: "* * * * *"
+      concurrencyPolicy: Allow
+      jobTemplate:
+        metadata:
+          labels: {app: report}
+        spec:
+          template:
+            metadata:
+              labels: {app: report}
+            spec:
+              restartPolicy: Never
+              containers:
+                - name: report
+                  image: busybox:1.37
+                  command: [sh, -c, "echo building report; sleep 300; echo done"]
+  script: |
+    # Three overlapping runs, as if the CronJob had been running for a few minutes.
+    for i in 1 2 3; do
+      kubectl create job "report-manual-$i" --from=cronjob/report -n "$KC_NS"
+    done
+solution:
+  notes: |
+    With `concurrencyPolicy: Allow` (the default) the controller starts a run on schedule whatever else is still
+    going. `Forbid` skips the run while a Job of this CronJob is active (it's counted as missed), and `Replace`
+    deletes the running Job and starts a new one, which would kill a report halfway.
+
+    The policy only affects future runs, so the Jobs that already overlap must be deleted by hand. If runs
+    regularly take longer than the interval, the schedule is also worth revisiting.
+  script: |
+    kubectl patch cronjob report -n "$KC_NS" -p '{"spec":{"concurrencyPolicy":"Forbid"}}'
+    # Keep the oldest active Job, delete the rest.
+    jobs=$(kubectl get jobs -n "$KC_NS" -l app=report --sort-by=.metadata.creationTimestamp \
+      -o jsonpath='{range .items[?(@.status.active)]}{.metadata.name}{"\n"}{end}')
+    extra=$(echo "$jobs" | tail -n +2)
+    [ -z "$extra" ] || kubectl delete job $extra -n "$KC_NS"
+checks:
+  - name: overlapping runs are skipped, not killed
+    resource: cronjobs
+    objName: report
+    assert:
+      - path: .spec.concurrencyPolicy
+        equals: Forbid
+        message: report still lets a run start while another is active (or kills the running one)
+  - name: the schedule and the work are unchanged
+    resource: cronjobs
+    objName: report
+    assert:
+      - path: .spec.schedule
+        equals: "* * * * *"
+      - path: .spec.jobTemplate.spec.template.spec.containers[0].command
+        matches: sleep 300
+        message: the report Job's command was changed
+  - name: at most one report Job is active
+    type: script
+    timeout: 30s
+    run: |
+      n=$(kubectl get jobs -n "$KC_NS" -l app=report -o jsonpath='{range .items[?(@.status.active)]}{.metadata.name}{"\n"}{end}' | grep -c . || true)
+      [ "$n" -le 1 ] || { echo "$n report Jobs are active at once"; exit 1; }

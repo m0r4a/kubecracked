@@ -1,0 +1,173 @@
+id: deploy-018
+title: Every deploy drops requests
+category: workloads
+resource: deployments
+resources: [services, pods]
+type: troubleshoot
+difficulty: 6
+prereqs: [deploy-006, pods-007]
+description: |
+  Deployment `web` in `kc-deploy-018` sits behind Service `web` (port 80). Every time it's rolled out, clients
+  see a burst of failed requests: connections refused and timeouts for several seconds. The app needs about
+  4 seconds after its container starts before it listens on port 80 (that's the `sleep 4` in its command).
+
+  Make rollouts of `web` **zero downtime**:
+
+  - while `kubectl rollout restart deployment/web` runs, **no request** from Pod `client` to
+    `http://web.kc-deploy-018.svc.cluster.local` may fail;
+  - the rollout must finish within 20 seconds;
+  - keep 2 replicas, the `nginx:1.27-alpine` image and the container's command (the slow start stays).
+
+  `kc verify` runs that rollout itself while `client` sends a request every 0.2s.
+hints:
+  - "There are three separate gaps: a new Pod gets traffic before nginx listens, old Pods go away before their replacements serve, and a terminating Pod stops serving before it's removed from the Service."
+  - "A `readinessProbe` (httpGet on port 80, `periodSeconds: 1`) closes the first. The rollout strategy (`maxUnavailable`, `maxSurge`) closes the second."
+  - "For the last one, a `preStop` hook that sleeps a few seconds keeps nginx serving while the endpoint is removed everywhere."
+docs:
+  - title: "Deployments: rolling update"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment
+    summary: maxUnavailable and maxSurge, and how they pace a rollout
+    explain: deployments.spec.strategy.rollingUpdate
+  - title: Configure liveness, readiness and startup probes
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+    summary: Keep a Pod out of Service endpoints until it can serve
+    explain: pods.spec.containers.readinessProbe
+  - title: "Pod lifecycle: termination of Pods"
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination
+    summary: The order of preStop, SIGTERM and endpoint removal when a Pod is deleted
+    explain: pods.spec.containers.lifecycle.preStop
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      strategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxUnavailable: 1
+          maxSurge: 0
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+              command: [sh, -c, "sleep 4; exec nginx -g 'daemon off;'"]
+              ports:
+                - containerPort: 80
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, pod/client]
+solution:
+  notes: |
+    Three things dropped requests, and each needs its own fix:
+
+    1. **No readiness probe**: a Pod counts as Ready as soon as its container starts, so the Service sends
+       traffic to it during the 4 seconds nginx isn't listening yet. A readiness probe on port 80 keeps it out
+       of the endpoints until it answers.
+    2. **`maxUnavailable: 1, maxSurge: 0`**: the rollout deletes an old Pod before its replacement exists,
+       leaving one Pod (or none, while the new one isn't ready) for all the traffic. `maxUnavailable: 0` with
+       `maxSurge: 1` adds a ready Pod first and only then removes an old one.
+    3. **No preStop**: when a Pod is deleted, the kubelet sends SIGTERM while the endpoint removal is still
+       spreading to every node's load balancer. nginx exits at once and the last connections sent to it fail.
+       A `preStop` sleep keeps it serving for a few seconds, then SIGTERM arrives. The sleep must stay below
+       `terminationGracePeriodSeconds` (30 by default).
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      strategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxUnavailable: 0
+          maxSurge: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+              command: [sh, -c, "sleep 4; exec nginx -g 'daemon off;'"]
+              ports:
+                - containerPort: 80
+              readinessProbe:
+                httpGet: {path: /, port: 80}
+                periodSeconds: 1
+              lifecycle:
+                preStop:
+                  exec:
+                    command: [sleep, "5"]
+    YAML
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+checks:
+  - name: web has 2 available replicas
+    resource: deployments
+    objName: web
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.updatedReplicas
+        equals: 2
+  - name: the app is unchanged
+    resource: deployments
+    objName: web
+    assert:
+      - path: .spec.replicas
+        equals: 2
+      - path: '.spec.template.spec.containers[0].image'
+        equals: nginx:1.27-alpine
+      - path: '.spec.template.spec.containers[0].command'
+        matches: 'sleep 4'
+        message: the container's command no longer has the slow start
+  - name: no request fails during a rollout
+    type: script
+    run: |
+      url="http://web.$KC_NS.svc.cluster.local"
+      out="$KC_WORKSPACE/.rollout-traffic"
+      # 22s of requests, every 0.2s, while the rollout runs.
+      kubectl exec client -n "$KC_NS" -- sh -c "end=\$((\$(date +%s) + 22)); ok=0; bad=0
+        while [ \$(date +%s) -lt \$end ]; do
+          if wget -qO- -T 1 $url > /dev/null 2>&1; then ok=\$((ok + 1)); else bad=\$((bad + 1)); fi
+          sleep 0.2
+        done
+        echo \$ok \$bad" > "$out" 2>&1 &
+      sleep 1
+      kubectl rollout restart deployment/web -n "$KC_NS" > /dev/null
+      finished=yes
+      kubectl rollout status deployment/web -n "$KC_NS" --timeout=19s > /dev/null 2>&1 || finished=no
+      wait
+      ok=$(awk '{print $1}' "$out"); bad=$(awk '{print $2}' "$out")
+      [ -n "$ok" ] || { echo "couldn't send requests from client: $(cat "$out")"; exit 1; }
+      [ "$finished" = yes ] || { echo "the rollout didn't finish within 20 seconds"; exit 1; }
+      [ "$bad" -eq 0 ] || { echo "$bad of $((ok + bad)) requests failed during the rollout"; exit 1; }

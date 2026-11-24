@@ -1,0 +1,115 @@
+id: ds-006
+title: Never leave a node without its agent
+category: workloads
+resource: daemonsets
+resources: [nodes]
+type: build
+difficulty: 5
+prereqs: [ds-004]
+description: |
+  DaemonSet `agent` in `kc-ds-006` runs one Pod per worker node. It's a node security agent, so a node must
+  **never** be without a **Ready** `agent` Pod, not even for a second while the DaemonSet is updated. Today
+  every update leaves each node uncovered for several seconds: the old Pod is deleted first, and the new one
+  needs a few seconds before it's Ready.
+
+  Change the DaemonSet's update strategy so that during `kubectl rollout restart daemonset/agent`:
+
+  - every node that runs an `agent` Pod keeps at least one Ready `agent` Pod the whole time;
+  - the rollout finishes within 20 seconds.
+
+  Keep the image, the readiness probe and the Pod template's labels. `kc verify` runs that rollout itself and
+  watches every node while it runs.
+hints:
+  - "`kubectl explain daemonset.spec.updateStrategy.rollingUpdate` has the same two knobs as a Deployment's strategy."
+  - "`maxSurge: 1` with `maxUnavailable: 0` starts the new Pod on a node next to the old one, and deletes the old one only once the new one is Ready."
+docs:
+  - title: Perform a rolling update on a DaemonSet
+    url: https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/
+    summary: maxUnavailable, maxSurge and how a DaemonSet rollout proceeds node by node
+    explain: daemonsets.spec.updateStrategy.rollingUpdate.maxSurge
+  - title: DaemonSet
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+    summary: How DaemonSet Pods are placed and updated
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: agent
+    spec:
+      selector:
+        matchLabels: {app: agent}
+      updateStrategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxUnavailable: 1
+      template:
+        metadata:
+          labels: {app: agent}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: agent
+              image: busybox:1.37
+              command: [sh, -c, "touch /tmp/ready; sleep 86400"]
+              readinessProbe:
+                exec:
+                  command: [cat, /tmp/ready]
+                initialDelaySeconds: 3
+                periodSeconds: 1
+  waitFor: [daemonset/agent]
+solution:
+  notes: |
+    By default a DaemonSet rollout deletes the old Pod on a node and then creates the new one
+    (`maxUnavailable: 1`, `maxSurge: 0`), so the node has no agent until the new Pod is Ready. With
+    `maxSurge: 1` and `maxUnavailable: 0` the controller creates the new Pod first, waits until it's Ready, and
+    only then deletes the old one. Both Pods run side by side for a moment.
+
+    Surge doesn't work for Pods that need a resource only one of them can hold, such as a `hostPort`: the new Pod
+    could never start next to the old one. Agents like that need `maxUnavailable` instead.
+  script: |
+    kubectl patch daemonset agent -n "$KC_NS" --type merge \
+      -p '{"spec":{"updateStrategy":{"rollingUpdate":{"maxSurge":1,"maxUnavailable":0}}}}'
+    kubectl rollout status daemonset/agent -n "$KC_NS" --timeout=120s
+checks:
+  - name: every agent Pod is ready and up to date
+    type: script
+    timeout: 120s
+    run: |
+      kubectl rollout status daemonset/agent -n "$KC_NS" --watch=false 2>&1 | grep -q 'successfully rolled out' \
+        || { echo "agent is still rolling out or has Pods that aren't Ready"; exit 1; }
+  - name: the agent is unchanged
+    resource: daemonsets
+    objName: agent
+    assert:
+      - path: '.spec.template.spec.containers[0].image'
+        equals: busybox:1.37
+      - path: '.spec.template.spec.containers[0].readinessProbe.initialDelaySeconds'
+        equals: 3
+        message: the readiness probe was changed
+      - path: .spec.template.metadata.labels.app
+        equals: agent
+  - name: no node is left without a Ready agent during a rollout
+    type: script
+    run: |
+      ready_nodes() {
+        kubectl get pods -n "$KC_NS" -l app=agent \
+          -o jsonpath='{range .items[*]}{.spec.nodeName} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' \
+          | awk '$2 == "True" {print $1}' | sort -u
+      }
+      nodes=$(ready_nodes)
+      [ -n "$nodes" ] || { echo "no agent Pod is Ready"; exit 1; }
+      kubectl rollout restart daemonset/agent -n "$KC_NS" > /dev/null
+      end=$(( $(date +%s) + 20 ))
+      while [ "$(date +%s)" -lt "$end" ]; do
+        now=$(ready_nodes)
+        for n in $nodes; do
+          echo "$now" | grep -qx "$n" || { echo "node $n had no Ready agent Pod during the rollout"; exit 1; }
+        done
+        if kubectl rollout status daemonset/agent -n "$KC_NS" --watch=false 2>/dev/null | grep -q 'successfully rolled out'; then
+          exit 0
+        fi
+        sleep 0.3
+      done
+      echo "the rollout didn't finish within 20 seconds"
+      exit 1
