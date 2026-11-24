@@ -1,0 +1,101 @@
+id: hpa-007
+title: The sidecar has no requests
+category: autoscaling
+resource: horizontalpodautoscalers
+resources:
+- deployments
+type: troubleshoot
+difficulty: 5
+tags:
+- cka
+- ckad
+requires:
+- metrics
+description: |
+  HPA `app` in `kc-hpa-007` never scales Deployment `app`: its target shows `<unknown>`. The `web` container requests
+  CPU, and metrics-server works.
+
+  Make the HPA work, keeping its target (50% CPU) and keeping the `log-shipper` sidecar.
+hints:
+- '`kubectl describe hpa app`: the conditions say which container is the problem.'
+- CPU utilization is computed against requests, and every container of the Pod needs one.
+docs:
+- title: Horizontal Pod Autoscaling
+  url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+  summary: How the HPA computes replicas from metrics, and its behavior settings
+  explain: horizontalpodautoscalers.spec.behavior
+- title: Resource management for Pods
+  url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+  summary: Requests, and why the HPA needs them
+  explain: pods.spec.containers.resources.requests
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: app
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: app}
+      template:
+        metadata:
+          labels: {app: app}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 100m}
+            - name: log-shipper
+              image: busybox:1.37
+              command: [sleep, "86400"]
+    ---
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: app
+    spec:
+      scaleTargetRef:
+        apiVersion: apps/v1
+        kind: Deployment
+        name: app
+      minReplicas: 1
+      maxReplicas: 3
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target: {type: Utilization, averageUtilization: 50}
+  waitFor:
+  - deployment/app
+solution:
+  notes: |
+    The HPA's CPU utilization is the Pod's usage divided by the sum of its containers' requests, so one container
+    without a CPU request makes it undefined: `ScalingActive` is `False` with `missing request for cpu in container
+    log-shipper`. A small request on the sidecar fixes it. (A `ContainerResource` metric can target one container, but
+    still needs its request.)
+  script: |
+    kubectl patch deployment app -n "$KC_NS" --type json -p '[{"op":"add","path":"/spec/template/spec/containers/1/resources","value":{"requests":{"cpu":"10m"}}}]'
+    kubectl rollout status deployment/app -n "$KC_NS" --timeout=120s
+checks:
+- name: the HPA reads the metrics
+  resource: horizontalpodautoscalers.v2.autoscaling
+  objName: app
+  timeout: 180s
+  assert:
+  - path: .status.conditions[?(@.type=="ScalingActive")].status
+    equals: 'True'
+- name: the HPA still targets 50% CPU
+  resource: horizontalpodautoscalers.v2.autoscaling
+  objName: app
+  assert:
+  - path: .spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization
+    equals: 50
+- name: the log-shipper sidecar is still there
+  resource: deployments
+  objName: app
+  assert:
+  - path: .spec.template.spec.containers[*].name
+    contains: log-shipper

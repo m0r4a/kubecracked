@@ -1,0 +1,110 @@
+id: crole-005
+title: Teach the view role something new
+category: security
+resource: clusterroles
+resources:
+- rolebindings
+type: rbac
+difficulty: 6
+tags:
+- cka
+- cks
+prereqs:
+- crole-001
+description: |
+  ServiceAccount `auditor` in `kc-crole-005` has the built-in ClusterRole `view` there (RoleBinding `auditor-view`).
+  The auditors now also need to **get and list Leases** (`coordination.k8s.io`), in every namespace where they have
+  `view`, and nothing more on them.
+
+  Don't edit ClusterRole `view` (it's managed by Kubernetes and your changes would be overwritten) and don't touch the
+  bindings. Name any cluster-scoped object you create `kc-crole-005-<something>`.
+hints:
+- '`kubectl get clusterrole view -o yaml`: its rules come from somewhere else. Look at `aggregationRule`.'
+- 'A ClusterRole with the label `rbac.authorization.k8s.io/aggregate-to-view: "true"` adds its rules to `view`.'
+docs:
+- title: 'RBAC: aggregated ClusterRoles'
+  url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#aggregated-clusterroles
+  summary: How view, edit and admin are built from labelled ClusterRoles
+  explain: clusterroles.aggregationRule
+- title: Using RBAC authorization
+  url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+  summary: Roles, ClusterRoles, bindings, subresources and aggregation
+  explain: roles.rules
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: auditor
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: auditor-view
+    subjects:
+      - kind: ServiceAccount
+        name: auditor
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: view
+solution:
+  notes: |
+    `view`, `edit` and `admin` are aggregated ClusterRoles: a controller fills their rules from every ClusterRole carrying
+    the matching `aggregate-to-*` label. Adding a small labelled ClusterRole extends `view` everywhere it's bound, and
+    survives upgrades, unlike editing `view` itself. `view` is also aggregated into `edit` and `admin`, so they get the
+    rule too.
+  script: |
+    kubectl apply -f - <<'YAML'
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: kc-crole-005-leases
+      labels:
+        rbac.authorization.k8s.io/aggregate-to-view: "true"
+    rules:
+      - apiGroups: [coordination.k8s.io]
+        resources: [leases]
+        verbs: [get, list]
+    YAML
+checks:
+- name: auditor can list leases
+  type: can-i
+  as: system:serviceaccount:kc-crole-005:auditor
+  verb: list
+  resource: leases
+  expect: true
+  group: coordination.k8s.io
+  timeout: 30s
+- name: auditor can get leases
+  type: can-i
+  as: system:serviceaccount:kc-crole-005:auditor
+  verb: get
+  resource: leases
+  expect: true
+  group: coordination.k8s.io
+- name: auditor cannot delete leases
+  type: can-i
+  as: system:serviceaccount:kc-crole-005:auditor
+  verb: delete
+  resource: leases
+  expect: false
+  group: coordination.k8s.io
+- name: auditor cannot list leases
+  type: can-i
+  as: system:serviceaccount:kc-crole-005:auditor
+  verb: list
+  resource: leases
+  expect: false
+  group: coordination.k8s.io
+  namespace: kube-system
+- name: auditor-view still binds view
+  resource: rolebindings
+  objName: auditor-view
+  assert:
+  - path: .roleRef.name
+    equals: view
+cleanup:
+  resources:
+  - resource: clusterroles
+    name: kc-crole-005-leases

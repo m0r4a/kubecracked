@@ -1,0 +1,98 @@
+id: sa-006
+title: No token unless asked
+category: security
+resource: serviceaccounts
+resources:
+- pods
+type: build
+difficulty: 4
+tags:
+- cka
+- cks
+prereqs:
+- sa-001
+description: |
+  In `kc-sa-006`, create ServiceAccount `app` whose Pods get **no** API token by default, and two Pods using it, both
+  `busybox:1.37` running `sleep 86400`:
+
+  - `plain`: no token mounted;
+  - `api-client`: it talks to the API, so it **does** get the token, while the ServiceAccount keeps its default.
+hints:
+- '`automountServiceAccountToken` exists on the ServiceAccount and on the Pod.'
+- 'The Pod''s setting wins over the ServiceAccount''s: set it to `true` on `api-client` only.'
+docs:
+- title: 'Configure Service Accounts for Pods: opt out of automounting'
+  url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#opt-out-of-api-credential-automounting
+  summary: automountServiceAccountToken on the ServiceAccount and on the Pod
+  explain: serviceaccounts.automountServiceAccountToken
+solution:
+  notes: |
+    `automountServiceAccountToken: false` on the ServiceAccount makes "no token" the default for its Pods, and a Pod can
+    opt back in with `true` (the Pod's setting wins). Most workloads never call the API: not mounting a token removes
+    something an attacker could use.
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: app
+    automountServiceAccountToken: false
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: plain
+    spec:
+      serviceAccountName: app
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: api-client
+    spec:
+      serviceAccountName: app
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+checks:
+- name: app doesn't mount tokens by default
+  resource: serviceaccounts
+  objName: app
+  assert:
+  - path: .automountServiceAccountToken
+    equals: false
+- name: plain has no token
+  type: exec
+  pod: plain
+  timeout: 60s
+  command:
+  - sh
+  - -c
+  - test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+- name: api-client has the token
+  type: exec
+  pod: api-client
+  timeout: 60s
+  command:
+  - sh
+  - -c
+  - test -s /var/run/secrets/kubernetes.io/serviceaccount/token
+- name: plain uses ServiceAccount app
+  resource: pods
+  objName: plain
+  assert:
+  - path: .spec.serviceAccountName
+    equals: app
+- name: api-client uses ServiceAccount app
+  resource: pods
+  objName: api-client
+  assert:
+  - path: .spec.serviceAccountName
+    equals: app

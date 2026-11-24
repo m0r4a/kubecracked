@@ -1,0 +1,111 @@
+id: hpa-006
+title: Scale up fast, down slowly
+category: autoscaling
+resource: horizontalpodautoscalers
+type: build
+difficulty: 5
+tags:
+- cka
+- ckad
+requires:
+- metrics
+description: |
+  Deployment `web` in `kc-hpa-006` gets bursty traffic, and its HPA used to drop Pods the moment a burst ended, only to
+  add them back seconds later.
+
+  Create HorizontalPodAutoscaler `web` (autoscaling/v2) for Deployment `web`:
+
+  - target **60%** average CPU utilization, between **2** and **6** replicas;
+  - when scaling **down**, wait until the load has been lower for **300 seconds**, and then remove at most **1 Pod
+    every 60 seconds**.
+
+  It must be working: able to read the CPU metrics.
+hints:
+- autoscaling/v2 has `spec.behavior.scaleDown`, with a stabilization window and policies.
+- '`stabilizationWindowSeconds: 300` and a policy `{type: Pods, value: 1, periodSeconds: 60}`.'
+docs:
+- title: Horizontal Pod Autoscaling
+  url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+  summary: How the HPA computes replicas from metrics, and its behavior settings
+  explain: horizontalpodautoscalers.spec.behavior
+- title: 'HPA: configurable scaling behavior'
+  url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#configurable-scaling-behavior
+  summary: Stabilization windows and scaling policies
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 50m}
+  waitFor:
+  - deployment/web
+solution:
+  notes: |
+    `behavior.scaleDown.stabilizationWindowSeconds` makes the HPA use the highest recommendation of the last 300 seconds
+    before scaling down, so short dips don't remove Pods; a `Pods` policy caps how many go per period. Scale-up keeps its
+    fast defaults. It's the usual fix for flapping.
+  manifests: |
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: web
+    spec:
+      scaleTargetRef:
+        apiVersion: apps/v1
+        kind: Deployment
+        name: web
+      minReplicas: 2
+      maxReplicas: 6
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target: {type: Utilization, averageUtilization: 60}
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300
+          policies:
+            - {type: Pods, value: 1, periodSeconds: 60}
+checks:
+- name: web targets 60% CPU, 2 to 6 replicas
+  resource: horizontalpodautoscalers.v2.autoscaling
+  objName: web
+  assert:
+  - path: .spec.scaleTargetRef.name
+    equals: web
+  - path: .spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization
+    equals: 60
+  - path: .spec.minReplicas
+    equals: 2
+  - path: .spec.maxReplicas
+    equals: 6
+- name: scale-down waits 300s and removes 1 Pod per 60s
+  resource: horizontalpodautoscalers.v2.autoscaling
+  objName: web
+  assert:
+  - path: .spec.behavior.scaleDown.stabilizationWindowSeconds
+    equals: 300
+  - path: .spec.behavior.scaleDown.policies[?(@.type=="Pods")].value
+    equals: 1
+  - path: .spec.behavior.scaleDown.policies[?(@.type=="Pods")].periodSeconds
+    equals: 60
+- name: the HPA reads the metrics
+  resource: horizontalpodautoscalers.v2.autoscaling
+  objName: web
+  timeout: 150s
+  assert:
+  - path: .status.conditions[?(@.type=="ScalingActive")].status
+    equals: 'True'

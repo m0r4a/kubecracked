@@ -1,0 +1,99 @@
+id: role-009
+title: Logs yes, exec no
+category: security
+resource: roles
+resources:
+- rolebindings
+- serviceaccounts
+type: rbac
+difficulty: 4
+tags:
+- cka
+- cks
+prereqs:
+- role-001
+description: |
+  The support team's ServiceAccount `support` in `kc-role-009` needs to look at Pods and read their logs, and nothing
+  more. Create a Role and a RoleBinding so that `support` can, in `kc-role-009`:
+
+  - get and list Pods, and read their logs;
+  - **not** open a shell in them (`kubectl exec`), not delete them, and not read Secrets.
+hints:
+- 'Logs and exec aren''t verbs on `pods`: they are subresources, `pods/log` and `pods/exec`, with their own rules.'
+- '`kubectl logs` needs `get` on `pods/log`; `kubectl exec` needs `create` on `pods/exec`, which you don''t grant.'
+docs:
+- title: Using RBAC authorization
+  url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+  summary: Roles, ClusterRoles, bindings, subresources and aggregation
+  explain: roles.rules
+- title: 'RBAC: referring to resources'
+  url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources
+  summary: Subresources like pods/log and pods/exec in rules
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: support
+solution:
+  notes: |
+    `kubectl logs` reads the `pods/log` subresource and `kubectl exec` creates `pods/exec`: RBAC treats them as separate
+    resources, so a rule on `pods` grants neither. That's what makes "can read logs but can't get a shell" possible, a
+    common split for support and on-call roles.
+  manifests: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: support
+    rules:
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list]
+      - apiGroups: [""]
+        resources: [pods/log]
+        verbs: [get]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: support
+    subjects:
+      - kind: ServiceAccount
+        name: support
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: support
+checks:
+- name: support can list pods
+  type: can-i
+  as: system:serviceaccount:kc-role-009:support
+  verb: list
+  resource: pods
+  expect: true
+- name: support can get pods/log
+  type: can-i
+  as: system:serviceaccount:kc-role-009:support
+  verb: get
+  resource: pods
+  expect: true
+  subresource: log
+- name: support cannot create pods/exec
+  type: can-i
+  as: system:serviceaccount:kc-role-009:support
+  verb: create
+  resource: pods
+  expect: false
+  subresource: exec
+- name: support cannot delete pods
+  type: can-i
+  as: system:serviceaccount:kc-role-009:support
+  verb: delete
+  resource: pods
+  expect: false
+- name: support cannot get secrets
+  type: can-i
+  as: system:serviceaccount:kc-role-009:support
+  verb: get
+  resource: secrets
+  expect: false

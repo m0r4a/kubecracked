@@ -1,0 +1,83 @@
+id: quota-007
+title: No room for one more ConfigMap
+category: policy
+resource: resourcequotas
+resources:
+- configmaps
+type: troubleshoot
+difficulty: 4
+tags:
+- cka
+- ckad
+prereqs:
+- quota-001
+description: |
+  In `kc-quota-007` you need ConfigMap `app-config` with the key `mode=prod`, and the API server refuses to create it.
+
+  Create it. ResourceQuota `objects` stays as it is. Old ConfigMaps labelled `stale=true` may go; ConfigMap `keep-me`
+  must stay.
+hints:
+- '`kubectl describe quota objects`: what does it count, and how much is used?'
+- Every ConfigMap counts, including `kube-root-ca.crt`. Delete the stale ones with a label selector.
+docs:
+- title: 'Resource quotas: object count quota'
+  url: https://kubernetes.io/docs/concepts/policy/resource-quotas/#quota-on-object-count
+  summary: Limit how many objects of a kind a namespace holds
+  explain: resourcequotas.spec.hard
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: objects
+    spec:
+      hard:
+        configmaps: "4"
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: keep-me
+    data: {owner: platform}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: old-flags
+      labels: {stale: "true"}
+    data: {x: "1"}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: old-banner
+      labels: {stale: "true"}
+    data: {x: "2"}
+  script: |
+    kubectl get configmap keep-me -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.keep-uid"
+solution:
+  notes: |
+    An object-count quota counts every object of the kind, including `kube-root-ca.crt`, which Kubernetes puts in every
+    namespace. With 4 of 4 used, a new ConfigMap is rejected (`exceeded quota: objects`). Deleting the stale ones by label
+    frees room without touching what's still in use.
+  script: |
+    kubectl delete configmap -n "$KC_NS" -l stale=true
+    kubectl create configmap app-config -n "$KC_NS" --from-literal=mode=prod
+checks:
+- name: app-config exists with mode=prod
+  resource: configmaps
+  objName: app-config
+  assert:
+  - path: .data.mode
+    equals: prod
+- name: the quota is unchanged
+  resource: resourcequotas
+  objName: objects
+  assert:
+  - path: .spec.hard.configmaps
+    equals: '4'
+- name: ConfigMap keep-me is the original one
+  type: script
+  run: |
+    uid=$(kubectl get configmap keep-me -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "ConfigMap keep-me is gone"; exit 1; }
+    [ "$uid" = "$(cat "$KC_WORKSPACE/.keep-uid")" ] || { echo "ConfigMap keep-me was deleted and recreated"; exit 1; }
