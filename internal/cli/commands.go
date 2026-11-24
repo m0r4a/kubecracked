@@ -177,33 +177,7 @@ func Execute() error {
 			if err != nil {
 				return err
 			}
-			ctx, cancel := signalCtx(5 * time.Minute)
-			defer cancel()
-			if err := checkRequirements(ctx, r, ch); err != nil {
-				return err
-			}
-			if err := giveUpActive(ctx, r, ch, giveUp); err != nil {
-				return err
-			}
-			if err := r.Start(ctx, ch, stepLog); err != nil {
-				return err
-			}
-			lipgloss.Println(theme.Ok.Render(theme.IconPass+" ready") + "  workspace: " + theme.Soft.Render(r.Workspace(ch)))
-			lipgloss.Println(theme.Accent.Render("\nHow to solve"))
-			lipgloss.Println("  cd " + r.Workspace(ch))
-			for _, st := range r.Steps(ch) {
-				text := st.Text
-				switch st.Key {
-				case "t":
-					text = strings.Replace(text, "open a shell in the workspace and ", "", 1)
-				case "v":
-					text = "kc verify " + ch.ID + "   (--watch to keep verifying)"
-				case "e":
-					text = "$EDITOR " + filepath.Base(r.MainFile(ch)) + ", " + text
-				}
-				lipgloss.Println("  " + theme.Soft.Render(theme.IconItem+" ") + text)
-			}
-			return nil
+			return startChallenge(r, ch, giveUp)
 		}),
 	}
 
@@ -466,7 +440,8 @@ func Execute() error {
 
 	start.Flags().BoolVar(&giveUp, "give-up", false, "reset the challenge in progress (even this one) before starting")
 
-	root.AddCommand(configCmd(&app, &o), clusterCmd(&app), list, show, start, verifyCmd, hint, solution, reset, cleaned, path, forget, stats, doctor, lint, devCmd(&app))
+	root.AddCommand(configCmd(&app, &o), clusterCmd(&app), list, show, start, verifyCmd, hint, solution, reset, cleaned, path, forget, stats, doctor, lint,
+		nextCmd(&app), dailyCmd(&app), devCmd(&app))
 	return root.Execute()
 }
 
@@ -504,6 +479,37 @@ func giveUpActive(ctx context.Context, r *runner.Runner, ch *challenge.Challenge
 	}
 	lipgloss.Println(theme.Dim.Render("giving up on " + active + ": resetting it"))
 	return r.Reset(ctx, prev, false, stepLog)
+}
+
+// startChallenge sets up ch (kc start) and prints how to solve it.
+func startChallenge(r *runner.Runner, ch *challenge.Challenge, giveUp bool) error {
+	ctx, cancel := signalCtx(5 * time.Minute)
+	defer cancel()
+	if err := checkRequirements(ctx, r, ch); err != nil {
+		return err
+	}
+	if err := giveUpActive(ctx, r, ch, giveUp); err != nil {
+		return err
+	}
+	if err := r.Start(ctx, ch, stepLog); err != nil {
+		return err
+	}
+	lipgloss.Println(theme.Ok.Render(theme.IconPass+" ready") + "  workspace: " + theme.Soft.Render(r.Workspace(ch)))
+	lipgloss.Println(theme.Accent.Render("\nHow to solve"))
+	lipgloss.Println("  cd " + r.Workspace(ch))
+	for _, st := range r.Steps(ch) {
+		text := st.Text
+		switch st.Key {
+		case "t":
+			text = strings.Replace(text, "open a shell in the workspace and ", "", 1)
+		case "v":
+			text = "kc verify " + ch.ID + "   (--watch to keep verifying)"
+		case "e":
+			text = "$EDITOR " + filepath.Base(r.MainFile(ch)) + ", " + text
+		}
+		lipgloss.Println("  " + theme.Soft.Render(theme.IconItem+" ") + text)
+	}
+	return nil
 }
 
 func stepLog(format string, args ...any) {
