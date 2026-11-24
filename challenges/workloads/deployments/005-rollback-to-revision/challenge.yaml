@@ -17,6 +17,7 @@ docs:
   - title: Rolling back a Deployment
     url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
     summary: Read the rollout history and go back to a given revision
+    explain: deployments.spec.revisionHistoryLimit
   - title: kubectl rollout history
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_history/
     summary: List revisions and show the template of one

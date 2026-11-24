@@ -21,6 +21,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/
     summary: Spread Pods across nodes or zones, and maxSkew
     explain: pods.spec.topologySpreadConstraints
+  - title: Assigning Pods to nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: "The other placement tools: node selectors, affinity and anti-affinity"
 solution:
   manifests: |
     apiVersion: apps/v1

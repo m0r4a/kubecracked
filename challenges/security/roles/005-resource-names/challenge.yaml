@@ -18,6 +18,9 @@ docs:
     url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources
     summary: Limiting a rule to named objects with resourceNames
     explain: roles.rules.resourceNames
+  - title: Authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authorization/
+    summary: Which attributes (verb, resource, name) an authorizer sees
 setup:
   manifests: |
     apiVersion: v1

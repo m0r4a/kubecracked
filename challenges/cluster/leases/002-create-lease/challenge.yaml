@@ -19,6 +19,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/architecture/leases/
     summary: How Leases work as locks for leader election
     explain: leases.spec
+  - title: Coordinated leader election
+    url: https://kubernetes.io/docs/concepts/cluster-administration/coordinated-leader-election/
+    summary: How control plane components elect a leader through Leases
 solution:
   manifests: |
     apiVersion: coordination.k8s.io/v1

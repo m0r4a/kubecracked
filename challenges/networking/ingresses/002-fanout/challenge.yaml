@@ -26,6 +26,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/ingress/#path-types
     summary: Prefix, Exact and ImplementationSpecific matching, with examples
     explain: ingresses.spec.rules.http.paths
+  - title: Ingress controllers
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/
+    summary: What an Ingress controller does and how several can share a cluster
 setup:
   manifests: |
     apiVersion: v1

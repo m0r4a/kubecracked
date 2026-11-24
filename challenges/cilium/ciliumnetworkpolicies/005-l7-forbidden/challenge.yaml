@@ -20,6 +20,7 @@ docs:
   - title: Layer 7 policies
     url: https://docs.cilium.io/en/stable/security/policy/layer7/
     summary: HTTP rules by method, path and headers, and the 403 they answer with
+    explain: ciliumnetworkpolicies.spec.ingress.toPorts.rules.http
   - title: Inspecting HTTP with Hubble
     url: https://docs.cilium.io/en/stable/observability/visibility/
     summary: See L7 requests and the policy verdicts for them

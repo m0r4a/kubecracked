@@ -20,6 +20,7 @@ docs:
   - title: Rolling back a Deployment
     url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
     summary: rollout history, rollout undo and --to-revision
+    explain: deployments.spec.revisionHistoryLimit
   - title: ConfigMaps
     url: https://kubernetes.io/docs/concepts/configuration/configmap/
     summary: How Pods mount ConfigMaps, and immutable ConfigMaps

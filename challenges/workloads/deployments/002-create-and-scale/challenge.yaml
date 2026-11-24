@@ -19,6 +19,7 @@ docs:
   - title: kubectl scale
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_scale/
     summary: Set the replica count of a workload
+    explain: deployments.spec.replicas
 solution:
   script: |
     kubectl create deployment api -n "$KC_NS" --image=nginx:1.27-alpine --replicas=2

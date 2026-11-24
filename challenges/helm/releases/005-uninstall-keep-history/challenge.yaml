@@ -18,6 +18,9 @@ docs:
   - title: helm uninstall
     url: https://helm.sh/docs/helm/helm_uninstall/
     summary: Remove a release, and the flags that change what is kept
+  - title: helm history
+    url: https://helm.sh/docs/helm/helm_history/
+    summary: Lists the revisions of a release and their status
 setup:
   script: |
     helm install legacy ./kc-web -n "$KC_NS" --wait

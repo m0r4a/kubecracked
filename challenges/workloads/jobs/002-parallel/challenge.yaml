@@ -18,6 +18,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#parallel-jobs
     summary: completions and parallelism, and the Job patterns they enable
     explain: jobs.spec.parallelism
+  - title: Running Jobs
+    url: https://kubernetes.io/docs/tasks/job/
+    summary: Tasks for the common parallel Job patterns
 solution:
   manifests: |
     apiVersion: batch/v1

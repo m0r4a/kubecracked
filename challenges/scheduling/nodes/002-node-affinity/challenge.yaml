@@ -20,6 +20,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
     summary: nodeSelector, node affinity and inter-Pod affinity
     explain: pods.spec.affinity.nodeAffinity
+  - title: Assign Pods to nodes using node affinity
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/assign-pods-nodes-using-node-affinity/
+    summary: Required and preferred node affinity, step by step
 solution:
   manifests: |
     apiVersion: v1

@@ -19,6 +19,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
     summary: How policies select Pods and which traffic they allow, including default deny
     explain: networkpolicies.spec.policyTypes
+  - title: Declare a network policy
+    url: https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/
+    summary: A walkthrough that creates a policy and tests it with a client Pod
 setup:
   manifests: |
     apiVersion: apps/v1

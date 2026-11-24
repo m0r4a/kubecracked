@@ -24,6 +24,7 @@ docs:
   - title: Debugging nodes with crictl
     url: https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/
     summary: List Pods and containers on a node, inspect them and read their logs
+    explain: pods.status.containerStatuses.containerID
   - title: Container runtimes
     url: https://kubernetes.io/docs/setup/production-environment/container-runtimes/
     summary: The CRI runtime (containerd here) that actually runs the containers on each node

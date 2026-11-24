@@ -23,6 +23,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-storage
     summary: volumeClaimTemplates give each replica its own claim
     explain: statefulsets.spec.volumeClaimTemplates
+  - title: StatefulSet basics
+    url: https://kubernetes.io/docs/tutorials/stateful-application/basic-stateful-set/
+    summary: A tutorial on StatefulSet identity, ordering and storage
 solution:
   manifests: |
     apiVersion: v1

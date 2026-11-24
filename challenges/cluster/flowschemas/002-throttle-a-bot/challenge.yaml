@@ -22,6 +22,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/cluster-administration/flow-control/
     summary: FlowSchemas, priority levels, queuing and shuffle sharding
     explain: prioritylevelconfigurations.spec.limited
+  - title: Debugging API Priority and Fairness
+    url: https://kubernetes.io/docs/reference/debug-cluster/flow-control/
+    summary: Debug endpoints and metrics that show how requests are classified and queued
 setup:
   manifests: |
     apiVersion: v1

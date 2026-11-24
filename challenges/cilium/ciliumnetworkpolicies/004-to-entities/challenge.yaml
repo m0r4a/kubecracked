@@ -20,6 +20,7 @@ docs:
   - title: Layer 3 policies
     url: https://docs.cilium.io/en/stable/security/policy/layer3/
     summary: Entities such as kube-apiserver, host, world and cluster
+    explain: ciliumnetworkpolicies.spec.egress.toEntities
   - title: Accessing the Kubernetes API from a Pod
     url: https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/
     summary: How in-cluster clients find and authenticate to the API server

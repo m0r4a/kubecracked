@@ -19,6 +19,7 @@ docs:
   - title: Authenticating
     url: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
     summary: Bearer tokens, ServiceAccount tokens and how the API server identifies users
+    explain: tokenreviews.status.user
   - title: Managing Service Accounts
     url: https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/
     summary: Bound tokens, the TokenRequest API and how tokens are validated

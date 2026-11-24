@@ -21,6 +21,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/pods/#pod-templates
     summary: How controllers use Pod templates
     explain: podtemplates.template
+  - title: Deployments
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    summary: A controller that embeds the same kind of Pod template
 solution:
   manifests: |
     apiVersion: v1

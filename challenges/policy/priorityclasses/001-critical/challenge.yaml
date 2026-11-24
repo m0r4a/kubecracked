@@ -18,6 +18,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/
     summary: PriorityClasses and how the scheduler uses them
     explain: priorityclasses
+  - title: Node-pressure eviction
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+    summary: How the kubelet picks Pods to evict, priority included
 solution:
   manifests: |
     apiVersion: scheduling.k8s.io/v1

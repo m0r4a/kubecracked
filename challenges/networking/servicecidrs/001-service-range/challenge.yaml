@@ -19,6 +19,7 @@ docs:
   - title: Extend Service IP ranges
     url: https://kubernetes.io/docs/tasks/network/extend-service-ip-ranges/
     summary: ServiceCIDR objects, how to add ranges and how they're used
+    explain: servicecidrs.spec.cidrs
   - title: Service ClusterIP allocation
     url: https://kubernetes.io/docs/concepts/services-networking/cluster-ip-allocation/
     summary: How ClusterIPs are picked from the configured ranges

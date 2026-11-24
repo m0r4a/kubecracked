@@ -19,6 +19,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
     summary: "Jobs on a schedule: cron syntax, concurrency and history limits"
     explain: cronjobs.spec
+  - title: Running automated tasks with a CronJob
+    url: https://kubernetes.io/docs/tasks/job/automated-tasks-with-cron-jobs/
+    summary: A task that creates a CronJob and watches its Jobs
 solution:
   manifests: |
     apiVersion: batch/v1

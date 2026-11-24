@@ -21,6 +21,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/service/
     summary: Selectors decide which Pods get a Service's traffic
     explain: services.spec.selector
+  - title: Labels and selectors
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
+    summary: How label selectors pick the objects a Service or controller manages
 setup:
   manifests: |
     apiVersion: v1

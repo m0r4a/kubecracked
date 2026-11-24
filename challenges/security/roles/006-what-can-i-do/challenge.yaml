@@ -22,6 +22,7 @@ docs:
   - title: Checking API access
     url: https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access
     summary: SelfSubjectAccessReview and SelfSubjectRulesReview, the APIs behind can-i
+    explain: roles.rules
 files:
   answer.txt: ""
 setup:

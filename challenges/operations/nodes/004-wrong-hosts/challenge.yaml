@@ -23,6 +23,7 @@ docs:
   - title: Troubleshooting clusters
     url: https://kubernetes.io/docs/tasks/debug/debug-cluster/
     summary: Node status, component logs and common failure modes
+    explain: nodes.status.conditions
   - title: Kubelet authentication and kubeconfig
     url: https://kubernetes.io/docs/reference/access-authn-authz/kubelet-tls-bootstrapping/
     summary: How the kubelet gets its kubeconfig and talks to the API server

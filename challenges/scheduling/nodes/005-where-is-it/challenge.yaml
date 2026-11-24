@@ -16,6 +16,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/architecture/nodes/
     summary: What a node is and how Pods are placed on one
     explain: pods.spec.nodeName
+  - title: Kubernetes scheduler
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/
+    summary: How the scheduler picks a node and records its choice
 files:
   answer.txt: ""
 setup:

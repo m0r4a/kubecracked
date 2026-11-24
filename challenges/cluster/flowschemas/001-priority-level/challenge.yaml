@@ -19,6 +19,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/cluster-administration/flow-control/
     summary: How FlowSchemas classify requests into priority levels
     explain: flowschemas.spec.priorityLevelConfiguration
+  - title: Debugging API Priority and Fairness
+    url: https://kubernetes.io/docs/reference/debug-cluster/flow-control/
+    summary: Debug endpoints and metrics that show how requests are classified and queued
 files:
   answer.txt: ""
 solution:

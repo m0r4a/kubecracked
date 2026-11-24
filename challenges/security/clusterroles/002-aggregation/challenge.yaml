@@ -27,6 +27,9 @@ docs:
     url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#aggregated-clusterroles
     summary: Build a ClusterRole from others selected by label
     explain: clusterroles.aggregationRule
+  - title: RBAC good practices
+    url: https://kubernetes.io/docs/concepts/security/rbac-good-practices/
+    summary: Least privilege and the risks of broad or aggregated roles
 setup:
   manifests: |
     apiVersion: v1

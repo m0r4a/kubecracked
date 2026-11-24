@@ -19,6 +19,9 @@ docs:
     url: https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/
     summary: OnDelete vs RollingUpdate and how to watch a DaemonSet rollout
     explain: daemonsets.spec.updateStrategy
+  - title: DaemonSet
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+    summary: How DaemonSet Pods are scheduled and replaced
 setup:
   manifests: |
     apiVersion: apps/v1

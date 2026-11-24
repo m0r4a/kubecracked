@@ -21,6 +21,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/service/#type-nodeport
     summary: Open a port on every node, and choosing it yourself
     explain: services.spec.ports.nodePort
+  - title: Connecting applications with Services
+    url: https://kubernetes.io/docs/tutorials/services/connect-applications-service/
+    summary: A tutorial that exposes Pods inside and outside the cluster
 setup:
   manifests: |
     apiVersion: apps/v1

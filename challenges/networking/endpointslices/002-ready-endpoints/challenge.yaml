@@ -16,6 +16,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
     summary: "Endpoint conditions: ready, serving and terminating"
     explain: endpointslices.endpoints.conditions
+  - title: Pods and endpoint termination flow
+    url: https://kubernetes.io/docs/tutorials/services/pods-and-endpoint-termination-flow/
+    summary: How endpoint conditions change while Pods start and stop
 files:
   answer.txt: ""
 setup:

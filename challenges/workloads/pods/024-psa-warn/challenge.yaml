@@ -21,6 +21,7 @@ docs:
   - title: Pod Security Admission
     url: https://kubernetes.io/docs/concepts/security/pod-security-admission/
     summary: The enforce, audit and warn modes and the labels that set them
+    explain: namespaces.metadata.labels
   - title: Enforce Pod Security Standards with namespace labels
     url: https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/
     summary: Label a namespace per mode, and check existing Pods with a dry run

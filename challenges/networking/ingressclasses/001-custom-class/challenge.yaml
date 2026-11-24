@@ -20,6 +20,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/ingress/#ingress-class
     summary: IngressClass objects, controllers and the default class
     explain: ingressclasses.spec
+  - title: Ingress controllers
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/
+    summary: What an Ingress controller does and how several can share a cluster
 solution:
   manifests: |
     apiVersion: networking.k8s.io/v1

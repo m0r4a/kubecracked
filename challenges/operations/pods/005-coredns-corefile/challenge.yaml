@@ -30,6 +30,7 @@ docs:
   - title: DNS for Services and Pods
     url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
     summary: The names the cluster DNS answers for, all under the cluster domain
+    explain: pods.spec.dnsPolicy
 setup:
   script: |
     kubectl run probe -n "$KC_NS" --image=busybox:1.37 -- sleep 86400

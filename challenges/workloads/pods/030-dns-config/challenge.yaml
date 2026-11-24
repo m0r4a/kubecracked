@@ -22,6 +22,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#pod-dns-config
     summary: searches, nameservers and options, and how they merge with the DNS policy
     explain: pods.spec.dnsConfig
+  - title: Debugging DNS resolution
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+    summary: How to check what a Pod's resolver does
 setup:
   script: |
     kubectl create namespace kc-pods-030-data --dry-run=client -o yaml | kubectl apply -f -

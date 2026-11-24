@@ -23,6 +23,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
     summary: Concurrency policy, suspending and history limits
     explain: cronjobs.spec.concurrencyPolicy
+  - title: Running automated tasks with a CronJob
+    url: https://kubernetes.io/docs/tasks/job/automated-tasks-with-cron-jobs/
+    summary: A task that creates a CronJob and watches its Jobs
 setup:
   manifests: |
     apiVersion: batch/v1

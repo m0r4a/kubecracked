@@ -28,6 +28,7 @@ docs:
   - title: Create static Pods
     url: https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/
     summary: Pods the kubelet runs from files, and the mirror Pods the API server shows for them
+    explain: pods.metadata.ownerReferences
   - title: Set kubelet parameters via a configuration file
     url: https://kubernetes.io/docs/tasks/administer-cluster/kubelet-config-file/
     summary: Where the kubelet reads its configuration, staticPodPath included

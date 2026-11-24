@@ -19,6 +19,10 @@ docs:
   - title: Kubernetes API health endpoints
     url: https://kubernetes.io/docs/reference/using-api/health-checks/
     summary: livez, readyz, verbose output and excluding checks
+    explain: componentstatuses.conditions
+  - title: Troubleshooting clusters
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/
+    summary: How to check the health of nodes and control plane components
 files:
   answer.txt: ""
 solution:

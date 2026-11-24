@@ -18,6 +18,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
     summary: Run Pods to completion, retries and the restart policy a Job allows
     explain: jobs.spec.template.spec.restartPolicy
+  - title: Pod lifecycle
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+    summary: Pod phases, container restarts and restart policies
 files:
   solution.yaml: |
     apiVersion: batch/v1

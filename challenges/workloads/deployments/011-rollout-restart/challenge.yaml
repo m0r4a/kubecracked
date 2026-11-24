@@ -15,6 +15,7 @@ docs:
   - title: kubectl rollout restart
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_restart/
     summary: Restart the Pods of a Deployment, DaemonSet or StatefulSet with a rollout
+    explain: deployments.spec.template.metadata.annotations
   - title: Deployments
     url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
     summary: How a rollout replaces Pods gradually

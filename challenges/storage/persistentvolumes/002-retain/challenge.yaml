@@ -17,6 +17,9 @@ docs:
     url: https://kubernetes.io/docs/tasks/administer-cluster/change-pv-reclaim-policy/
     summary: Why and how to switch a volume to Retain
     explain: persistentvolumes.spec.persistentVolumeReclaimPolicy
+  - title: Persistent volumes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming
+    summary: What happens to a volume when its claim is deleted
 setup:
   manifests: |
     apiVersion: v1

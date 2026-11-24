@@ -17,6 +17,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#handling-pod-and-container-failures
     summary: How a Job handles failed Pods and containers
     explain: jobs.status.conditions
+  - title: Handling retriable and non-retriable Pod failures
+    url: https://kubernetes.io/docs/tasks/job/pod-failure-policy/
+    summary: How a Job decides to retry a Pod or give up
 files:
   answer.txt: ""
 setup:

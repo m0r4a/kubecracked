@@ -18,6 +18,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy
     summary: The two strategies and when old and new Pods overlap
     explain: deployments.spec.strategy
+  - title: Performing a rolling update
+    url: https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/
+    summary: A rolling update watched step by step
 solution:
   manifests: |
     apiVersion: apps/v1

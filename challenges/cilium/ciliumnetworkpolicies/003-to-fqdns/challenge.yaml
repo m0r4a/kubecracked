@@ -25,6 +25,7 @@ docs:
   - title: DNS based policies
     url: https://docs.cilium.io/en/stable/security/policy/layer7/
     summary: toFQDNs, the DNS proxy and the dns rules it needs
+    explain: ciliumnetworkpolicies.spec.egress.toFQDNs
   - title: Layer 3 policies
     url: https://docs.cilium.io/en/stable/security/policy/layer3/
     summary: toEndpoints, toEntities and toFQDNs

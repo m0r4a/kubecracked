@@ -18,6 +18,10 @@ docs:
   - title: Service ClusterIP allocation
     url: https://kubernetes.io/docs/concepts/services-networking/cluster-ip-allocation/
     summary: The IPAddress objects that record which Service holds each ClusterIP
+  - title: Extend Service IP ranges
+    url: https://kubernetes.io/docs/tasks/network/extend-service-ip-ranges/
+    summary: ServiceCIDR and IPAddress objects and how to inspect them
+    explain: ipaddresses.spec.parentRef
 files:
   answer.txt: ""
 setup:

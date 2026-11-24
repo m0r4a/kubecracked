@@ -18,6 +18,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/service/#externalname
     summary: A Service that is a DNS alias for an outside host
     explain: services.spec.externalName
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+    summary: Which DNS records the cluster creates for each kind of Service
 setup:
   manifests: |
     apiVersion: v1

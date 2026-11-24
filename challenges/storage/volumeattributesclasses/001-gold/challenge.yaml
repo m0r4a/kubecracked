@@ -19,6 +19,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/storage/volume-attributes-classes/
     summary: Classes of mutable volume attributes and how claims use them
     explain: volumeattributesclasses
+  - title: Persistent volumes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+    summary: Claims, volumes and the classes that describe them
 solution:
   manifests: |
     apiVersion: storage.k8s.io/v1

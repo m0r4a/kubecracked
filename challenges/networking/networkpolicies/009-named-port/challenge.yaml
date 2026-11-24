@@ -20,6 +20,10 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
     summary: Ports in rules, by number or by the container port's name
     explain: networkpolicies.spec.ingress.ports.port
+  - title: Pods
+    url: https://kubernetes.io/docs/concepts/workloads/pods/
+    summary: Pod and container basics, including the ports a container declares
+    explain: pods.spec.containers.ports.name
 setup:
   manifests: |
     apiVersion: apps/v1

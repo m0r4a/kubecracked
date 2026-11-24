@@ -21,6 +21,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/architecture/leases/
     summary: Node heartbeats and leader election with Lease objects
     explain: leases.spec.holderIdentity
+  - title: Coordinated leader election
+    url: https://kubernetes.io/docs/concepts/cluster-administration/coordinated-leader-election/
+    summary: How control plane components elect a leader through Leases
 files:
   answer.txt: ""
 solution:

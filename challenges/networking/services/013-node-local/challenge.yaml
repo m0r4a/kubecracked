@@ -22,6 +22,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/service-traffic-policy/
     summary: Keep in-cluster traffic on the node it started from
     explain: services.spec.internalTrafficPolicy
+  - title: DaemonSet
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+    summary: Running one Pod per node
 setup:
   manifests: |
     apiVersion: v1

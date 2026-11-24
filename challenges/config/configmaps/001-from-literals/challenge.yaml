@@ -20,6 +20,7 @@ docs:
   - title: ConfigMaps
     url: https://kubernetes.io/docs/concepts/configuration/configmap/
     summary: Non-secret configuration as key/value pairs, consumed as env vars or files
+    explain: configmaps.data
   - title: kubectl create configmap
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_configmap/
     summary: Create ConfigMaps from literals, files or env files

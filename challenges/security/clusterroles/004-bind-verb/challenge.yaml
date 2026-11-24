@@ -23,6 +23,7 @@ docs:
   - title: Privilege escalation prevention and bootstrapping
     url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#privilege-escalation-prevention-and-bootstrapping
     summary: Why you can't grant what you don't hold, and the bind and escalate verbs
+    explain: clusterroles.rules.verbs
   - title: User-facing roles
     url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles
     summary: The built-in view, edit, admin and cluster-admin ClusterRoles

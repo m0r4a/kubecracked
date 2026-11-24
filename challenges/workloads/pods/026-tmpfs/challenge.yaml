@@ -22,6 +22,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
     summary: Scratch volumes on disk or in memory, and their size limits
     explain: pods.spec.volumes.emptyDir
+  - title: Resource management for Pods
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: Requests and limits, local ephemeral storage included
 solution:
   notes: |
     `medium: Memory` makes the emptyDir a tmpfs; `sizeLimit` sets the tmpfs size, so writes beyond it fail with

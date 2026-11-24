@@ -22,6 +22,9 @@ docs:
     url: https://docs.cilium.io/en/stable/security/policy/layer7/
     summary: HTTP rules by method and path in a CiliumNetworkPolicy
     explain: ciliumnetworkpolicies.spec.ingress.toPorts.rules
+  - title: HTTP-aware policy, step by step
+    url: https://docs.cilium.io/en/stable/security/http/
+    summary: Getting started guide for L7 HTTP rules in a CiliumNetworkPolicy
 setup:
   manifests: |
     apiVersion: v1

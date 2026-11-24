@@ -19,6 +19,7 @@ docs:
   - title: "ConfigMaps: mounted ConfigMaps are updated automatically"
     url: https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically
     summary: Which ways of consuming a ConfigMap see updates, and which don't
+    explain: pods.spec.volumes.configMap
   - title: kubectl rollout restart
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_restart/
     summary: Replace the Pods of a workload with a rollout

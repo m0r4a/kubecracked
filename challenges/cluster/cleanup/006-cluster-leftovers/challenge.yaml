@@ -21,6 +21,7 @@ docs:
   - title: Recommended labels
     url: https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
     summary: The app.kubernetes.io labels, part-of included, that tools put on what they create
+    explain: clusterroles.metadata.labels
   - title: Namespaces
     url: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
     summary: Which objects live in namespaces, and which don't

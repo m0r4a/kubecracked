@@ -20,6 +20,7 @@ docs:
   - title: Deny policies
     url: https://docs.cilium.io/en/stable/security/policy/deny/
     summary: ingressDeny and egressDeny, and why they take precedence over allows
+    explain: ciliumnetworkpolicies.spec.ingressDeny
   - title: Policy enforcement modes
     url: https://docs.cilium.io/en/stable/security/policy/intro/
     summary: How allow and deny rules combine for an endpoint

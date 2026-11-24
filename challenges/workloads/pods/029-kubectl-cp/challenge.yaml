@@ -17,6 +17,9 @@ docs:
   - title: kubectl cp
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_cp/
     summary: Copy files and directories to and from containers
+  - title: Debug running Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+    summary: Ways to look inside a running Pod
 setup:
   manifests: |
     apiVersion: v1

@@ -20,6 +20,7 @@ docs:
   - title: Checking API access
     url: https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access
     summary: SelfSubjectAccessReview, SubjectAccessReview and LocalSubjectAccessReview
+    explain: subjectaccessreviews.spec.resourceAttributes
   - title: Using RBAC authorization
     url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
     summary: Groups as subjects of RoleBindings

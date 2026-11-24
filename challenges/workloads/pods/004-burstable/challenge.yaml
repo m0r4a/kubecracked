@@ -21,6 +21,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
     summary: How requests drive scheduling and limits drive enforcement
     explain: pods.spec.containers.resources
+  - title: Assign memory resources
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/
+    summary: A task that sets memory requests and limits and watches them in action
 solution:
   notes: Requests below limits give the **Burstable** QoS class.
   manifests: |

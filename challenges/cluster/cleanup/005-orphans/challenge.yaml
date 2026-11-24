@@ -21,6 +21,7 @@ docs:
   - title: Garbage collection
     url: https://kubernetes.io/docs/concepts/architecture/garbage-collection/
     summary: Owners, dependents and what --cascade=orphan leaves behind
+    explain: replicasets.metadata.ownerReferences
   - title: Labels and selectors
     url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
     summary: Select exactly the objects you mean to delete

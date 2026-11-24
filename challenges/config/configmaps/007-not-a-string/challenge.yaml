@@ -21,6 +21,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/configuration/configmap/
     summary: data vs binaryData and how Pods consume them
     explain: configmaps.data
+  - title: Configure a Pod to use a ConfigMap
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+    summary: Creating ConfigMaps and consuming them from Pods
 setup:
   manifests: |
     apiVersion: v1

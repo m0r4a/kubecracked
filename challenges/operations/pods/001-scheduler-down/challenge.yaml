@@ -22,6 +22,7 @@ docs:
   - title: Create static Pods
     url: https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/
     summary: Pods the kubelet runs from manifest files, like the control plane
+    explain: pods.spec.schedulerName
   - title: kube-scheduler
     url: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-scheduler/
     summary: The scheduler's flags, including --kubeconfig

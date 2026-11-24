@@ -23,6 +23,7 @@ docs:
   - title: Set kubelet parameters via a configuration file
     url: https://kubernetes.io/docs/tasks/administer-cluster/kubelet-config-file/
     summary: Where the kubelet reads its configuration, and how drop-ins and flags combine
+    explain: nodes.status.conditions
   - title: kubelet
     url: https://kubernetes.io/docs/reference/command-line-tools-reference/kubelet/
     summary: Every kubelet flag, including --config

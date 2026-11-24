@@ -19,6 +19,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/network-policies/#targeting-a-range-of-ports
     summary: port plus endPort in a NetworkPolicy rule
     explain: networkpolicies.spec.ingress.ports.endPort
+  - title: Declare a network policy
+    url: https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/
+    summary: A walkthrough that creates a policy and tests it with a client Pod
 setup:
   manifests: |
     apiVersion: v1

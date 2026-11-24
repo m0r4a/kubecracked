@@ -19,6 +19,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy
     summary: "Rolling update knobs: maxSurge, maxUnavailable, minReadySeconds"
     explain: deployments.spec.strategy.rollingUpdate
+  - title: Performing a rolling update
+    url: https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/
+    summary: A rolling update watched step by step
 solution:
   manifests: |
     apiVersion: apps/v1

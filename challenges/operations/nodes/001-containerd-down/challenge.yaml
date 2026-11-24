@@ -20,6 +20,7 @@ docs:
   - title: Troubleshooting clusters
     url: https://kubernetes.io/docs/tasks/debug/debug-cluster/
     summary: Node status, component logs and common failure modes
+    explain: nodes.status.conditions
   - title: Debugging nodes with crictl
     url: https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/
     summary: Inspect containers, Pods and logs on a node, without the API server

@@ -20,6 +20,7 @@ docs:
   - title: Authenticating
     url: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
     summary: Users, groups and the ways clients prove who they are
+    explain: selfsubjectreviews.status.userInfo
 files:
   answer.txt: ""
 solution:

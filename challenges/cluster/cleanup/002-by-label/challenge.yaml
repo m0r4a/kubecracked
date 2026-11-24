@@ -15,6 +15,7 @@ docs:
   - title: Labels and selectors
     url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
     summary: Key/value tags that Services and controllers use to find objects
+    explain: pods.metadata.labels
   - title: kubectl delete
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_delete/
     summary: Delete by name, by type, or with a label selector

@@ -19,6 +19,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/services-networking/service/
     summary: Selectors, ports and protocols of a Service
     explain: services.spec.ports
+  - title: Debug Services
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+    summary: A checklist for a Service that doesn't answer
 setup:
   manifests: |
     apiVersion: apps/v1

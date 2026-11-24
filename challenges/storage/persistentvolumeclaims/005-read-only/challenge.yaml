@@ -21,6 +21,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/storage/volumes/
     summary: How Pods mount volumes, read-only mounts included
     explain: pods.spec.containers.volumeMounts.readOnly
+  - title: Persistent volumes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+    summary: Claims, volumes and how Pods mount them
 setup:
   manifests: |
     apiVersion: v1

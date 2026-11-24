@@ -18,6 +18,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-immutable
     summary: Why and how to mark a ConfigMap as immutable
     explain: configmaps.immutable
+  - title: Configure a Pod to use a ConfigMap
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+    summary: Creating ConfigMaps and consuming them from Pods
 solution:
   manifests: |
     apiVersion: v1

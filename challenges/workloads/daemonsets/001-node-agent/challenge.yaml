@@ -20,6 +20,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
     summary: Run one Pod on every eligible node and how its Pods are scheduled
     explain: daemonsets.spec
+  - title: Building a basic DaemonSet
+    url: https://kubernetes.io/docs/tasks/manage-daemon/create-daemon-set/
+    summary: A task that writes and applies a DaemonSet
 solution:
   manifests: |
     apiVersion: apps/v1

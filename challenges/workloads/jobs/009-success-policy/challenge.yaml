@@ -21,6 +21,9 @@ docs:
     url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#success-policy
     summary: Declare an Indexed Job successful when some indexes succeed
     explain: jobs.spec.successPolicy
+  - title: Indexed Job for parallel processing
+    url: https://kubernetes.io/docs/tasks/job/indexed-parallel-processing-static/
+    summary: A task with an Indexed Job, where each Pod knows its index
 solution:
   notes: |
     A `successPolicy` rule lists indexes (and/or a count) that are enough for the whole Job to succeed. When it's
