@@ -441,7 +441,7 @@ func Execute() error {
 	start.Flags().BoolVar(&giveUp, "give-up", false, "reset the challenge in progress (even this one) before starting")
 
 	root.AddCommand(configCmd(&app, &o), clusterCmd(&app), list, show, start, verifyCmd, hint, solution, reset, cleaned, path, forget, stats, doctor, lint,
-		nextCmd(&app), dailyCmd(&app), devCmd(&app))
+		nextCmd(&app), dailyCmd(&app), examCmd(&app), devCmd(&app))
 	return root.Execute()
 }
 
