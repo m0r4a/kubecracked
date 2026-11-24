@@ -1,0 +1,73 @@
+id: quota-006
+title: No more BestEffort Pods
+category: policy
+resource: resourcequotas
+resources: [pods]
+type: build
+difficulty: 4
+prereqs: [quota-001]
+description: |
+  Pods without any requests or limits (QoS class **BestEffort**) are the first to be evicted and make capacity
+  planning impossible. In `kc-quota-006`, they must no longer be created, while every other Pod is still
+  allowed, without any limit on how many.
+
+  Create a ResourceQuota **`no-best-effort`** in `kc-quota-006` that does this. Don't add a LimitRange (it would
+  give every Pod defaults, hiding the problem instead of rejecting it).
+
+  `kc verify` creates Pods with a server-side dry run, so nothing is really created.
+hints:
+  - "A ResourceQuota can apply to a subset of Pods only: `kubectl explain resourcequota.spec.scopes`."
+  - "With the scope `BestEffort`, a hard limit of `pods: \"0\"` counts (and so forbids) only BestEffort Pods."
+docs:
+  - title: "Resource quotas: quota scopes"
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/#quota-scopes
+    summary: Scopes like BestEffort, NotBestEffort and PriorityClass that limit what a quota counts
+    explain: resourcequotas.spec.scopes
+  - title: Pod quality of service classes
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/
+    summary: How requests and limits decide whether a Pod is Guaranteed, Burstable or BestEffort
+solution:
+  notes: |
+    A quota with `scopes: [BestEffort]` only counts Pods whose QoS class is BestEffort, so `pods: "0"` rejects
+    exactly those and nothing else. `scopeSelector` is the longer form of the same thing (`scopeName: BestEffort,
+    operator: Exists`) and is the only way to use the `PriorityClass` scope.
+
+    The opposite scope, `NotBestEffort`, is where compute quotas (`requests.cpu`, `limits.memory`) usually go,
+    since BestEffort Pods request nothing.
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: no-best-effort
+    spec:
+      hard:
+        pods: "0"
+      scopes: [BestEffort]
+checks:
+  - name: ResourceQuota no-best-effort exists
+    resource: resourcequotas
+    objName: no-best-effort
+  - name: no LimitRange in the namespace
+    resource: limitranges
+    count: {equals: 0}
+  - name: a Pod without requests or limits is rejected
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name 2>&1) \
+        && { echo "a BestEffort Pod was accepted"; exit 1; }
+      echo "$out" | grep -q 'no-best-effort' || { echo "the BestEffort Pod was rejected, but not by no-best-effort: $out"; exit 1; }
+  - name: a Pod with a CPU request is accepted
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name \
+        --overrides='{"spec":{"containers":[{"name":"kc-probe","image":"busybox:1.37","resources":{"requests":{"cpu":"10m"}}}]}}' 2>&1) \
+        || { echo "a Pod with a CPU request was rejected: $out"; exit 1; }
+  - name: a Pod with only a memory limit is accepted
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name \
+        --overrides='{"spec":{"containers":[{"name":"kc-probe","image":"busybox:1.37","resources":{"limits":{"memory":"32Mi"}}}]}}' 2>&1) \
+        || { echo "a Pod with a memory limit was rejected: $out"; exit 1; }

@@ -1,0 +1,94 @@
+id: quota-005
+title: A storage budget per class
+category: policy
+resource: resourcequotas
+resources: [persistentvolumeclaims, storageclasses]
+type: build
+difficulty: 4
+prereqs: [quota-001]
+description: |
+  Team `analytics` (`kc-quota-005`) keeps claiming storage nobody budgeted for, including expensive volumes from
+  StorageClass `premium`. It already has a 600Mi claim, `warehouse`.
+
+  Create a ResourceQuota `storage` in `kc-quota-005` so that:
+
+  - all PersistentVolumeClaims in the namespace together request **at most 1Gi** of storage;
+  - claims of StorageClass **`premium`** are not allowed at all (0 bytes);
+  - at most **5** PersistentVolumeClaims exist in the namespace.
+
+  Don't delete `warehouse`. `kc verify` tries to create claims with a server-side dry run, so nothing is really
+  created.
+hints:
+  - "Storage quotas use `requests.storage`, `persistentvolumeclaims`, and per-class keys like `<class>.storageclass.storage.k8s.io/requests.storage`."
+  - "`kubectl describe quota storage` shows what's used: `warehouse` already takes 600Mi of the 1Gi."
+docs:
+  - title: "Resource quotas: storage resource quota"
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/#quota-for-storage
+    summary: Limit total requested storage, the number of claims, and storage per StorageClass
+    explain: resourcequotas.spec.hard
+  - title: Limit storage consumption
+    url: https://kubernetes.io/docs/tasks/administer-cluster/limit-storage-consumption/
+    summary: Cap a namespace's storage with a ResourceQuota and claim sizes with a LimitRange
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: warehouse
+    spec:
+      storageClassName: standard
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 600Mi
+solution:
+  notes: |
+    `requests.storage` caps the sum of what every claim in the namespace requests, and `persistentvolumeclaims`
+    caps how many claims exist. A key like `premium.storageclass.storage.k8s.io/requests.storage` applies the
+    same kind of limit to one StorageClass only, so setting it to `0` forbids that class while others stay open.
+
+    Quotas are checked when a claim is created: `warehouse` counts toward the 1Gi, so only 424Mi is left for new
+    claims. Claims that existed before the quota are never removed, even if they exceed it.
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: storage
+    spec:
+      hard:
+        requests.storage: 1Gi
+        persistentvolumeclaims: "5"
+        premium.storageclass.storage.k8s.io/requests.storage: "0"
+checks:
+  - name: warehouse is still there
+    resource: persistentvolumeclaims
+    objName: warehouse
+  - name: ResourceQuota storage limits the number of claims to 5
+    resource: resourcequotas
+    objName: storage
+    assert:
+      - path: '.spec.hard.persistentvolumeclaims'
+        equals: 5
+  - name: a 400Mi claim still fits
+    type: script
+    timeout: 30s
+    run: |
+      claim() {
+        printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kc-probe}\nspec:\n  storageClassName: %s\n  accessModes: [ReadWriteOnce]\n  resources: {requests: {storage: %s}}\n' "$1" "$2" \
+          | kubectl create -n "$KC_NS" --dry-run=server -f - -o name 2>&1
+      }
+      out=$(claim standard 400Mi) || { echo "a 400Mi claim was rejected: $out"; exit 1; }
+  - name: a claim that brings the total over 1Gi is rejected
+    type: script
+    timeout: 30s
+    run: |
+      out=$(printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kc-probe}\nspec:\n  storageClassName: standard\n  accessModes: [ReadWriteOnce]\n  resources: {requests: {storage: 500Mi}}\n' \
+        | kubectl create -n "$KC_NS" --dry-run=server -f - -o name 2>&1) && { echo "a 500Mi claim (1100Mi with warehouse) was accepted"; exit 1; }
+      echo "$out" | grep -q 'requests.storage' || { echo "the 500Mi claim was rejected, but not by a storage quota: $out"; exit 1; }
+  - name: a premium claim is rejected
+    type: script
+    timeout: 30s
+    run: |
+      out=$(printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: kc-probe}\nspec:\n  storageClassName: premium\n  accessModes: [ReadWriteOnce]\n  resources: {requests: {storage: 10Mi}}\n' \
+        | kubectl create -n "$KC_NS" --dry-run=server -f - -o name 2>&1) && { echo "a 10Mi premium claim was accepted"; exit 1; }
+      echo "$out" | grep -q 'premium.storageclass.storage.k8s.io' || { echo "the premium claim was rejected, but not by a premium quota: $out"; exit 1; }
