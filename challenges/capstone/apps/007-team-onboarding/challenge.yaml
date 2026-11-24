@@ -1,0 +1,260 @@
+id: capstone-007
+title: Onboard the payments team
+category: capstone
+resource: apps
+resources: [resourcequotas, limitranges, roles, rolebindings, serviceaccounts, namespaces]
+type: build
+difficulty: 8
+prereqs: [quota-001, limits-001, role-001, sa-001, pods-023]
+description: |
+  The payments team gets its own namespace, `kc-capstone-007` (it already exists and is empty). Set it up so the
+  team can work on its own without being able to hurt anyone else.
+
+  **Budget**: a ResourceQuota **`team-quota`** with at most **10 Pods**, **2 CPUs** of requests in total, and
+  **2Gi** of memory requests in total.
+
+  **Defaults**: a LimitRange **`defaults`** so that a container that sets nothing gets requests of **100m CPU /
+  128Mi memory** and limits of **500m CPU / 256Mi memory** (otherwise the quota would reject it).
+
+  **Pod Security**: the namespace **enforces** the `baseline` Pod Security Standard (no privileged Pods, no host
+  namespaces...).
+
+  **People**: members of the group **`payments-devs`** may create, change and delete Deployments, Pods,
+  Services and ConfigMaps in the namespace, and read Pod logs. They must **not** read Secrets, change the quota
+  or the LimitRange, or create RoleBindings (nor anything else that would give them more rights).
+
+  **Automation**: the CI pipeline runs as a new ServiceAccount **`deployer`**, which may only **get** and
+  **patch** Deployments (to roll out new images). It can't delete them or create Pods directly.
+
+  `kc verify` checks permissions with SubjectAccessReviews and creates Pods with server-side dry runs.
+hints:
+  - "Quota and defaults: `requests.cpu`, `requests.memory` and `pods` under `hard`; a LimitRange of `type: Container` with `defaultRequest` and `default`."
+  - "Pod Security is a namespace label: `pod-security.kubernetes.io/enforce=baseline`."
+  - "Two Roles and two RoleBindings: one for `kind: Group` `payments-devs` (resources in the core group and `apps`, plus `pods/log`), one for the `deployer` ServiceAccount (`get`, `patch` on `deployments`)."
+docs:
+  - title: Resource quotas
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+    summary: Limit how much a namespace can use, and why Pods then need requests
+    explain: resourcequotas.spec.hard
+  - title: Limit ranges
+    url: https://kubernetes.io/docs/concepts/policy/limit-range/
+    summary: Default requests and limits for containers that set none
+    explain: limitranges.spec.limits.defaultRequest
+  - title: Using RBAC authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: Roles, RoleBindings, groups as subjects, and privilege escalation prevention
+    explain: rolebindings.subjects
+solution:
+  notes: |
+    A quota on `requests.cpu`/`requests.memory` makes every Pod that doesn't set requests fail, so it almost
+    always comes with a LimitRange that fills in defaults; admission runs the LimitRange first, then the quota.
+    Pod Security is just a namespace label, enforced by a built-in admission plugin.
+
+    The team's Role lists only what they need. Not granting `secrets`, `resourcequotas`, `limitranges` and RBAC
+    objects is what keeps them inside their budget: anyone who can create RoleBindings could bind themselves to
+    `admin` (RBAC only stops that when they lack the permissions they'd grant, which is a thin line). The CI
+    identity gets the smallest set that does its job: `patch` on Deployments is enough for `kubectl set image`.
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: team-quota
+    spec:
+      hard:
+        pods: "10"
+        requests.cpu: "2"
+        requests.memory: 2Gi
+    ---
+    apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: defaults
+    spec:
+      limits:
+        - type: Container
+          defaultRequest: {cpu: 100m, memory: 128Mi}
+          default: {cpu: 500m, memory: 256Mi}
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: payments-dev
+    rules:
+      - apiGroups: [""]
+        resources: [pods, services, configmaps]
+        verbs: [get, list, watch, create, update, patch, delete]
+      - apiGroups: [""]
+        resources: [pods/log]
+        verbs: [get]
+      - apiGroups: [apps]
+        resources: [deployments]
+        verbs: [get, list, watch, create, update, patch, delete]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: payments-devs
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: payments-dev
+    subjects:
+      - apiGroup: rbac.authorization.k8s.io
+        kind: Group
+        name: payments-devs
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: deployer
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: deployer
+    rules:
+      - apiGroups: [apps]
+        resources: [deployments]
+        verbs: [get, patch]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: deployer
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: deployer
+    subjects:
+      - kind: ServiceAccount
+        name: deployer
+  script: |
+    kubectl label namespace "$KC_NS" pod-security.kubernetes.io/enforce=baseline --overwrite
+checks:
+  - name: team-quota allows at most 10 Pods, 2 CPUs and 2Gi of requests
+    resource: resourcequotas
+    objName: team-quota
+    assert:
+      - path: .spec.hard.pods
+        equals: 10
+      - path: '.spec.hard.requests\.cpu'
+        equals: 2
+      - path: '.spec.hard.requests\.memory'
+        equals: 2Gi
+  - name: a Pod that sets nothing gets the default requests and limits
+    type: script
+    timeout: 30s
+    run: |
+      got=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server \
+        -o jsonpath='{.spec.containers[0].resources.requests.cpu} {.spec.containers[0].resources.requests.memory} {.spec.containers[0].resources.limits.cpu} {.spec.containers[0].resources.limits.memory}' 2>&1) \
+        || { echo "a Pod without resources is rejected: $got"; exit 1; }
+      [ "$got" = "100m 128Mi 500m 256Mi" ] || { echo "a Pod without resources gets requests/limits '$got', not '100m 128Mi 500m 256Mi'"; exit 1; }
+  - name: a Pod asking for 3 CPUs is rejected by the quota
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name \
+        --overrides='{"spec":{"containers":[{"name":"kc-probe","image":"busybox:1.37","resources":{"requests":{"cpu":"3"},"limits":{"cpu":"3"}}}]}}' 2>&1) \
+        && { echo "a Pod requesting 3 CPUs was accepted"; exit 1; }
+      echo "$out" | grep -q 'exceeded quota' || { echo "that Pod was rejected, but not by the quota: $out"; exit 1; }
+  - name: a privileged Pod is rejected by Pod Security
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name \
+        --overrides='{"spec":{"containers":[{"name":"kc-probe","image":"busybox:1.37","securityContext":{"privileged":true}}]}}' 2>&1) \
+        && { echo "a privileged Pod was accepted"; exit 1; }
+      echo "$out" | grep -q 'PodSecurity' || { echo "the privileged Pod was rejected, but not by Pod Security: $out"; exit 1; }
+  - name: "payments-devs can create Deployments"
+    type: can-i
+    as: alice
+    groups: [payments-devs]
+    verb: create
+    resource: deployments
+    group: apps
+    expect: true
+  - name: "payments-devs can delete Pods"
+    type: can-i
+    as: alice
+    groups: [payments-devs]
+    verb: delete
+    resource: pods
+    expect: true
+  - name: "payments-devs can read Pod logs"
+    type: can-i
+    as: alice
+    groups: [payments-devs]
+    verb: get
+    resource: pods
+    subresource: log
+    expect: true
+  - name: "payments-devs can update ConfigMaps"
+    type: can-i
+    as: alice
+    groups: [payments-devs]
+    verb: update
+    resource: configmaps
+    expect: true
+  - name: "payments-devs can create Services"
+    type: can-i
+    as: alice
+    groups: [payments-devs]
+    verb: create
+    resource: services
+    expect: true
+  - name: "payments-devs cannot read Secrets"
+    type: can-i
+    as: alice
+    groups: [payments-devs]
+    verb: get
+    resource: secrets
+    expect: false
+  - name: "payments-devs cannot change the quota"
+    type: can-i
+    as: alice
+    groups: [payments-devs]
+    verb: update
+    resource: resourcequotas
+    expect: false
+  - name: "payments-devs cannot change the LimitRange"
+    type: can-i
+    as: alice
+    groups: [payments-devs]
+    verb: delete
+    resource: limitranges
+    expect: false
+  - name: "payments-devs cannot grant themselves more"
+    type: can-i
+    as: alice
+    groups: [payments-devs]
+    verb: create
+    resource: rolebindings
+    group: rbac.authorization.k8s.io
+    expect: false
+  - name: "deployer can patch Deployments"
+    type: can-i
+    as: system:serviceaccount:kc-capstone-007:deployer
+    verb: patch
+    resource: deployments
+    group: apps
+    expect: true
+  - name: "deployer can get Deployments"
+    type: can-i
+    as: system:serviceaccount:kc-capstone-007:deployer
+    verb: get
+    resource: deployments
+    group: apps
+    expect: true
+  - name: "deployer cannot delete Deployments"
+    type: can-i
+    as: system:serviceaccount:kc-capstone-007:deployer
+    verb: delete
+    resource: deployments
+    group: apps
+    expect: false
+  - name: "deployer cannot create Pods directly"
+    type: can-i
+    as: system:serviceaccount:kc-capstone-007:deployer
+    verb: create
+    resource: pods
+    expect: false

@@ -1,0 +1,188 @@
+id: capstone-009
+title: A database that survives maintenance
+category: capstone
+resource: apps
+resources: [statefulsets, persistentvolumeclaims, services, poddisruptionbudgets]
+type: build
+difficulty: 8
+requires: [default-storage]
+prereqs: [sts-002, svc-006, pdb-006]
+description: |
+  Run a 3-member database cluster in `kc-capstone-009`. There's no real database image: any container that
+  keeps running will do (for example `busybox:1.37` with `sleep 86400`). What matters is how it's deployed.
+
+  - A StatefulSet **`db`** with **3 replicas**, whose Pods are reachable by name as
+    `db-0.db.kc-capstone-009.svc.cluster.local` and so on, through a **headless Service `db`**.
+  - Each member has its **own** persistent volume: a claim template **`data`** (50Mi, `ReadWriteOnce`, the
+    default StorageClass), mounted at **`/var/lib/db`**. Data written there must survive the Pod being deleted
+    and recreated.
+  - A PodDisruptionBudget **`db-pdb`**: node maintenance may take down **at most one** member at a time,
+    whatever the replica count.
+
+  Pod `client` in the namespace is yours for testing. To check durability, `kc verify` writes a file in `db-1`,
+  deletes the Pod and reads the file back; to check the budget, it evicts one member for real and asks whether
+  a second one could go too.
+hints:
+  - "The headless Service needs `clusterIP: None` and the StatefulSet's `serviceName: db`."
+  - "`volumeClaimTemplates` creates one claim per Pod (`data-db-0`, ...); mount it with `volumeMounts: [{name: data, mountPath: /var/lib/db}]`."
+  - "`kubectl create pdb db-pdb --selector=app=db --max-unavailable=1` (use your own labels)."
+docs:
+  - title: StatefulSets
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+    summary: Stable names, per-Pod storage and ordered rollouts
+    explain: statefulsets.spec.volumeClaimTemplates
+  - title: "StatefulSet basics"
+    url: https://kubernetes.io/docs/tutorials/stateful-application/basic-stateful-set/
+    summary: A walkthrough of names, DNS and storage that survive Pod restarts
+  - title: Specifying a Disruption Budget
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    summary: maxUnavailable for quorum-based applications
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [pod/client]
+solution:
+  notes: |
+    The three pieces each give a different guarantee. The headless Service plus `serviceName` give every member
+    a stable DNS name (`db-0.db...`), which peers use to find each other. `volumeClaimTemplates` gives each Pod
+    its own claim, named after the Pod (`data-db-1`), so a recreated `db-1` gets the same volume and the same
+    data back. The PDB with `maxUnavailable: 1` keeps quorum during drains, and adapts if the cluster grows to
+    5 members.
+
+    The claims outlive the StatefulSet: deleting it leaves `data-db-*` behind unless
+    `persistentVolumeClaimRetentionPolicy` says otherwise, which is what you want for a database.
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      clusterIP: None
+      selector: {app: db}
+      ports:
+        - port: 5432
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: db
+    spec:
+      serviceName: db
+      replicas: 3
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: db
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - name: data
+                  mountPath: /var/lib/db
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 50Mi
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: db-pdb
+    spec:
+      maxUnavailable: 1
+      selector:
+        matchLabels: {app: db}
+checks:
+  - name: db runs 3 ready members
+    resource: statefulsets
+    objName: db
+    timeout: 180s
+    assert:
+      - path: .spec.replicas
+        equals: 3
+      - path: .status.readyReplicas
+        equals: 3
+      - path: .spec.serviceName
+        equals: db
+  - name: Service db is headless
+    resource: services
+    objName: db
+    assert:
+      - path: .spec.clusterIP
+        equals: None
+  - name: every member has its own Bound claim from template data
+    type: script
+    timeout: 60s
+    run: |
+      for i in 0 1 2; do
+        phase=$(kubectl get pvc "data-db-$i" -n "$KC_NS" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+        [ "$phase" = Bound ] || { echo "claim data-db-$i is ${phase:-missing}"; exit 1; }
+      done
+  - name: members resolve by name
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [nslookup, db-2.db.kc-capstone-009.svc.cluster.local]
+  - name: data in /var/lib/db survives a Pod being recreated
+    type: script
+    timeout: 120s
+    run: |
+      marker="kc-$(date +%s)"
+      kubectl exec db-1 -n "$KC_NS" -- sh -c "echo $marker > /var/lib/db/kc-marker" > /dev/null 2>&1 \
+        || { echo "can't write /var/lib/db/kc-marker in db-1"; exit 1; }
+      old=$(kubectl get pod db-1 -n "$KC_NS" -o jsonpath='{.metadata.uid}')
+      kubectl delete pod db-1 -n "$KC_NS" --grace-period=1 --wait=false > /dev/null
+      for _ in $(seq 1 20); do
+        uid=$(kubectl get pod db-1 -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+        ready=$(kubectl get pod db-1 -n "$KC_NS" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+        [ -n "$uid" ] && [ "$uid" != "$old" ] && [ "$ready" = True ] && break
+        sleep 1
+      done
+      [ "$ready" = True ] || { echo "db-1 didn't come back within 20 seconds"; exit 1; }
+      got=$(kubectl exec db-1 -n "$KC_NS" -- cat /var/lib/db/kc-marker 2>/dev/null || true)
+      [ "$got" = "$marker" ] || { echo "after recreating db-1, /var/lib/db/kc-marker is '${got:-missing}'"; exit 1; }
+  - name: db-pdb follows the replica count
+    resource: poddisruptionbudgets
+    objName: db-pdb
+    assert:
+      - path: .spec.maxUnavailable
+        exists: true
+        message: with minAvailable, scaling db up would allow more than one disruption at a time
+  - name: only one member can be evicted at a time
+    type: script
+    timeout: 90s
+    run: |
+      # Ask the Eviction API, as a drain does; "dry" only asks.
+      evict() {
+        body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"}"
+        [ "${2:-}" = dry ] && body="$body,\"deleteOptions\":{\"dryRun\":[\"All\"]}"
+        kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body}" 2>&1
+      }
+      # Wait for a settled budget, evict one Pod for real, then a second eviction must be refused.
+      for _ in $(seq 1 15); do
+        [ "$(kubectl get pdb db-pdb -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}' 2>/dev/null)" = 1 ] && break
+        sleep 1
+      done
+      [ "$(kubectl get pdb db-pdb -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}' 2>/dev/null)" = 1 ] \
+        || { echo "db-pdb doesn't allow exactly 1 disruption (kubectl get pdb db-pdb)"; exit 1; }
+      first=db-2
+      second=db-0
+      out=$(evict "$first") || { echo "evicting $first fails: $out"; exit 1; }
+      out=$(evict "$second" dry) && { echo "right after evicting $first, $second could be evicted too"; exit 1; }
+      echo "$out" | grep -q 'disruption budget' || { echo "evicting $second fails, but not because of the budget: $out"; exit 1; }
