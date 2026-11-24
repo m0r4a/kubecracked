@@ -1,0 +1,103 @@
+id: sts-008
+title: Call off the canary
+category: workloads
+resource: statefulsets
+type: rollback
+difficulty: 5
+prereqs: [sts-003]
+description: |
+  StatefulSet `ledger` in `kc-sts-008` runs 3 replicas. Yesterday someone started a canary with a partitioned
+  rolling update: only `ledger-2` got the new image, `nginx:1.27-alpine`, while `ledger-0` and `ledger-1` stayed on
+  `nginx:1.26-alpine`. The canary showed problems, and the decision is to **abandon it**.
+
+  Roll `ledger-2` back to `nginx:1.26-alpine` so that:
+
+  - all 3 replicas run `nginx:1.26-alpine` and are ready
+  - the StatefulSet has **no pending update** left (its current and update revisions are the same)
+  - `ledger-0` and `ledger-1` are **not restarted**: they never ran the canary
+hints:
+  - "`kubectl rollout undo` would work on the template, but think about which Pods the partition lets the controller touch."
+  - "Set the image back to `nginx:1.26-alpine` (or `kubectl rollout undo statefulset ledger`) and keep `partition: 2`: only `ledger-2` is above the partition, so only it is recreated. `kubectl get sts ledger -o jsonpath='{.status.currentRevision} {.status.updateRevision}'`."
+docs:
+  - title: Partitioned rolling updates
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#partitions
+    summary: Update only the ordinals at or above a partition
+    explain: statefulsets.spec.updateStrategy.rollingUpdate.partition
+  - title: kubectl rollout undo
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_undo/
+    summary: Roll a workload back to a previous revision
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: ledger
+    spec:
+      clusterIP: None
+      selector: {app: ledger}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: ledger
+    spec:
+      serviceName: ledger
+      replicas: 3
+      updateStrategy:
+        type: RollingUpdate
+        rollingUpdate:
+          partition: 2
+      selector:
+        matchLabels: {app: ledger}
+      template:
+        metadata:
+          labels: {app: ledger}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.26-alpine
+  waitFor: [statefulset/ledger]
+  script: |
+    for i in 0 1; do
+      kubectl get pod "ledger-$i" -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.ledger-$i"
+    done
+    kubectl set image statefulset/ledger web=nginx:1.27-alpine -n "$KC_NS"
+    for _ in $(seq 1 60); do
+      img=$(kubectl get pod ledger-2 -n "$KC_NS" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null)
+      [ "$img" = "nginx:1.27-alpine" ] && kubectl wait pod/ledger-2 -n "$KC_NS" --for=condition=Ready --timeout=60s > /dev/null 2>&1 && break
+      sleep 2
+    done
+solution:
+  notes: |
+    Reverting the template makes the update revision the old one again. The controller then recreates only the
+    Pods above the partition whose revision differs (`ledger-2`); `ledger-0` and `ledger-1` already match it and
+    are left alone. Lowering the partition first would have rolled the canary out to everyone instead.
+  script: |
+    kubectl set image statefulset/ledger web=nginx:1.26-alpine -n "$KC_NS"
+    kubectl rollout status statefulset ledger -n "$KC_NS" --timeout=120s
+checks:
+  - name: all replicas run nginx:1.26-alpine and are ready
+    type: script
+    timeout: 120s
+    run: |
+      for i in 0 1 2; do
+        img=$(kubectl get pod "ledger-$i" -n "$KC_NS" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null)
+        [ "$img" = "nginx:1.26-alpine" ] || { echo "ledger-$i runs '$img'"; exit 1; }
+      done
+      ready=$(kubectl get statefulset ledger -n "$KC_NS" -o jsonpath='{.status.readyReplicas}')
+      [ "$ready" = "3" ] || { echo "$ready of 3 replicas are ready"; exit 1; }
+  - name: no pending update
+    type: script
+    timeout: 60s
+    run: |
+      cur=$(kubectl get statefulset ledger -n "$KC_NS" -o jsonpath='{.status.currentRevision}')
+      upd=$(kubectl get statefulset ledger -n "$KC_NS" -o jsonpath='{.status.updateRevision}')
+      [ -n "$cur" ] && [ "$cur" = "$upd" ] || { echo "current revision $cur, update revision $upd"; exit 1; }
+  - name: ledger-0 and ledger-1 were not restarted
+    type: script
+    run: |
+      for i in 0 1; do
+        uid=$(kubectl get pod "ledger-$i" -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null)
+        [ "$uid" = "$(cat "$KC_WORKSPACE/.ledger-$i")" ] || { echo "ledger-$i was recreated"; exit 1; }
+      done

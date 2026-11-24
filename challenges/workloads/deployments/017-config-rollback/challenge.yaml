@@ -1,0 +1,117 @@
+id: deploy-017
+title: Roll back the code and the config
+category: workloads
+resource: deployments
+resources: [configmaps, replicasets]
+type: rollback
+difficulty: 4
+prereqs: [deploy-004, cm-002]
+description: |
+  Deployment `web` in `kc-deploy-017` serves its pages from a ConfigMap. The team keeps one ConfigMap per release
+  (`web-config-v1`, `web-config-v2`) and never edits them. This morning's release switched `web` to
+  `web-config-v2` and a new image at once, and every page now says `maintenance`.
+
+  **Roll `web` back** to the previous release so it serves `v1` again, with **every Pod** of the old release.
+  Use the Deployment's own history: the ConfigMaps must stay exactly as they are, and nothing gets deleted.
+hints:
+  - "`kubectl rollout history deployment web`, then `--revision=N` shows what each revision's Pod template referenced."
+  - "`kubectl rollout undo deployment web`. Because the ConfigMap's **name** is part of the Pod template, undoing the template brings the old config back too. That's why versioned ConfigMaps make rollbacks easy."
+docs:
+  - title: Rolling back a Deployment
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
+    summary: rollout history, rollout undo and --to-revision
+  - title: ConfigMaps
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    summary: How Pods mount ConfigMaps, and immutable ConfigMaps
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-config-v1
+    immutable: true
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "v1\n"; }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-config-v2
+    immutable: true
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "maintenance\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.26-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-config-v1
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, pod/client]
+  script: |
+    kubectl expose deployment web -n "$KC_NS" --port=80
+    for c in web-config-v1 web-config-v2; do
+      kubectl get configmap "$c" -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.$c"
+    done
+    kubectl patch deployment web -n "$KC_NS" --type=json -p '[
+      {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"nginx:1.27-alpine"},
+      {"op":"replace","path":"/spec/template/spec/volumes/0/configMap/name","value":"web-config-v2"}]'
+    kubectl rollout status deployment web -n "$KC_NS" --timeout=120s
+solution:
+  notes: |
+    `kubectl rollout undo` restores the previous ReplicaSet's Pod template: the image **and** the ConfigMap
+    reference. With a ConfigMap edited in place, the undo couldn't bring the old content back; with one immutable
+    ConfigMap per release, the name in the template is the whole configuration.
+  script: |
+    kubectl rollout undo deployment web -n "$KC_NS"
+    kubectl rollout status deployment web -n "$KC_NS" --timeout=120s
+checks:
+  - name: web serves v1 again
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [sh, -c, "for i in 1 2 3 4 5 6; do wget -qO- -T 2 http://web; done | sort -u"]
+    output:
+      equals: v1
+  - name: every web Pod runs the old release
+    type: script
+    timeout: 90s
+    run: |
+      kubectl rollout status deployment web -n "$KC_NS" --timeout=5s > /dev/null 2>&1 || { echo "web is still rolling"; exit 1; }
+      bad=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{range .items[*]}{.spec.containers[0].image}/{.spec.volumes[0].configMap.name}{"\n"}{end}' | grep -vc '^nginx:1.26-alpine/web-config-v1$' || true)
+      [ "$bad" = "0" ] || { echo "$bad web Pods don't run nginx:1.26-alpine with web-config-v1"; exit 1; }
+  - name: both ConfigMaps are untouched
+    type: script
+    run: |
+      for c in web-config-v1 web-config-v2; do
+        uid=$(kubectl get configmap "$c" -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null)
+        [ "$uid" = "$(cat "$KC_WORKSPACE/.$c")" ] || { echo "ConfigMap $c was deleted or recreated"; exit 1; }
+      done
