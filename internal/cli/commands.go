@@ -378,9 +378,10 @@ func Execute() error {
 		}),
 	}
 
+	var statsJSON bool
 	stats := &cobra.Command{
 		Use:   "stats",
-		Short: "Show your progress",
+		Short: "Show your progress (--json for scripts)",
 		RunE: func(*cobra.Command, []string) error {
 			prog, err := app.Store.All()
 			if err != nil {
@@ -390,10 +391,14 @@ func Execute() error {
 			if err != nil {
 				return err
 			}
+			if statsJSON {
+				return printStatsJSON(app.Catalog, prog, st)
+			}
 			lipgloss.Println(tui.RenderStats(app.Catalog, prog, st, termWidth()))
 			return nil
 		},
 	}
+	stats.Flags().BoolVar(&statsJSON, "json", false, "print progress as JSON")
 
 	doctor := &cobra.Command{
 		Use:   "doctor",
