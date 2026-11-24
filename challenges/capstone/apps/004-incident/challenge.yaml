@@ -1,0 +1,198 @@
+id: capstone-004
+title: "Incident: orders is down"
+category: capstone
+resource: apps
+resources: [nodes, deployments, services, networkpolicies]
+type: troubleshoot
+difficulty: 9
+requires: [node-access, cilium]
+prereqs: [ops-001, svc-004, netpol-002]
+description: |
+  It's 3 a.m. and the `orders` service in `kc-capstone-004` is down. The on-call notes so far: "one of the
+  workers went NotReady during the night, and someone pushed a change to orders right after".
+
+  Bring it back. When you're done:
+
+  - every node is **Ready**, and whatever broke the node will survive a reboot fixed
+  - Deployment `orders` has **3 available replicas**, all on the node pool it's pinned to (nodes labelled
+    `kubecracked.dev/pool=orders`): don't change that pinning
+  - Pod `client` gets nginx's welcome page from **`http://orders`**
+  - the namespace keeps a **default deny** for ingress traffic: fix the allow rules, don't remove the deny
+
+  There may be more than one fault. Fix causes, not symptoms.
+
+  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "Work from the bottom up: node, then Pods, then Service, then traffic. `kubectl get nodes`, then `kubectl describe` what's NotReady and look at the services on that node (`systemctl status`)."
+  - "Once Pods can be scheduled, read their events: is the image right? Then check the Service's endpoints: does its selector match the Pods' labels?"
+  - "Last, the NetworkPolicies: `kubectl describe networkpolicy`. Does the allow rule open the port the container actually listens on?"
+docs:
+  - title: Troubleshooting clusters
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/
+    summary: Start from the nodes and work up to applications
+  - title: Debug Services
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+    summary: Selectors, endpoints and ports, step by step
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    summary: Default deny and allow rules, and which port a rule refers to
+    explain: networkpolicies.spec.ingress.ports
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl label node "$node" kubecracked.dev/pool=orders --overwrite
+
+    kc_node "$node" 'systemctl disable --now containerd'
+    for _ in $(seq 1 90); do
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || break
+      sleep 2
+    done
+
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {role: client}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: kubecracked.dev/pool, operator: DoesNotExist}
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: orders
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: orders}
+      template:
+        metadata:
+          labels: {app: orders, tier: backend}
+        spec:
+          nodeSelector:
+            kubecracked.dev/pool: orders
+          containers:
+            - name: web
+              image: nginx:1.27-alpnie
+              ports:
+                - containerPort: 80
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: orders
+    spec:
+      selector: {app: order}
+      ports:
+        - port: 80
+          targetPort: 80
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: default-deny
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: orders-from-clients
+    spec:
+      podSelector:
+        matchLabels: {app: orders}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {role: client}
+          ports:
+            - protocol: TCP
+              port: 8080
+    YAML
+    kubectl wait pod/client -n "$KC_NS" --for=condition=Ready --timeout=120s
+solution:
+  notes: |
+    Four faults, one per layer:
+
+    1. **Node**: containerd is stopped **and disabled** on the `orders` pool node, so the kubelet can't run
+       anything and the node is NotReady. `systemctl enable --now containerd`.
+    2. **Pods**: the image is `nginx:1.27-alpnie` (typo), so the Pods are stuck in ImagePullBackOff once they can
+       be scheduled. Fix it to `nginx:1.27-alpine`.
+    3. **Service**: its selector says `app: order`; the Pods are `app: orders`, so it has no endpoints.
+    4. **NetworkPolicy**: `orders-from-clients` allows port 8080, but nginx listens on 80. Policies talk about the
+       Pod's port, not the Service's.
+  script: |
+    node=$(kubectl get nodes -l kubecracked.dev/pool=orders -o jsonpath='{.items[0].metadata.name}')
+    kc_node "$node" 'systemctl enable --now containerd'
+    kubectl wait --for=condition=Ready node/"$node" --timeout=180s
+    kubectl set image deployment/orders web=nginx:1.27-alpine -n "$KC_NS"
+    kubectl patch service orders -n "$KC_NS" -p '{"spec":{"selector":{"app":"orders"}}}'
+    kubectl patch networkpolicy orders-from-clients -n "$KC_NS" --type=json \
+      -p '[{"op":"replace","path":"/spec/ingress/0/ports/0/port","value":80}]'
+    kubectl rollout status deployment orders -n "$KC_NS" --timeout=180s
+checks:
+  - name: every node is Ready
+    type: script
+    timeout: 240s
+    run: |
+      bad=$(kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}={.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | grep -v '=True$' || true)
+      [ -z "$bad" ] || { echo "not Ready: ${bad%%=*}"; exit 1; }
+  - name: the node's container runtime starts on boot
+    type: script
+    run: |
+      for n in $(kubectl get nodes -l kubecracked.dev/pool=orders -o jsonpath='{.items[*].metadata.name}'); do
+        kc_node "$n" 'systemctl is-enabled containerd' > /dev/null || { echo "containerd won't start on the next boot of $n"; exit 1; }
+      done
+  - name: orders has 3 available replicas on the orders pool
+    type: script
+    timeout: 180s
+    run: |
+      avail=$(kubectl get deployment orders -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      [ "${avail:-0}" -ge 3 ] || { echo "orders has ${avail:-0} available replicas"; exit 1; }
+      sel=$(kubectl get deployment orders -n "$KC_NS" -o jsonpath='{.spec.template.spec.nodeSelector.kubecracked\.dev/pool}')
+      [ "$sel" = "orders" ] || { echo "orders is no longer pinned to the orders pool"; exit 1; }
+      pool=$(kubectl get nodes -l kubecracked.dev/pool=orders -o jsonpath='{.items[*].metadata.name}')
+      for n in $(kubectl get pods -n "$KC_NS" -l app=orders -o jsonpath='{.items[*].spec.nodeName}'); do
+        case " $pool " in *" $n "*) ;; *) echo "an orders Pod runs on $n, outside the orders pool"; exit 1;; esac
+      done
+  - name: the default deny is still there
+    resource: networkpolicies
+    objName: default-deny
+    assert:
+      - path: .spec.policyTypes
+        contains: Ingress
+      - path: .spec.podSelector.matchLabels
+        exists: false
+        message: default-deny must still select every Pod
+      - path: .spec.ingress
+        exists: false
+        message: default-deny must not allow anything
+  - name: client gets the welcome page from http://orders
+    type: exec
+    pod: client
+    timeout: 120s
+    command: [wget, -qO-, -T, "3", http://orders]
+    output:
+      contains: Welcome to nginx
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'systemctl enable --now containerd'
+    done
+    for n in $(kubectl get nodes -l kubecracked.dev/pool -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl label node "$n" kubecracked.dev/pool-
+    done

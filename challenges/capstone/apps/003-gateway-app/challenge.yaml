@@ -1,0 +1,288 @@
+id: capstone-003
+title: One way in
+category: capstone
+resource: apps
+resources: [gateways, httproutes, ciliumnetworkpolicies, roles, poddisruptionbudgets]
+type: build
+difficulty: 8
+requires: [gateway-api, cilium]
+prereqs: [gw-001, hr-001, cnp-001, role-001, pdb-001]
+description: |
+  `kc-capstone-003` runs Deployments `storefront` (2 replicas) and `api`, each with a Service on port 80. Publish
+  them through the Gateway API and make the Gateway the **only** way in.
+
+  **Routing**
+  - Gateway **`shop-gw`** (GatewayClass `cilium`), HTTP on port 80
+  - HTTPRoute **`shop`** for host `shop.kubecracked.local`: `/api` and below to `api`, everything else to
+    `storefront`
+
+  **Only one way in**
+  - `storefront` and `api` Pods accept traffic **only from the Gateway**: Pod `intruder` (in the namespace) must
+    not reach either Service directly, but it can still go through `shop-gw`
+
+  **Who may change what**
+  - ServiceAccount **`release-bot`** may create, update, patch and delete **HTTPRoutes** in the namespace, but
+    may **not** touch Gateways
+
+  **Availability**
+  - PodDisruptionBudget **`storefront`**: at least **1** `storefront` Pod always available
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach. Pod `intruder` has curl.
+hints:
+  - "Build the routing first and test it from `intruder`. Then lock down, and test again: if the Gateway breaks too, look at what identity Cilium gives traffic coming from its Envoy proxy (`hubble observe` or `cilium-dbg monitor` show it)."
+  - "Cilium's Gateway forwards requests from its Envoy, which has the reserved identity `ingress`. A Kubernetes NetworkPolicy can't select it; a CiliumNetworkPolicy can: `ingress: [{fromEntities: [ingress]}]`."
+  - "One CiliumNetworkPolicy with `endpointSelector: {}` (every Pod in the namespace) and `ingress: [{fromEntities: [ingress]}]` allows only the Gateway in. RBAC: a Role on `httproutes` in API group `gateway.networking.k8s.io`."
+docs:
+  - title: Gateway API support in Cilium
+    url: https://docs.cilium.io/en/stable/network/servicemesh/gateway-api/gateway-api/
+    summary: How Cilium implements Gateways with Envoy, and the ingress identity of its traffic
+  - title: Layer 3 policies
+    url: https://docs.cilium.io/en/stable/security/policy/layer3/
+    summary: Entities such as ingress, world and cluster in CiliumNetworkPolicies
+  - title: Using RBAC authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: Roles for custom resources like HTTPRoutes
+    explain: roles.rules.apiGroups
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: storefront
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: storefront}
+      template:
+        metadata:
+          labels: {app: storefront}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: storefront
+    spec:
+      selector: {app: storefront}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: intruder
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: release-bot
+  waitFor: [deployment/storefront, deployment/api, pod/intruder]
+solution:
+  notes: |
+    Cilium's Gateway is an Envoy proxy; the requests it forwards to backends carry the reserved **`ingress`**
+    identity, not a Pod's. A plain NetworkPolicy can't name it (and a default deny would break the Gateway), but a
+    CiliumNetworkPolicy can: `fromEntities: [ingress]` lets the Gateway in and nothing else, so `intruder` is
+    dropped while its requests through `shop-gw` still work. The rest is a Role on `httproutes` in the
+    `gateway.networking.k8s.io` group and a PodDisruptionBudget.
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: shop-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: shop
+    spec:
+      parentRefs:
+        - name: shop-gw
+      hostnames: [shop.kubecracked.local]
+      rules:
+        - matches:
+            - path: {type: PathPrefix, value: /api}
+          backendRefs:
+            - name: api
+              port: 80
+        - backendRefs:
+            - name: storefront
+              port: 80
+    ---
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      name: only-from-gateway
+    spec:
+      endpointSelector:
+        matchExpressions:
+          - {key: app, operator: In, values: [storefront, api]}
+      ingress:
+        - fromEntities: [ingress]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: route-editor
+    rules:
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [httproutes]
+        verbs: [get, list, watch, create, update, patch, delete]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: release-bot
+    subjects:
+      - kind: ServiceAccount
+        name: release-bot
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: route-editor
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: storefront
+    spec:
+      minAvailable: 1
+      selector:
+        matchLabels: {app: storefront}
+checks:
+  - name: HTTPRoute shop is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: shop
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: shop is not accepted by its Gateway (kubectl describe httproute shop)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of shop don't resolve (kubectl describe httproute shop)
+  - name: / through the Gateway reaches storefront
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec intruder -n "$KC_NS" -- curl -s -m 3 --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/ || true)
+      case "$out" in storefront-*) ;; *) echo "/ through shop-gw was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: /api/cart through the Gateway reaches api
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec intruder -n "$KC_NS" -- curl -s -m 3 --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/api/cart || true)
+      case "$out" in api-*) ;; *) echo "/api/cart through shop-gw was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: intruder can't reach storefront directly
+    type: exec
+    pod: intruder
+    timeout: 60s
+    fail: true
+    command: [curl, -s, -f, -m, "3", http://storefront]
+  - name: intruder can't reach api directly
+    type: exec
+    pod: intruder
+    timeout: 60s
+    fail: true
+    command: [curl, -s, -f, -m, "3", http://api]
+  - name: release-bot may change HTTPRoutes
+    type: can-i
+    as: system:serviceaccount:kc-capstone-003:release-bot
+    verb: patch
+    resource: httproutes
+    group: gateway.networking.k8s.io
+    expect: true
+  - name: release-bot may delete HTTPRoutes
+    type: can-i
+    as: system:serviceaccount:kc-capstone-003:release-bot
+    verb: delete
+    resource: httproutes
+    group: gateway.networking.k8s.io
+    expect: true
+  - name: release-bot may not touch Gateways
+    type: can-i
+    as: system:serviceaccount:kc-capstone-003:release-bot
+    verb: patch
+    resource: gateways
+    group: gateway.networking.k8s.io
+    expect: false
+  - name: PDB storefront keeps 1 Pod and allows a disruption
+    resource: poddisruptionbudgets
+    objName: storefront
+    timeout: 60s
+    assert:
+      - path: .spec.minAvailable
+        equals: 1
+      - path: .status.disruptionsAllowed
+        gte: 1

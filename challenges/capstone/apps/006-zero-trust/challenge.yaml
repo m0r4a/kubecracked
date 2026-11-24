@@ -1,0 +1,425 @@
+id: capstone-006
+title: A zero-trust namespace
+category: capstone
+resource: apps
+resources: [networkpolicies, serviceaccounts, namespaces, deployments]
+type: build
+difficulty: 9
+requires: [cilium]
+prereqs: [netpol-001, netpol-004, sa-001, pods-023]
+description: |
+  `kc-capstone-006` runs a three-tier app: `frontend` (port 8080), `backend` (port 8080) and `db` (port 5432,
+  it speaks HTTP so it's easy to test), each a Deployment with a Service of the same name and port. Each answers
+  with its own name. Today anything can talk to anything. Lock the namespace down so that **only** the traffic the
+  app needs is allowed.
+
+  **Traffic** (ingress and egress, enforced for every Pod in the namespace):
+  - anyone in the cluster may reach `frontend` on 8080
+  - `frontend` may reach `backend` on 8080, and **nothing else** except DNS
+  - `backend` may reach `db` on 5432, and **nothing else** except DNS
+  - `db` accepts traffic only from `backend`
+  - every Pod can still resolve names through the cluster DNS (`kube-dns` in `kube-system`)
+
+  **Identity**: each Deployment runs as its **own ServiceAccount**, named like the Deployment, and **no** Pod
+  mounts an API token.
+
+  **Pod Security**: the namespace **enforces** the `restricted` Pod Security Standard. The current Pods already
+  comply.
+
+  Pod `intruder` in `kc-capstone-006-outside` and Service `external` there are yours for testing.
+hints:
+  - "Start with a default deny for both directions (`policyTypes: [Ingress, Egress]`, `podSelector: {}`), then add one policy per allowed flow. An allowed connection needs egress on one side and ingress on the other."
+  - "Allow DNS with an egress rule to Pods `k8s-app: kube-dns` in the namespace labelled `kubernetes.io/metadata.name: kube-system`, on UDP and TCP 53."
+  - "Pod Security is a namespace label: `pod-security.kubernetes.io/enforce=restricted`. ServiceAccounts: create three, then set `serviceAccountName` and `automountServiceAccountToken: false` in each Deployment's Pod template."
+docs:
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    summary: Default deny for ingress and egress, and how allow rules add up
+    explain: networkpolicies.spec
+  - title: Enforce Pod Security Standards with namespace labels
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/
+    summary: The enforce, audit and warn labels and the restricted level
+  - title: Configure Service Accounts for Pods
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/
+    summary: Give a Pod its own identity and opt out of mounting the API token
+    explain: pods.spec.automountServiceAccountToken
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: frontend
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: frontend}
+      template:
+        metadata:
+          labels: {app: frontend}
+        spec:
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: web
+              image: nginxinc/nginx-unprivileged:1.27-alpine
+              ports:
+                - containerPort: 8080
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: frontend-conf
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: frontend-conf
+    data:
+      default.conf: |
+        server {
+          listen 8080;
+          location / {
+            default_type text/plain;
+            return 200 "frontend\n";
+          }
+        }
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: frontend
+    spec:
+      selector: {app: frontend}
+      ports:
+        - port: 8080
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: backend
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: backend}
+      template:
+        metadata:
+          labels: {app: backend}
+        spec:
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: web
+              image: nginxinc/nginx-unprivileged:1.27-alpine
+              ports:
+                - containerPort: 8080
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: backend-conf
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: backend-conf
+    data:
+      default.conf: |
+        server {
+          listen 8080;
+          location / {
+            default_type text/plain;
+            return 200 "backend\n";
+          }
+        }
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: backend
+    spec:
+      selector: {app: backend}
+      ports:
+        - port: 8080
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: db
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: web
+              image: nginxinc/nginx-unprivileged:1.27-alpine
+              ports:
+                - containerPort: 5432
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: db-conf
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: db-conf
+    data:
+      default.conf: |
+        server {
+          listen 5432;
+          location / {
+            default_type text/plain;
+            return 200 "db\n";
+          }
+        }
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      selector: {app: db}
+      ports:
+        - port: 5432
+  waitFor: [deployment/frontend, deployment/backend, deployment/db]
+  script: |
+    kubectl apply -f - <<'YAML'
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: kc-capstone-006-outside
+      labels:
+        kubecracked.dev/challenge: capstone-006
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: intruder
+      namespace: kc-capstone-006-outside
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: external
+      namespace: kc-capstone-006-outside
+      labels: {app: external}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: external
+      namespace: kc-capstone-006-outside
+    spec:
+      selector: {app: external}
+      ports:
+        - port: 80
+    YAML
+    kubectl wait pod/intruder pod/external -n kc-capstone-006-outside --for=condition=Ready --timeout=120s
+solution:
+  notes: |
+    A default deny for both directions, then one allow per flow, each written on both ends: egress from the
+    client, ingress on the server. DNS needs its own egress rule, or nothing resolves. The namespace label turns on
+    Pod Security admission, and each tier gets a ServiceAccount without a token mounted.
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: default-deny
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress, Egress]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-dns
+    spec:
+      podSelector: {}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kube-system}
+              podSelector:
+                matchLabels: {k8s-app: kube-dns}
+          ports:
+            - {protocol: UDP, port: 53}
+            - {protocol: TCP, port: 53}
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: frontend
+    spec:
+      podSelector:
+        matchLabels: {app: frontend}
+      policyTypes: [Ingress, Egress]
+      ingress:
+        - ports: [{protocol: TCP, port: 8080}]
+      egress:
+        - to:
+            - podSelector:
+                matchLabels: {app: backend}
+          ports: [{protocol: TCP, port: 8080}]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: backend
+    spec:
+      podSelector:
+        matchLabels: {app: backend}
+      policyTypes: [Ingress, Egress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {app: frontend}
+          ports: [{protocol: TCP, port: 8080}]
+      egress:
+        - to:
+            - podSelector:
+                matchLabels: {app: db}
+          ports: [{protocol: TCP, port: 5432}]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: db
+    spec:
+      podSelector:
+        matchLabels: {app: db}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {app: backend}
+          ports: [{protocol: TCP, port: 5432}]
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: frontend
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: backend
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: db
+  script: |
+    kubectl label namespace "$KC_NS" pod-security.kubernetes.io/enforce=restricted --overwrite
+    for d in frontend backend db; do
+      kubectl patch deployment "$d" -n "$KC_NS" -p "{\"spec\":{\"template\":{\"spec\":{\"serviceAccountName\":\"$d\",\"automountServiceAccountToken\":false}}}}"
+    done
+    for d in frontend backend db; do
+      kubectl rollout status deployment "$d" -n "$KC_NS" --timeout=120s
+    done
+checks:
+  - name: intruder reaches frontend
+    type: exec
+    pod: intruder
+    namespace: kc-capstone-006-outside
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", "http://frontend.kc-capstone-006.svc.cluster.local:8080"]
+    output:
+      contains: frontend
+  - name: intruder can't reach backend
+    type: exec
+    pod: intruder
+    namespace: kc-capstone-006-outside
+    timeout: 60s
+    fail: true
+    command: [wget, -qO-, -T, "3", "http://backend.kc-capstone-006.svc.cluster.local:8080"]
+  - name: frontend reaches backend by name
+    type: exec
+    selector: app=frontend
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", "http://backend:8080"]
+    output:
+      contains: backend
+  - name: frontend can't reach db
+    type: exec
+    selector: app=frontend
+    timeout: 60s
+    fail: true
+    command: [wget, -qO-, -T, "3", "http://db:5432"]
+  - name: backend reaches db by name
+    type: exec
+    selector: app=backend
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", "http://db:5432"]
+    output:
+      contains: db
+  - name: backend can't reach anything else (Service external)
+    type: exec
+    selector: app=backend
+    timeout: 60s
+    fail: true
+    command: [wget, -qO-, -T, "3", "http://external.kc-capstone-006-outside.svc.cluster.local"]
+  - name: db resolves names but can't connect out
+    type: script
+    timeout: 60s
+    run: |
+      pod=$(kubectl get pods -n "$KC_NS" -l app=db -o jsonpath='{.items[0].metadata.name}')
+      kubectl exec -n "$KC_NS" "$pod" -- nslookup kubernetes.default.svc.cluster.local > /dev/null 2>&1 || { echo "db can't resolve names"; exit 1; }
+      if kubectl exec -n "$KC_NS" "$pod" -- wget -qO- -T 3 http://frontend:8080 > /dev/null 2>&1; then
+        echo "db can open connections to frontend"; exit 1
+      fi
+  - name: each Deployment has its own ServiceAccount and no API token
+    type: script
+    timeout: 60s
+    run: |
+      for d in frontend backend db; do
+        sa=$(kubectl get deployment "$d" -n "$KC_NS" -o jsonpath='{.spec.template.spec.serviceAccountName}')
+        [ "$sa" = "$d" ] || { echo "$d runs as ServiceAccount '${sa:-default}', not $d"; exit 1; }
+        for p in $(kubectl get pods -n "$KC_NS" -l app="$d" -o jsonpath='{.items[*].metadata.name}'); do
+          kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.spec.volumes[*].projected.sources[*].serviceAccountToken.path}' | grep -q token \
+            && { echo "Pod $p mounts an API token"; exit 1; }
+          [ "$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.spec.serviceAccountName}')" = "$d" ] || { echo "Pod $p still runs as the old ServiceAccount: roll the Deployment"; exit 1; }
+        done
+      done
+  - name: the namespace rejects Pods that aren't restricted
+    type: script
+    run: |
+      if kubectl run kc-psa-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name > /dev/null 2>&1; then
+        echo "a Pod running as root with default settings is still admitted"; exit 1
+      fi
+cleanup:
+  namespaces: [kc-capstone-006-outside]

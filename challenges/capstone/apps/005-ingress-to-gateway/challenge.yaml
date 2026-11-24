@@ -1,0 +1,269 @@
+id: capstone-005
+title: Move the shop off Ingress
+category: capstone
+resource: apps
+resources: [gateways, httproutes, ingresses, secrets]
+type: build
+difficulty: 8
+requires: [gateway-api, ingress, cilium]
+prereqs: [ing-003, gw-002, hr-001]
+description: |
+  The shop in `kc-capstone-005` is published by Ingress `shop` (class `cilium`): HTTPS for
+  `shop.kubecracked.local` with the certificate in Secret `shop-tls`, `/api` to Service `api` and everything else
+  to Service `web`. The team is moving to the **Gateway API**. Migrate it so that, afterwards:
+
+  - Gateway **`shop-gw`** (GatewayClass `cilium`) serves `shop.kubecracked.local` on **HTTPS (443)** with the
+    **same certificate**, and on **HTTP (80)**
+  - over HTTPS, **`/api`** and everything under it reaches `api`, **everything else** reaches `web`, exactly as
+    before
+  - plain HTTP gets a **301** redirect to the same URL over HTTPS (the Ingress never did this; now's the time)
+  - Ingress **`shop`** is **gone**, so there's only one way in
+
+  Build and test the new path first, delete the Ingress last.
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach. Pod `client` has curl.
+hints:
+  - "Translate piece by piece: the Ingress's TLS section becomes an HTTPS listener with `tls.certificateRefs`, its rules become an HTTPRoute with `PathPrefix` matches."
+  - "Attach the routing HTTPRoute to the `https` listener only (`parentRefs[].sectionName`), and a second HTTPRoute with a `RequestRedirect` filter (`scheme: https`, `statusCode: 301`) to the `http` listener."
+  - "Test with `curl -k --resolve shop.kubecracked.local:443:<gateway address> https://shop.kubecracked.local/api` from `client` before `kubectl delete ingress shop`."
+docs:
+  - title: Migrating from Ingress
+    url: https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress/
+    summary: How Ingress concepts map to Gateways and HTTPRoutes
+  - title: TLS
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/tls/
+    summary: Terminate TLS on a Gateway listener with a Secret
+    explain: gateways.spec.listeners.tls
+  - title: HTTP path redirects and rewrites
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/http-redirect-rewrite/
+    summary: Redirect HTTP to HTTPS with a RequestRedirect filter
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, deployment/api, pod/client]
+  script: |
+    d=$(mktemp -d)
+    openssl req -x509 -nodes -newkey rsa:2048 -days 30 -subj "/CN=shop.kubecracked.local" \
+      -addext "subjectAltName=DNS:shop.kubecracked.local" -keyout "$d/tls.key" -out "$d/tls.crt" > /dev/null 2>&1
+    kubectl create secret tls shop-tls -n "$KC_NS" --cert="$d/tls.crt" --key="$d/tls.key"
+    rm -rf "$d"
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: shop
+    spec:
+      ingressClassName: cilium
+      tls:
+        - hosts: [shop.kubecracked.local]
+          secretName: shop-tls
+      rules:
+        - host: shop.kubecracked.local
+          http:
+            paths:
+              - path: /api
+                pathType: Prefix
+                backend:
+                  service: {name: api, port: {number: 80}}
+              - path: /
+                pathType: Prefix
+                backend:
+                  service: {name: web, port: {number: 80}}
+    YAML
+solution:
+  notes: |
+    The Ingress's `tls` section becomes an HTTPS listener terminating TLS with the same Secret, its rules an
+    HTTPRoute attached to that listener (`sectionName: https`). An Ingress needs controller annotations for a
+    redirect; the Gateway API has a `RequestRedirect` filter, here on a route attached only to the `http`
+    listener. Once both paths answer through the Gateway, the Ingress can go.
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: shop-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+          hostname: shop.kubecracked.local
+        - name: https
+          protocol: HTTPS
+          port: 443
+          hostname: shop.kubecracked.local
+          tls:
+            mode: Terminate
+            certificateRefs:
+              - name: shop-tls
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: shop
+    spec:
+      parentRefs:
+        - name: shop-gw
+          sectionName: https
+      hostnames: [shop.kubecracked.local]
+      rules:
+        - matches:
+            - path: {type: PathPrefix, value: /api}
+          backendRefs:
+            - name: api
+              port: 80
+        - backendRefs:
+            - name: web
+              port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: shop-redirect
+    spec:
+      parentRefs:
+        - name: shop-gw
+          sectionName: http
+      hostnames: [shop.kubecracked.local]
+      rules:
+        - filters:
+            - type: RequestRedirect
+              requestRedirect:
+                scheme: https
+                statusCode: 301
+  script: |
+    kubectl wait gateway/shop-gw -n "$KC_NS" --for=condition=Programmed --timeout=120s
+    kubectl delete ingress shop -n "$KC_NS"
+checks:
+  - name: Gateway shop-gw is programmed
+    resource: gateways.gateway.networking.k8s.io
+    objName: shop-gw
+    timeout: 90s
+    assert:
+      - path: '.status.conditions[?(@.type=="Programmed")].status'
+        equals: "True"
+        message: shop-gw is not programmed yet (kubectl describe gateway shop-gw)
+  - name: https /api/orders reaches api with the shop-tls certificate
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      kubectl get secret shop-tls -n "$KC_NS" -o jsonpath='{.data.tls\.crt}' | base64 -d |
+        kubectl exec -i client -n "$KC_NS" -- sh -c 'cat > /tmp/shop.crt'
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --cacert /tmp/shop.crt \
+        --resolve shop.kubecracked.local:443:"$ip" https://shop.kubecracked.local/api/orders 2>&1 || true)
+      case "$out" in api-*) ;; *) echo "https://shop.kubecracked.local/api/orders through shop-gw answered: ${out:-nothing (TLS failed?)}"; exit 1;; esac
+  - name: https / reaches web with the shop-tls certificate
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      kubectl get secret shop-tls -n "$KC_NS" -o jsonpath='{.data.tls\.crt}' | base64 -d |
+        kubectl exec -i client -n "$KC_NS" -- sh -c 'cat > /tmp/shop.crt'
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --cacert /tmp/shop.crt \
+        --resolve shop.kubecracked.local:443:"$ip" https://shop.kubecracked.local/ 2>&1 || true)
+      case "$out" in web-*) ;; *) echo "https://shop.kubecracked.local/ through shop-gw answered: ${out:-nothing (TLS failed?)}"; exit 1;; esac
+  - name: http redirects to https with a 301
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 -o /dev/null -w '%{http_code} %{redirect_url}' \
+        --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/api/orders || true)
+      # The spec says implementations should drop :443 from the Location, but some keep it.
+      case "$out" in "301 https://shop.kubecracked.local/api/orders"|"301 https://shop.kubecracked.local:443/api/orders") ;;
+        *) echo "http answered: ${out:-nothing}"; exit 1;; esac
+  - name: Ingress shop is gone
+    resource: ingresses
+    objName: shop
+    absent: true
