@@ -39,14 +39,15 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	confirm := m.confirm
 	m.confirm = ""
 
+	tabs := tab(len(tabNames))
 	switch key {
 	case "ctrl+c", "q":
 		return m, tea.Quit
 	case "tab":
-		m.tab = (m.tab + 1) % 3
+		m.tab = (m.tab + 1) % tabs
 		return m, nil
 	case "shift+tab":
-		m.tab = (m.tab + 2) % 3
+		m.tab = (m.tab + tabs - 1) % tabs
 		return m, nil
 	case "1", "2", "3":
 		m.tab = tab(key[0] - '1')

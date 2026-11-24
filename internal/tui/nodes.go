@@ -219,12 +219,6 @@ func (m *model) viewNodes() string {
 	if len(p.nodes) > 0 {
 		lines = append(lines, "", theme.Dim.Render("shell: ")+theme.Soft.Render(p.nodes[p.cursor].shellCommand()))
 	}
-	keys := theme.Accent.Render("enter") + theme.Dim.Render(" shell on the node  ") +
-		theme.Accent.Render("c") + theme.Dim.Render(" copy command  ") +
-		theme.Accent.Render("r") + theme.Dim.Render(" refresh  ") +
-		theme.Accent.Render("esc") + theme.Dim.Render(" close")
-	bodyH := h - 2 - 2 // border, then the keys line and the blank line above it
-	body := lipgloss.NewStyle().Height(bodyH).MaxHeight(bodyH).Render(strings.Join(lines, "\n"))
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Violet).
-		Padding(0, 1).Width(w).Render(body + "\n\n" + keys)
+	keys := keyHints("enter", "shell on the node", "c", "copy command", "r", "refresh", "esc", "close")
+	return window(lines, keys, w, h)
 }

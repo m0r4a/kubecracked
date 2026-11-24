@@ -4,6 +4,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -247,39 +248,8 @@ func (m *model) rebuild() {
 	headerIdx := -1
 	for _, ch := range m.r.Catalog.Challenges {
 		p := m.prog[ch.ID]
-		if !f.Visible(ch, p.Done(), m.missing(ch)) {
+		if !f.Visible(ch, p.Done(), m.missing(ch)) || !m.matchesStatus(ch, p) || !matchesQuery(ch, q) {
 			continue
-		}
-		switch m.status {
-		case showTodo:
-			if p.Done() {
-				continue
-			}
-		case showStarted:
-			if ch.ID != m.active {
-				continue
-			}
-		case showAttempted:
-			if !p.Started() || p.Done() || ch.ID == m.active {
-				continue
-			}
-		case showDone:
-			if !p.Done() {
-				continue
-			}
-		}
-		if q != "" {
-			hay := strings.ToLower(strings.Join(append([]string{ch.ID, ch.Title, ch.Category, ch.Resource, ch.Type, fmt.Sprintf("lv%d", ch.Difficulty)}, ch.Resources...), " "))
-			ok := true
-			for _, w := range strings.Fields(q) {
-				if !strings.Contains(hay, w) {
-					ok = false
-					break
-				}
-			}
-			if !ok {
-				continue
-			}
 		}
 		title := m.r.Catalog.CategoryTitle(ch.Category)
 		if headerIdx < 0 || rows[headerIdx].header != title {
@@ -293,14 +263,10 @@ func (m *model) rebuild() {
 		rows = append(rows, row{ch: ch})
 	}
 	m.rows = rows
-	m.cursor = -1
-	for i, r := range rows {
-		if r.ch != nil && (m.cursor < 0 || r.ch.ID == prevID) {
-			m.cursor = i
-			if r.ch.ID == prevID {
-				break
-			}
-		}
+	// Keep the selected challenge if it's still listed, else select the first one.
+	m.cursor = slices.IndexFunc(rows, func(r row) bool { return r.ch != nil && r.ch.ID == prevID })
+	if m.cursor < 0 {
+		m.cursor = slices.IndexFunc(rows, func(r row) bool { return r.ch != nil })
 	}
 	m.clampScroll()
 	newID := ""
@@ -310,6 +276,34 @@ func (m *model) rebuild() {
 	// Keep the scroll position unless the selection changed, so a verify
 	// report stays in view.
 	m.refreshDetail(newID != prevID)
+}
+
+// matchesStatus applies the status filter (f).
+func (m *model) matchesStatus(ch *challenge.Challenge, p store.Progress) bool {
+	switch m.status {
+	case showTodo:
+		return !p.Done()
+	case showStarted:
+		return ch.ID == m.active
+	case showAttempted:
+		return p.Started() && !p.Done() && ch.ID != m.active
+	case showDone:
+		return p.Done()
+	}
+	return true
+}
+
+// matchesQuery reports whether every word of the search query q appears in
+// the challenge's id, title, category, resources, type or level.
+func matchesQuery(ch *challenge.Challenge, q string) bool {
+	fields := append([]string{ch.ID, ch.Title, ch.Category, ch.Resource, ch.Type, fmt.Sprintf("lv%d", ch.Difficulty)}, ch.Resources...)
+	hay := strings.ToLower(strings.Join(fields, " "))
+	for _, w := range strings.Fields(q) {
+		if !strings.Contains(hay, w) {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *model) move(delta int) {
@@ -425,7 +419,6 @@ func (m *model) layout() {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	var cmds []tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -621,21 +614,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	var cmd tea.Cmd
 	switch m.tab {
 	case tabChallenges:
-		var cmd tea.Cmd
 		m.detail, cmd = m.detail.Update(msg)
-		cmds = append(cmds, cmd)
 	case tabProgress:
-		var cmd tea.Cmd
 		m.progress, cmd = m.progress.Update(msg)
-		cmds = append(cmds, cmd)
 	case tabHelp:
-		var cmd tea.Cmd
 		m.help, cmd = m.help.Update(msg)
-		cmds = append(cmds, cmd)
 	}
-	return m, tea.Batch(cmds...)
+	return m, cmd
 }
 
 // watchTick schedules the next tick of the current watch chain.

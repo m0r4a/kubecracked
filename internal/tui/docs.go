@@ -204,16 +204,26 @@ func (m *model) viewDocs() string {
 		lines = append(lines, "", sectionTitle("kubectl explain "+d.ran, inner), output)
 	}
 	// Ordered by use: read the doc, then the copy actions.
-	keys := theme.Accent.Render("enter") + theme.Dim.Render(" open  ") +
-		theme.Accent.Render("u") + theme.Dim.Render(" copy url  ") +
-		theme.Accent.Render("x") + theme.Dim.Render(" explain  ") +
-		theme.Accent.Render("c") + theme.Dim.Render(" copy command  ") +
-		theme.Accent.Render("J/K") + theme.Dim.Render(" scroll  ") +
-		theme.Accent.Render("esc") + theme.Dim.Render(" close")
+	keys := keyHints("enter", "open", "u", "copy url", "x", "explain", "c", "copy command", "J/K", "scroll", "esc", "close")
+	return window(lines, keys, w, h)
+}
+
+// window frames a floating window (docs, nodes) of outer size w×h: lines on
+// top, cut to fit, and the key hints at the bottom.
+func window(lines []string, keys string, w, h int) string {
 	bodyH := h - 2 - 2 // border, then the keys line and the blank line above it
 	body := lipgloss.NewStyle().Height(bodyH).MaxHeight(bodyH).Render(strings.Join(lines, "\n"))
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Violet).
 		Padding(0, 1).Width(w).Render(body + "\n\n" + keys)
+}
+
+// keyHints renders key/description pairs: keyHints("enter", "open", "esc", "close").
+func keyHints(pairs ...string) string {
+	var parts []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		parts = append(parts, theme.Accent.Render(pairs[i])+theme.Dim.Render(" "+pairs[i+1]))
+	}
+	return strings.Join(parts, theme.Dim.Render("  "))
 }
 
 // withOverlay draws the open window (docs or nodes) over screen. The rows

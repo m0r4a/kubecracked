@@ -487,12 +487,10 @@ func (m *model) viewKeys() string {
 	default:
 		keys = []kb{{"↑↓", "scroll"}, {"tab", "view"}, {"q", "quit"}}
 	}
-	var parts []string
-	for _, k := range keys {
-		parts = append(parts, theme.Accent.Render(k.k)+" "+theme.Dim.Render(k.d))
-	}
+	// As many keys as fit on one line.
 	out := " "
-	for _, p := range parts {
+	for _, k := range keys {
+		p := theme.Accent.Render(k.k) + " " + theme.Dim.Render(k.d)
 		if lipgloss.Width(out)+lipgloss.Width(p)+2 > m.width {
 			break
 		}
