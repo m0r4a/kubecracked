@@ -17,15 +17,8 @@ kubectl errors, non-atomic completion and the missing API timeout.
 
 ## P2: robustness and UX
 
-### ✨ Embedded terminal (`t`): rough edges
-`internal/tui/term.go`.
-- Nerd Font glyphs (zsh prompts) make the pane's right border shift in kitty. Not reproduced in tmux on 2026-11-24:
-  `x/vt` gives the prompt's glyphs (U+F303, U+E0B0, U+E0B4, U+E0B6, all East Asian Width "ambiguous") one cell, like
-  lipgloss, and every row of the pane is exactly the screen width. So kitty probably draws them wider than one cell.
-  Next step: in kitty, `printf` those glyphs followed by `|` outside kc and see whether the bar moves, before changing
-  the renderer.
-- Keybindings are provisional (the owner uses a Corne with a Spanish layout); `alt+h`/`alt+q`/`alt+l` shadow zsh
-  run-help/push-line/down-case-word (`alt+c` was avoided: fzf's cd widget).
+None open. The embedded shell's keys are final (the owner accepted losing zsh's `alt+h`/`alt+q`/`alt+l`/`alt+d`/
+`alt+n` inside it), and the Nerd Font width issue is fine as it is.
 
 ## P3: refactors
 
@@ -37,16 +30,19 @@ instead of package globals, and per-check validation (`Check.problems`).
 ## Tests and CI
 
 - 🧪 Unit tests now cover every package with logic (table in docs/testing.md), including a TUI golden snapshot
-  (`internal/tui/testdata/initial.golden`, no cluster). Still thin: `verify/engine.go` check types (they need a
-  cluster or a fake `kube.Client`) and TUI key handling beyond the first screen.
+  (`internal/tui/testdata/initial.golden`) and the verify engine's check types against client-go fakes
+  (`kube/kubetest`), all without a cluster. Still thin: `exec` and `helm` checks (they shell out), `cli` (flag and
+  kubeconfig precedence in `newApp`) and TUI key handling beyond the first screen.
 - 🧪 **`kc dev test --sabotage`** (done 2026-11-24): deletes a cleanup challenge's namespaces and cleanup
   resources and expects verification to fail. All 8 cleanup challenges pass it. It doesn't cover subtler shortcuts
   (recreating a protected object with the same name), which the UID guards handle per challenge.
-- 🧪 **Full regression** (recipe in `docs/testing.md`): last run 2026-11-24 on 297 challenges, all green after
-  fixing ops-012 (its setup waited for one CoreDNS replica to break, not both). Timing-sensitive ones to watch: `hpa-004` (metrics-server + HPA sync), `cnp-007` (Hubble ring buffer),
-  `pods-027` (preStop timing), `cleanup-007` (long setup), `ops-018` (flapping node), `deploy-018`, `ds-006`,
-  `deploy-006` and `deploy-007` (rollouts sampled inside the 30s check cap), `ing-005` (failed once in a parallel
-  run, passed on every rerun), `cm-008` and `secret-007` (kubelet volume refresh, up to ~2 minutes).
+- 🧪 **Full regression** (recipe in `docs/testing.md`): last run 2026-11-24 on Kubernetes 1.36.4, 297 challenges,
+  all green. On 1.36 it caught ops-011 (etcd 3.6 has no `etcdctl-3.5`, the restore silently did nothing and etcd
+  started empty, wiping the cluster); `kc dev test` now stops when the cluster is broken. Timing-sensitive ones to
+  watch: `hpa-004` (metrics-server + HPA sync), `cnp-007` (Hubble ring buffer), `pods-027` (preStop timing),
+  `cleanup-007` (long setup), `ops-018` (flapping node), `deploy-018`, `ds-006`, `deploy-006` and `deploy-007`
+  (rollouts sampled inside the 30s check cap), `ing-005` and `pdb-004` (each failed once in a parallel run, passed
+  on every rerun), `cm-008` and `secret-007` (kubelet volume refresh, up to ~2 minutes).
 - 🧪 **CI** (GitHub Actions): `go vet`, `go test`, `kc lint` on every push. Optionally a nightly job that runs
   `just kind-up` + `just dev-test` and `just dev-test-negative`. It takes ~15 minutes and catches API/image drift.
 
