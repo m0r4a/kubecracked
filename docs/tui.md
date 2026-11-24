@@ -213,7 +213,7 @@ and given up, `IconNew` new,
 ## Layout and rendering
 
 ```
-header      logo · context · version · nodes · requirements      points · streak · done/total
+header      logo - context - version - nodes - requirements      points - streak - done/total
 tabs        1 Challenges  2 Progress  3 Help   [active filters]
 body        ┌ list (40%, 40..64 cols) ┐ ┌ detail viewport ────────────────┐
             │                         │ │ meta line, warnings              │

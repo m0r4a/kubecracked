@@ -337,9 +337,9 @@ func (m *model) fitTerm() {
 
 // termTitle is the one-line header of the description in terminal mode.
 func (m *model) termTitle(ch *challenge.Challenge, p store.Progress) string {
-	t := theme.Accent.Bold(true).Render(ch.Title) + theme.Dim.Render(" · "+ch.ID)
+	t := theme.Accent.Bold(true).Render(ch.Title) + theme.Dim.Render(" - "+ch.ID)
 	if ch.NS() != "" {
-		t += theme.Dim.Render(" · ns ") + theme.Soft.Render(ch.NS())
+		t += theme.Dim.Render(" - ns ") + theme.Soft.Render(ch.NS())
 	}
 	return t + "  " + m.metaLine(ch, p)
 }
@@ -411,9 +411,9 @@ func (m *model) termHelp() {
 		if m.term.namespace != "" {
 			ctx += " (ns " + m.term.namespace + ")"
 		}
-		ctx += " · "
+		ctx += " - "
 	}
-	m.setMsg(msgInfo, "%s%s or %s goes back to the list (the shell keeps running) · exit closes it", ctx, termKeyHide, termKeyHide2)
+	m.setMsg(msgInfo, "%s%s or %s goes back to the list (the shell keeps running) - exit closes it", ctx, termKeyHide, termKeyHide2)
 }
 
 func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -428,7 +428,7 @@ func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case termKeyHide, termKeyHide2:
 		m.termShown = false
-		m.setMsg(msgInfo, "terminal hidden · t brings it back")
+		m.setMsg(msgInfo, "terminal hidden - t brings it back")
 		m.layout()
 		return m, nil
 	case termKeyVerify:

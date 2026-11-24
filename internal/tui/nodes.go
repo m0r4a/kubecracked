@@ -176,7 +176,7 @@ func (m *model) runInShell(command string) tea.Cmd {
 	m.term.scroll = 0
 	t := m.term
 	t.send(func() { t.emu.SendText(command + "\r") })
-	m.setMsg(msgInfo, "running %s · exit returns to your shell", command)
+	m.setMsg(msgInfo, "running %s - exit returns to your shell", command)
 	return cmd
 }
 
@@ -185,7 +185,7 @@ func (m *model) viewNodes() string {
 	p := m.nodes
 	w, h := m.docsSize()
 	inner := w - 4
-	lines := []string{theme.Accent.Render("Nodes") + theme.Dim.Render(" · a root shell on any node"), ""}
+	lines := []string{theme.Accent.Render("Nodes") + theme.Dim.Render(" - a root shell on any node"), ""}
 	if p.note != "" {
 		lines = append(lines, theme.Warning.Render(lipgloss.NewStyle().Width(inner).Render(p.note)), "")
 	}

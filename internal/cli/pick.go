@@ -58,9 +58,9 @@ func probe(r *runner.Runner) (kube.Env, error) {
 // printPick shows a suggested challenge: why it was picked, and how to start it.
 func printPick(ch *challenge.Challenge, p store.Progress, why string) {
 	line := theme.Title.Render(ch.Title) + "  " + theme.Soft.Render(ch.ID) + "  " + theme.Difficulty(ch.Difficulty) +
-		theme.Dim.Render(fmt.Sprintf("  lv%d · %s", ch.Difficulty, ch.Type))
+		theme.Dim.Render(fmt.Sprintf("  lv%d - %s", ch.Difficulty, ch.Type))
 	if len(ch.Tags) > 0 {
-		line += theme.Dim.Render(" · " + strings.ToUpper(strings.Join(ch.Tags, " ")))
+		line += theme.Dim.Render(" - " + strings.ToUpper(strings.Join(ch.Tags, " ")))
 	}
 	lipgloss.Println(line)
 	if why != "" {

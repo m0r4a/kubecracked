@@ -453,9 +453,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			switch msg.op {
 			case "start":
-				m.setMsg(msgOK, "ready · follow How to solve (t opens a shell, v verifies)")
+				m.setMsg(msgOK, "ready - follow How to solve (t opens a shell, v verifies)")
 			case "reset":
-				m.setMsg(msgOK, "reset done · press c to confirm it's clean")
+				m.setMsg(msgOK, "reset done - press c to confirm it's clean")
 				delete(m.reports, msg.id)
 				delete(m.tips, msg.id)
 				delete(m.cleanups, msg.id)

@@ -256,13 +256,13 @@ func (m *model) viewHeader() string {
 				feats = append(feats, theme.Dim.Render(theme.IconFail+" "+r))
 			}
 		}
-		cluster = " " + theme.Soft.Render(m.env.Context) + theme.Dim.Render(" "+m.env.ServerVersion+fmt.Sprintf(" · %d nodes  ", m.env.Nodes)) + strings.Join(feats, " ")
+		cluster = " " + theme.Soft.Render(m.env.Context) + theme.Dim.Render(" "+m.env.ServerVersion+fmt.Sprintf(" - %d nodes  ", m.env.Nodes)) + strings.Join(feats, " ")
 	} else if m.env.Err != nil {
 		cluster = " " + theme.Bad.Render("cluster unreachable")
 	}
 	total := len(m.r.Catalog.Challenges)
-	right := theme.Accent.Render(fmt.Sprintf("%d pts", m.stats.Points)) + theme.Dim.Render(" · ") +
-		theme.Soft.Render(fmt.Sprintf(theme.IconStreak+" %d", m.stats.Streak)) + theme.Dim.Render(" · ") +
+	right := theme.Accent.Render(fmt.Sprintf("%d pts", m.stats.Points)) + theme.Dim.Render(" - ") +
+		theme.Soft.Render(fmt.Sprintf(theme.IconStreak+" %d", m.stats.Streak)) + theme.Dim.Render(" - ") +
 		theme.Soft.Render(fmt.Sprintf("%d/%d", m.stats.Completed, total))
 	gap := m.width - lipgloss.Width(logo) - lipgloss.Width(cluster) - lipgloss.Width(right)
 	if gap < 1 {
@@ -296,7 +296,7 @@ func (m *model) viewTabs() string {
 			tags = append(tags, "config filters off")
 		}
 		if len(tags) > 0 {
-			extra = "  " + theme.Dim.Render(strings.Join(tags, " · "))
+			extra = "  " + theme.Dim.Render(strings.Join(tags, " - "))
 		}
 	}
 	return strings.Join(parts, " ") + extra

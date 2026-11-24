@@ -142,7 +142,7 @@ func (m *model) docsSize() (int, int) {
 
 // docsList renders the header and the list of docs, inner cells wide.
 func (d *docsPanel) docsList(inner int) []string {
-	lines := []string{theme.Accent.Render("Docs") + theme.Dim.Render(" · "+d.ch.Title), ""}
+	lines := []string{theme.Accent.Render("Docs") + theme.Dim.Render(" - "+d.ch.Title), ""}
 	for i, doc := range d.ch.Docs {
 		title := lipgloss.NewStyle().Foreground(theme.Lilac).Render(truncate(doc.Title, inner))
 		if i == d.cursor {

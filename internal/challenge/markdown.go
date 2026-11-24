@@ -19,12 +19,12 @@ func (c *Challenge) Markdown(r Reveal) string {
 	if ns == "" {
 		ns = "none"
 	}
-	fmt.Fprintf(&b, "`%s` · **%s** · namespace `%s`", c.ID, c.Type, ns)
+	fmt.Fprintf(&b, "`%s` - **%s** - namespace `%s`", c.ID, c.Type, ns)
 	if len(c.Requires) > 0 {
-		fmt.Fprintf(&b, " · requires *%s*", strings.Join(c.Requires, ", "))
+		fmt.Fprintf(&b, " - requires *%s*", strings.Join(c.Requires, ", "))
 	}
 	if len(c.Tags) > 0 {
-		fmt.Fprintf(&b, " · %s", strings.ToUpper(strings.Join(c.Tags, " ")))
+		fmt.Fprintf(&b, " - %s", strings.ToUpper(strings.Join(c.Tags, " ")))
 	}
 	b.WriteString("\n\n")
 	b.WriteString(c.BodyMarkdown(r))
@@ -80,7 +80,7 @@ func (c *Challenge) DocsMarkdown(visible bool) string {
 	var b strings.Builder
 	b.WriteString("## Docs\n\n")
 	for _, d := range c.Docs {
-		fmt.Fprintf(&b, "- **%s** · %s\n  %s\n", d.Title, d.Summary, d.URL)
+		fmt.Fprintf(&b, "- **%s** - %s\n  %s\n", d.Title, d.Summary, d.URL)
 		if d.Explain != "" {
 			fmt.Fprintf(&b, "  `kubectl explain %s`\n", d.Explain)
 		}

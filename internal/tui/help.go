@@ -14,20 +14,20 @@ You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecra
 
 | key | action |
 |---|---|
-| j/k, ↑/↓ | move · **[ ]** jump category · **g/G** top/bottom · **a** a random challenge you can start |
+| j/k, ↑/↓ | move - **[ ]** jump category - **g/G** top/bottom - **a** a random challenge you can start |
 | J/K, pgup/pgdn | scroll the description |
-| s / enter | start (set up) the challenge · **!** then **s** bypasses a lock |
+| s / enter | start (set up) the challenge - **!** then **s** bypasses a lock |
 | e | open the challenge's file in $EDITOR (only when it has one: answer.txt or a starter file) |
 | t | shell in the workspace, under the description (see above for its keys) |
-| v | verify now · **w** toggle watch mode |
+| v | verify now - **w** toggle watch mode |
 | h | reveal the next hint (−15% points each) |
 | n | nodes: a root shell on any node, for the node troubleshooting challenges |
 | d | docs: official pages and ` + "`kubectl explain`" + ` for the challenge (in troubleshoot and fix challenges, after the first hint) |
 | S | show the reference solution (points drop to 20%) |
 | r | reset: delete namespace + everything the challenge created |
 | c | check that you cleaned up (bonus once completed) |
-| / | search · **f** cycle status (all, todo, in progress, attempted, done) · **F** toggle config filters |
-| tab, 1-3 | switch views · **q** quit |
+| / | search - **f** cycle status (all, todo, in progress, attempted, done) - **F** toggle config filters |
+| tab, 1-3 | switch views - **q** quit |
 
 ## Scoring
 

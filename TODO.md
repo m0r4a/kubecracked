@@ -3,7 +3,7 @@
 Findings from a full read of the code, ordered by priority. Each item says where, why it matters and a suggested fix.
 Most are small and self-contained, so they make good first changes for getting to know the codebase.
 
-Legend: 🐞 bug · 🎯 correctness risk · ✨ UX · 🧹 refactor · 🧪 tests/CI · 🔒 security
+Legend: 🐞 bug - 🎯 correctness risk - ✨ UX - 🧹 refactor - 🧪 tests/CI - 🔒 security
 
 ---
 

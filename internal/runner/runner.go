@@ -131,7 +131,7 @@ func (r *Runner) writeWorkspace(ch *challenge.Challenge, log Log) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	readme := fmt.Sprintf("# %s\n\n> `%s` · difficulty %d/10 · %s · namespace `%s`\n\n%s\n\nVerify with: `kc verify %s`\n",
+	readme := fmt.Sprintf("# %s\n\n> `%s` - difficulty %d/10 - %s - namespace `%s`\n\n%s\n\nVerify with: `kc verify %s`\n",
 		ch.Title, ch.ID, ch.Difficulty, ch.Type, orNone(ch.NS()), strings.TrimSpace(ch.Description), ch.ID)
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(readme), 0o644); err != nil {
 		return err
@@ -222,7 +222,7 @@ func applyCmd(ch *challenge.Challenge, file string) string {
 // cluster is checked, so the user creates whatever files they want.
 func solutionHeader(ch *challenge.Challenge) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s · %s\n#\n", ch.ID, ch.Title)
+	fmt.Fprintf(&b, "# %s - %s\n#\n", ch.ID, ch.Title)
 	b.WriteString("# Write the manifest(s) for this challenge below (separate several with ---): this file is\n")
 	b.WriteString("# checked too. Then apply them:\n")
 	fmt.Fprintf(&b, "#   %s\n", applyCmd(ch, "solution.yaml"))
