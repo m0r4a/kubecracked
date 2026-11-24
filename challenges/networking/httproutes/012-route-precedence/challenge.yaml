@@ -1,0 +1,301 @@
+id: hr-012
+title: The route that never wins
+category: networking
+resource: httproutes
+resources: [gateways]
+type: troubleshoot
+difficulty: 5
+requires: [gateway-api]
+prereqs: [hr-003]
+description: |
+  `kc-hr-012` runs the shop behind Gateway `shop-gw` (HTTP, port 80) for host `shop.kubecracked.local`.
+  HTTPRoute `shop` (owned by the platform team) sends `/cart` to Service `cart` and everything else to `web`.
+
+  The marketing team added their own HTTPRoute, `promo`, so that **cart requests carrying the header
+  `x-promo: "yes"`** go to Service `promo` instead. Since then nothing has changed: `promo` reports Accepted,
+  yet it never gets a single request.
+
+  Fix it so that, for host `shop.kubecracked.local`:
+
+  - `/cart` and `/cart/items` **with** `x-promo: yes` go to `promo`;
+  - `/cart` and `/cart/items` **without** the header (or with another value) go to `cart`;
+  - `/` and `/products` go to `web`.
+
+  Keep both HTTPRoutes, `shop` and `promo`, Accepted.
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "Compare the matches of `promo` with the `/cart` rule of `shop`. When two routes match a request equally well, which one wins?"
+  - "Ties between routes go to the oldest route. A rule wins on merit only by being more specific: add the header match to `promo`'s rule."
+docs:
+  - title: "HTTPRoute: matches and precedence"
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#matches
+    summary: How the Gateway picks a rule when several match, across routes too
+    explain: httproutes.spec.rules.matches.headers
+  - title: HTTP routing
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/http-routing/
+    summary: Route by hostname, path and header to different backends
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cart
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: cart}
+      template:
+        metadata:
+          labels: {app: cart}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: cart
+    spec:
+      selector: {app: cart}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: promo
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: promo}
+      template:
+        metadata:
+          labels: {app: promo}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: promo
+    spec:
+      selector: {app: promo}
+      ports:
+        - port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: shop-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: shop
+    spec:
+      parentRefs:
+        - name: shop-gw
+      hostnames: [shop.kubecracked.local]
+      rules:
+        - matches:
+            - path: {type: PathPrefix, value: /cart}
+          backendRefs:
+            - name: cart
+              port: 80
+        - backendRefs:
+            - name: web
+              port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, deployment/cart, deployment/promo, pod/client]
+  script: |
+    # promo comes later than shop, as it did in real life.
+    sleep 2
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: promo
+    spec:
+      parentRefs:
+        - name: shop-gw
+      hostnames: [shop.kubecracked.local]
+      rules:
+        - matches:
+            - path: {type: PathPrefix, value: /cart}
+          backendRefs:
+            - name: promo
+              port: 80
+    YAML
+solution:
+  notes: |
+    Both routes had a rule matching `PathPrefix /cart` with nothing else, an exact tie. Gateway API breaks ties
+    between routes by age (the oldest `creationTimestamp` wins, then the name in alphabetical order), so `shop`
+    took every `/cart` request and `promo` was Accepted but useless. The header the marketing team meant to
+    match was never written into the rule.
+
+    Within the same path, a match with more headers is more specific and wins regardless of age, so adding
+    `x-promo: yes` to `promo`'s rule makes it win for exactly those requests. Precedence goes: exact path,
+    longest prefix, method, number of headers, number of query parameters, then age and name.
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: promo
+    spec:
+      parentRefs:
+        - name: shop-gw
+      hostnames: [shop.kubecracked.local]
+      rules:
+        - matches:
+            - path: {type: PathPrefix, value: /cart}
+              headers:
+                - name: x-promo
+                  value: "yes"
+          backendRefs:
+            - name: promo
+              port: 80
+    YAML
+checks:
+  - name: HTTPRoute shop is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: shop
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: shop is not accepted by its Gateway (kubectl describe httproute shop)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of shop don't resolve (kubectl describe httproute shop)
+  - name: HTTPRoute promo is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: promo
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: promo is not accepted by its Gateway (kubectl describe httproute promo)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of promo don't resolve (kubectl describe httproute promo)
+  - name: "/cart with x-promo: yes goes to promo"
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 -H 'x-promo: yes' --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/cart || true)
+      case "$out" in promo-*) ;; *) echo "/cart was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: "/cart/items with x-promo: yes goes to promo"
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 -H 'x-promo: yes' --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/cart/items || true)
+      case "$out" in promo-*) ;; *) echo "/cart/items was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: "/cart without the header goes to cart"
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/cart || true)
+      case "$out" in cart-*) ;; *) echo "/cart was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: "/cart/items with x-promo: no goes to cart"
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 -H 'x-promo: no' --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/cart/items || true)
+      case "$out" in cart-*) ;; *) echo "/cart/items was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: "/products goes to web"
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/products || true)
+      case "$out" in web-*) ;; *) echo "/products was answered by: ${out:-nothing}"; exit 1;; esac

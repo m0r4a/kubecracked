@@ -1,0 +1,111 @@
+id: svc-015
+title: Peers that wait for each other
+category: networking
+resource: services
+resources: [statefulsets, endpointslices]
+type: troubleshoot
+difficulty: 5
+prereqs: [svc-006, sts-001]
+description: |
+  StatefulSet `peers` in `kc-svc-015` runs a 3-member cluster behind the headless Service `peers`. Like many
+  clustered databases, a member only reports **Ready** once it can resolve the DNS names of **all** its peers
+  (`peers-0.peers.kc-svc-015.svc.cluster.local` and so on), and the Pods start in parallel.
+
+  None of them ever becomes Ready.
+
+  Make all 3 `peers` Pods Ready. Don't change the readiness probe, the replica count or the Pod management
+  policy, and keep `peers` as the StatefulSet's `serviceName`.
+hints:
+  - "From one of the Pods, `nslookup peers-1.peers.kc-svc-015.svc.cluster.local`. Which Pods does the headless Service publish DNS records for?"
+  - "A Service only publishes ready endpoints by default. A field on the Service makes it publish not-ready ones too."
+docs:
+  - title: "Service: publishNotReadyAddresses"
+    url: https://kubernetes.io/docs/reference/kubernetes-api/service-resources/service-v1/#ServiceSpec
+    summary: The Service field that publishes endpoints whether or not the Pods are ready
+    explain: services.spec.publishNotReadyAddresses
+  - title: "StatefulSets: stable network ID"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-network-id
+    summary: Per-Pod DNS names through a headless Service
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: peers
+    spec:
+      clusterIP: None
+      selector: {app: peers}
+      ports:
+        - name: peer
+          port: 7000
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: peers
+    spec:
+      serviceName: peers
+      replicas: 3
+      podManagementPolicy: Parallel
+      selector:
+        matchLabels: {app: peers}
+      template:
+        metadata:
+          labels: {app: peers}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: member
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              env:
+                - name: NS
+                  valueFrom:
+                    fieldRef: {fieldPath: metadata.namespace}
+              readinessProbe:
+                periodSeconds: 3
+                exec:
+                  command:
+                    - sh
+                    - -c
+                    - for i in 0 1 2; do nslookup peers-$i.peers.$NS.svc.cluster.local > /dev/null || exit 1; done
+  script: |
+    # kubectl wait -l fails while the controller hasn't created any Pod yet.
+    for _ in $(seq 1 60); do
+      [ "$(kubectl get pods -n "$KC_NS" -l app=peers -o name | wc -l)" -ge 3 ] && break
+      sleep 1
+    done
+    kubectl wait --for=jsonpath='{.status.phase}'=Running pod -l app=peers -n "$KC_NS" --timeout=120s
+solution:
+  notes: |
+    A headless Service only gets DNS records for the endpoints that are ready. Here readiness itself depends on
+    those records, so no Pod can ever become Ready: a deadlock. `publishNotReadyAddresses: true` makes the
+    EndpointSlice controller publish every Pod, ready or not, so each member can find the others while they're
+    still starting.
+
+    This is exactly what peer discovery needs (etcd, Cassandra, ZooKeeper charts set it on their headless
+    Service). Clients should still use a normal Service, which only routes to ready Pods.
+  script: |
+    kubectl patch service peers -n "$KC_NS" -p '{"spec":{"publishNotReadyAddresses":true}}'
+    kubectl rollout status statefulset/peers -n "$KC_NS" --timeout=120s
+checks:
+  - name: all 3 peers are Ready
+    resource: statefulsets
+    objName: peers
+    timeout: 120s
+    assert:
+      - path: .status.readyReplicas
+        equals: 3
+  - name: the StatefulSet is unchanged
+    resource: statefulsets
+    objName: peers
+    assert:
+      - path: .spec.replicas
+        equals: 3
+      - path: .spec.podManagementPolicy
+        equals: Parallel
+      - path: .spec.serviceName
+        equals: peers
+      - path: '.spec.template.spec.containers[0].readinessProbe.exec.command'
+        matches: 'nslookup peers-\$i\.peers\.\$NS'
+        message: the readiness probe was changed

@@ -1,0 +1,106 @@
+id: svc-014
+title: It works by IP, not by name
+category: networking
+resource: services
+resources: [pods]
+type: troubleshoot
+difficulty: 5
+prereqs: [svc-001]
+description: |
+  In `kc-svc-014`, Pod `client` must call Service `api` (port 80). From `client`,
+  `wget -qO- http://<api's ClusterIP>` works, but `wget -qO- http://api.kc-svc-014.svc.cluster.local` fails with
+  `bad address`. Other Pods in the cluster resolve Service names fine, and CoreDNS is healthy.
+
+  Make `client` resolve and reach `http://api.kc-svc-014.svc.cluster.local`. The Pod must still be called
+  `client`, run the same image and command, and live in `kc-svc-014`.
+hints:
+  - "Compare `/etc/resolv.conf` inside `client` with the one in any other Pod of the namespace."
+  - "Look at `dnsPolicy` in client's spec. Pod spec fields like this one can't be edited: recreate the Pod (`kubectl replace --force -f`)."
+docs:
+  - title: "DNS for Services and Pods: Pod's DNS policy"
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#pod-s-dns-policy
+    summary: Default, ClusterFirst, ClusterFirstWithHostNet and None, and what each puts in resolv.conf
+    explain: pods.spec.dnsPolicy
+  - title: Debugging DNS resolution
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+    summary: Check resolv.conf, CoreDNS and lookups from inside a Pod
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: nginx
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      dnsPolicy: Default
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/api, pod/client]
+solution:
+  notes: |
+    `dnsPolicy: Default` doesn't mean "the default": it makes the Pod inherit the **node's** resolver
+    configuration, which knows nothing about `cluster.local`. IPs still work because routing to a ClusterIP
+    doesn't involve DNS. The actual default is `ClusterFirst`, which points `/etc/resolv.conf` at CoreDNS and adds
+    the `svc.cluster.local` search domains.
+
+    `dnsPolicy` can't be changed on a running Pod, so the Pod is recreated. Host-network Pods are the usual place
+    to meet this: they get `Default` behaviour unless they ask for `ClusterFirstWithHostNet`.
+  script: |
+    kubectl delete pod client -n "$KC_NS" --wait
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    YAML
+    kubectl wait --for=condition=Ready pod/client -n "$KC_NS" --timeout=60s
+checks:
+  - name: client runs busybox with the same command
+    resource: pods
+    objName: client
+    timeout: 60s
+    assert:
+      - path: .status.phase
+        equals: Running
+      - path: '.spec.containers[0].image'
+        equals: busybox:1.37
+      - path: '.spec.containers[0].command'
+        matches: sleep 86400
+  - name: client reaches api by name
+    type: exec
+    pod: client
+    timeout: 30s
+    command: [wget, -qO-, -T, "3", http://api.kc-svc-014.svc.cluster.local]
+    output:
+      contains: Welcome to nginx
