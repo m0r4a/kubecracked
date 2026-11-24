@@ -1,0 +1,151 @@
+id: mwh-001
+title: The label that never shows up
+category: extensibility
+resource: mutatingwebhookconfigurations
+resources: [pods]
+type: troubleshoot
+difficulty: 5
+prereqs: [vwh-002]
+description: |
+  MutatingWebhookConfiguration `kc-mwh-001` should add the label `added-label: yes` to every **new** Pod in
+  `kc-mwh-001` (the cost-reporting tool needs it). The server, Deployment `admission` behind Service `admission`,
+  is up and answering. Yet new Pods never get the label, and the API server logs no errors.
+
+  Fix the webhook configuration so that every Pod **created** in `kc-mwh-001` gets `added-label: yes`, while Pods
+  created in `kc-mwh-001-other` are left alone. Keep it calling Service `admission` on path `/add-label`.
+
+  > The policy server is the Kubernetes e2e test webhook (`agnhost webhook`). On `/pods` it rejects any Pod with
+  > a container named `webhook-disallow`; `/add-label` adds the label `added-label: yes`.
+hints:
+  - "A webhook that's never called produces no errors at all. Read its `rules` and `namespaceSelector` slowly: when would it match?"
+  - "Two things are off: the operation it listens for, and the namespace name it selects."
+docs:
+  - title: Dynamic admission control
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+    summary: How the API server calls webhooks, their configuration, failure policy, timeouts and side effects
+    explain: mutatingwebhookconfigurations.webhooks.rules
+  - title: "Dynamic admission control: matching requests by rules"
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#matching-requests-rules
+    summary: Operations, API groups, versions and resources a webhook is called for
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: admission
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: admission}
+      template:
+        metadata:
+          labels: {app: admission}
+        spec:
+          containers:
+            - name: webhook
+              image: registry.k8s.io/e2e-test-images/agnhost:2.67.0
+              args: [webhook, --tls-cert-file=/tls/tls.crt, --tls-private-key-file=/tls/tls.key, --port=8443]
+              ports:
+                - containerPort: 8443
+              readinessProbe:
+                tcpSocket: {port: 8443}
+              volumeMounts:
+                - name: tls
+                  mountPath: /tls
+                  readOnly: true
+          volumes:
+            - name: tls
+              secret:
+                secretName: admission-tls
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: admission
+    spec:
+      selector: {app: admission}
+      ports:
+        - port: 443
+          targetPort: 8443
+  script: |
+    kubectl create namespace kc-mwh-001-other --dry-run=client -o yaml | kubectl apply -f -
+    # A self-signed serving certificate for admission.$KC_NS.svc, created once and kept on restarts.
+    if ! kubectl get secret admission-tls -n "$KC_NS" > /dev/null 2>&1; then
+      t=$(mktemp -d)
+      openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout "$t/tls.key" -out "$t/tls.crt" \
+        -subj "/CN=admission.$KC_NS.svc" -addext "subjectAltName=DNS:admission.$KC_NS.svc" 2> /dev/null
+      kubectl create secret tls admission-tls -n "$KC_NS" --cert="$t/tls.crt" --key="$t/tls.key"
+      kubectl create configmap admission-ca -n "$KC_NS" --from-file=ca.crt="$t/tls.crt"
+      rm -rf "$t"
+    fi
+    ca=$(kubectl get configmap admission-ca -n "$KC_NS" -o jsonpath='{.data.ca\.crt}' | base64 | tr -d '\n')
+    kubectl rollout status deployment/admission -n "$KC_NS" --timeout=180s
+    kubectl apply -f - <<YAML
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: MutatingWebhookConfiguration
+    metadata:
+      name: kc-mwh-001
+    webhooks:
+      - name: pods.kc-mwh-001.kubecracked.dev
+        clientConfig:
+          service:
+            name: admission
+            namespace: $KC_NS
+            path: /add-label
+            port: 443
+          caBundle: $ca
+        rules:
+          - operations: [UPDATE]
+            apiGroups: [""]
+            apiVersions: [v1]
+            resources: [pods]
+        namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kc-mwh-01
+        objectSelector:
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [admission]}
+        sideEffects: None
+        admissionReviewVersions: [v1]
+        failurePolicy: Fail
+    YAML
+solution:
+  notes: |
+    The webhook listened for `UPDATE` only, so Pod creations never reached it, and its `namespaceSelector` asked
+    for `kc-mwh-01`, a namespace that doesn't exist. A webhook that doesn't match is simply skipped: no error, no
+    event, which is what makes this kind of mistake hard to spot. `kubectl get mutatingwebhookconfiguration -o
+    yaml` and reading `rules` and the selectors is the way in.
+
+    Mutating webhooks run before validating ones (and before validating admission policies), and the API server
+    may call them again if a later mutation changes the object (`reinvocationPolicy`).
+  script: |
+    kubectl patch mutatingwebhookconfiguration kc-mwh-001 --type json -p '[
+      {"op": "replace", "path": "/webhooks/0/rules/0/operations", "value": ["CREATE"]},
+      {"op": "replace", "path": "/webhooks/0/namespaceSelector", "value": {"matchLabels": {"kubernetes.io/metadata.name": "kc-mwh-001"}}}
+    ]'
+checks:
+  - name: kc-mwh-001 still calls admission on /add-label
+    resource: mutatingwebhookconfigurations
+    objName: kc-mwh-001
+    namespace: ""
+    assert:
+      - path: .webhooks[*].clientConfig.service.name
+        equals: admission
+      - path: .webhooks[*].clientConfig.service.path
+        equals: /add-label
+  - name: a new Pod in kc-mwh-001 gets added-label=yes
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o jsonpath='{.metadata.labels.added-label}' 2>&1) || { echo "creating a Pod fails: $got"; exit 1; }
+      [ "$got" = yes ] || { echo "a new Pod in $KC_NS doesn't get added-label=yes"; exit 1; }
+  - name: Pods in kc-mwh-001-other are left alone
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl run kc-probe -n kc-mwh-001-other --image=busybox:1.37 --dry-run=server -o jsonpath='{.metadata.labels.added-label}' 2>&1) || { echo "creating a Pod in kc-mwh-001-other fails: $got"; exit 1; }
+      [ -z "$got" ] || { echo "Pods in kc-mwh-001-other get the label too"; exit 1; }
+cleanup:
+  namespaces: [kc-mwh-001-other]
+  resources:
+    - {resource: mutatingwebhookconfigurations, name: kc-mwh-001}

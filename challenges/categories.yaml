@@ -33,7 +33,7 @@ categories:
     resources: [ciliumnetworkpolicies, ciliumclusterwidenetworkpolicies, ciliumendpoints, ciliumidentities, ciliumloadbalancerippools]
   - id: extensibility
     title: Extensibility
-    resources: [customresourcedefinitions, apiservices]
+    resources: [customresourcedefinitions, apiservices, validatingwebhookconfigurations, mutatingwebhookconfigurations]
   - id: operations
     title: Nodes & Control Plane
     resources: [nodes, pods, secrets]

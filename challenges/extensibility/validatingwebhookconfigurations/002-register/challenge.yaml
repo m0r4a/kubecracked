@@ -1,0 +1,159 @@
+id: vwh-002
+title: Register an admission webhook
+category: extensibility
+resource: validatingwebhookconfigurations
+resources: [services, configmaps]
+type: build
+difficulty: 6
+prereqs: [vwh-001]
+description: |
+  Deployment `admission` in `kc-vwh-002` runs a policy server, behind Service `admission` (port 443, HTTPS). Its
+  certificate is self-signed; the CA to trust is in ConfigMap `admission-ca` (key `ca.crt`).
+
+  Register it with the API server: create a ValidatingWebhookConfiguration **`kc-vwh-002`** that:
+
+  - sends Pod **CREATE** requests to Service `admission` in `kc-vwh-002`, path **`/pods`**, trusting that CA;
+  - applies **only** to namespace `kc-vwh-002`: namespace `kc-vwh-002-other` must not be affected;
+  - **fails closed** (`failurePolicy: Fail`);
+  - declares it has no side effects (`kc verify` uses server-side dry runs, which only call such webhooks).
+
+  > The policy server is the Kubernetes e2e test webhook (`agnhost webhook`). On `/pods` it rejects any Pod with
+  > a container named `webhook-disallow`; `/add-label` adds the label `added-label: yes`.
+hints:
+  - "`caBundle` is the base64 of the PEM certificate: `kubectl get configmap admission-ca -o jsonpath='{.data.ca\\.crt}' | base64 -w0`."
+  - "Every namespace has the label `kubernetes.io/metadata.name`, so a `namespaceSelector` can pick one by name. Also set `sideEffects: None` and `admissionReviewVersions: [v1]`."
+docs:
+  - title: Dynamic admission control
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+    summary: How the API server calls webhooks, their configuration, failure policy, timeouts and side effects
+    explain: validatingwebhookconfigurations.webhooks.clientConfig
+  - title: "Dynamic admission control: matching requests by namespaceSelector"
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#matching-requests-namespaceselector
+    summary: Limit a webhook to some namespaces with a label selector
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: admission
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: admission}
+      template:
+        metadata:
+          labels: {app: admission}
+        spec:
+          containers:
+            - name: webhook
+              image: registry.k8s.io/e2e-test-images/agnhost:2.67.0
+              args: [webhook, --tls-cert-file=/tls/tls.crt, --tls-private-key-file=/tls/tls.key, --port=8443]
+              ports:
+                - containerPort: 8443
+              readinessProbe:
+                tcpSocket: {port: 8443}
+              volumeMounts:
+                - name: tls
+                  mountPath: /tls
+                  readOnly: true
+          volumes:
+            - name: tls
+              secret:
+                secretName: admission-tls
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: admission
+    spec:
+      selector: {app: admission}
+      ports:
+        - port: 443
+          targetPort: 8443
+  script: |
+    kubectl create namespace kc-vwh-002-other --dry-run=client -o yaml | kubectl apply -f -
+    # A self-signed serving certificate for admission.$KC_NS.svc, created once and kept on restarts.
+    if ! kubectl get secret admission-tls -n "$KC_NS" > /dev/null 2>&1; then
+      t=$(mktemp -d)
+      openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout "$t/tls.key" -out "$t/tls.crt" \
+        -subj "/CN=admission.$KC_NS.svc" -addext "subjectAltName=DNS:admission.$KC_NS.svc" 2> /dev/null
+      kubectl create secret tls admission-tls -n "$KC_NS" --cert="$t/tls.crt" --key="$t/tls.key"
+      kubectl create configmap admission-ca -n "$KC_NS" --from-file=ca.crt="$t/tls.crt"
+      rm -rf "$t"
+    fi
+    ca=$(kubectl get configmap admission-ca -n "$KC_NS" -o jsonpath='{.data.ca\.crt}' | base64 | tr -d '\n')
+    kubectl rollout status deployment/admission -n "$KC_NS" --timeout=180s
+solution:
+  notes: |
+    A webhook registration names *what* to send (`rules`: Pod CREATE), *where* (`clientConfig.service` plus the
+    path), and *how to trust it* (`caBundle`, the base64 PEM of the CA that signed the server's certificate; the
+    API server refuses to talk to it otherwise). The `namespaceSelector` on `kubernetes.io/metadata.name` scopes it
+    to one namespace, so a mistake or an outage stays contained.
+
+    The `objectSelector` leaving out `app=admission` matters in real life: a webhook that fails closed and
+    matches its own server's Pods can never be restarted once it's down.
+
+    `sideEffects: None` promises the webhook changes nothing outside the request; only such webhooks are called
+    for dry-run requests (others make them fail). `failurePolicy: Fail` rejects requests when the webhook can't
+    answer: right for a security policy, painful if the server goes down (see vwh-001).
+  script: |
+    ca=$(kubectl get configmap admission-ca -n "$KC_NS" -o jsonpath='{.data.ca\.crt}' | base64 | tr -d '\n')
+    kubectl apply -f - <<YAML
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingWebhookConfiguration
+    metadata:
+      name: kc-vwh-002
+    webhooks:
+      - name: pods.kc-vwh-002.kubecracked.dev
+        clientConfig:
+          service:
+            name: admission
+            namespace: $KC_NS
+            path: /pods
+            port: 443
+          caBundle: $ca
+        rules:
+          - operations: [CREATE]
+            apiGroups: [""]
+            apiVersions: [v1]
+            resources: [pods]
+        namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: $KC_NS
+        objectSelector:
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [admission]}
+        sideEffects: None
+        admissionReviewVersions: [v1]
+        failurePolicy: Fail
+    YAML
+checks:
+  - name: kc-vwh-002 fails closed
+    resource: validatingwebhookconfigurations
+    objName: kc-vwh-002
+    namespace: ""
+    assert:
+      - path: .webhooks[*].failurePolicy
+        equals: Fail
+  - name: a Pod with a container named webhook-disallow is rejected in kc-vwh-002
+    type: script
+    timeout: 60s
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name \
+        --overrides='{"spec":{"containers":[{"name":"webhook-disallow","image":"busybox:1.37"}]}}' 2>&1) && { echo "a Pod with a container named webhook-disallow was accepted"; exit 1; }
+      echo "$out" | grep -q 'unwanted container name' || { echo "that Pod was rejected, but not by the webhook: $out"; exit 1; }
+  - name: a normal Pod can be created in kc-vwh-002
+    type: script
+    timeout: 60s
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name 2>&1) || { echo "creating a Pod fails: $out"; exit 1; }
+  - name: kc-vwh-002-other is not affected
+    type: script
+    timeout: 60s
+    run: |
+      out=$(kubectl run kc-probe -n kc-vwh-002-other --image=busybox:1.37 --dry-run=server -o name \
+        --overrides='{"spec":{"containers":[{"name":"webhook-disallow","image":"busybox:1.37"}]}}' 2>&1) || { echo "kc-vwh-002-other is affected too: $out"; exit 1; }
+cleanup:
+  namespaces: [kc-vwh-002-other]
+  resources:
+    - {resource: validatingwebhookconfigurations, name: kc-vwh-002}

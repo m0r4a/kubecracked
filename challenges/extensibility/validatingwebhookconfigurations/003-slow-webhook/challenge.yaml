@@ -1,0 +1,158 @@
+id: vwh-003
+title: Every Pod takes five seconds
+category: extensibility
+resource: validatingwebhookconfigurations
+resources: [pods]
+type: troubleshoot
+difficulty: 6
+prereqs: [vwh-001]
+description: |
+  In `kc-vwh-003`, creating any Pod takes over five seconds, and on days the audit service is down, nothing can
+  be created at all. Both come from ValidatingWebhookConfiguration `kc-vwh-003`, which sends every new Pod to an
+  audit service (Deployment `admission`, path `/always-allow-delay-5s`). The audit service never rejects
+  anything: it only records what it sees, and missing a few records is acceptable.
+
+  Change the webhook configuration so that:
+
+  - creating a Pod in `kc-vwh-003` takes **less than 3 seconds**, even though the audit service stays slow;
+  - Pods can still be created when the audit service **doesn't answer** at all;
+  - the webhook stays registered, calling Service `admission` on path `/always-allow-delay-5s`.
+
+  > The audit service is the Kubernetes e2e test webhook (`agnhost webhook`): `/always-allow-delay-5s` allows
+  > everything after waiting 5 seconds.
+hints:
+  - "`kubectl explain validatingwebhookconfiguration.webhooks.timeoutSeconds`: how long does the API server wait today?"
+  - "When the timeout is hit, `failurePolicy` decides: `Fail` rejects the request, `Ignore` lets it through. An audit-only webhook can afford `Ignore`."
+docs:
+  - title: Dynamic admission control
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+    summary: How the API server calls webhooks, their configuration, failure policy, timeouts and side effects
+    explain: validatingwebhookconfigurations.webhooks.timeoutSeconds
+  - title: "Dynamic admission control: timeouts"
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#timeouts
+    summary: How long the API server waits for a webhook, and what happens then
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: admission
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: admission}
+      template:
+        metadata:
+          labels: {app: admission}
+        spec:
+          containers:
+            - name: webhook
+              image: registry.k8s.io/e2e-test-images/agnhost:2.67.0
+              args: [webhook, --tls-cert-file=/tls/tls.crt, --tls-private-key-file=/tls/tls.key, --port=8443]
+              ports:
+                - containerPort: 8443
+              readinessProbe:
+                tcpSocket: {port: 8443}
+              volumeMounts:
+                - name: tls
+                  mountPath: /tls
+                  readOnly: true
+          volumes:
+            - name: tls
+              secret:
+                secretName: admission-tls
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: admission
+    spec:
+      selector: {app: admission}
+      ports:
+        - port: 443
+          targetPort: 8443
+  script: |
+    # A self-signed serving certificate for admission.$KC_NS.svc, created once and kept on restarts.
+    if ! kubectl get secret admission-tls -n "$KC_NS" > /dev/null 2>&1; then
+      t=$(mktemp -d)
+      openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout "$t/tls.key" -out "$t/tls.crt" \
+        -subj "/CN=admission.$KC_NS.svc" -addext "subjectAltName=DNS:admission.$KC_NS.svc" 2> /dev/null
+      kubectl create secret tls admission-tls -n "$KC_NS" --cert="$t/tls.crt" --key="$t/tls.key"
+      kubectl create configmap admission-ca -n "$KC_NS" --from-file=ca.crt="$t/tls.crt"
+      rm -rf "$t"
+    fi
+    ca=$(kubectl get configmap admission-ca -n "$KC_NS" -o jsonpath='{.data.ca\.crt}' | base64 | tr -d '\n')
+    kubectl rollout status deployment/admission -n "$KC_NS" --timeout=180s
+    kubectl apply -f - <<YAML
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingWebhookConfiguration
+    metadata:
+      name: kc-vwh-003
+    webhooks:
+      - name: pods.kc-vwh-003.kubecracked.dev
+        clientConfig:
+          service:
+            name: admission
+            namespace: $KC_NS
+            path: /always-allow-delay-5s
+            port: 443
+          caBundle: $ca
+        rules:
+          - operations: [CREATE]
+            apiGroups: [""]
+            apiVersions: [v1]
+            resources: [pods]
+        namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: $KC_NS
+        objectSelector:
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [admission]}
+        sideEffects: None
+        admissionReviewVersions: [v1]
+        failurePolicy: Fail
+        timeoutSeconds: 10
+    YAML
+solution:
+  notes: |
+    The API server waited up to `timeoutSeconds: 10` for a webhook that always takes 5 seconds, so every Pod
+    paid 5 seconds, and with `failurePolicy: Fail` an unreachable audit service rejected everything. For a
+    webhook that only observes, a short `timeoutSeconds` (1-2) bounds the cost, and `failurePolicy: Ignore` lets
+    requests through when it times out or is down.
+
+    Every webhook adds its latency to every matching request, and they run one after another. Keep the timeout
+    short, scope webhooks tightly, and use `Fail` only for webhooks that enforce something.
+  script: |
+    kubectl patch validatingwebhookconfiguration kc-vwh-003 --type json -p '[
+      {"op": "replace", "path": "/webhooks/0/timeoutSeconds", "value": 2},
+      {"op": "replace", "path": "/webhooks/0/failurePolicy", "value": "Ignore"}
+    ]'
+checks:
+  - name: kc-vwh-003 still calls the audit service
+    resource: validatingwebhookconfigurations
+    objName: kc-vwh-003
+    namespace: ""
+    assert:
+      - path: .webhooks[*].clientConfig.service.name
+        equals: admission
+      - path: .webhooks[*].clientConfig.service.path
+        equals: /always-allow-delay-5s
+  - name: Pods can be created when the audit service doesn't answer
+    resource: validatingwebhookconfigurations
+    objName: kc-vwh-003
+    namespace: ""
+    assert:
+      - path: .webhooks[*].failurePolicy
+        equals: Ignore
+        message: with the audit service down or too slow, Pod creations are still rejected
+  - name: creating a Pod takes less than 3 seconds
+    type: script
+    timeout: 60s
+    run: |
+      start=$(date +%s%N)
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name 2>&1) || { echo "creating a Pod fails: $out"; exit 1; }
+      ms=$(( ($(date +%s%N) - start) / 1000000 ))
+      [ "$ms" -lt 3000 ] || { echo "creating a Pod took $ms ms"; exit 1; }
+cleanup:
+  resources:
+    - {resource: validatingwebhookconfigurations, name: kc-vwh-003}
