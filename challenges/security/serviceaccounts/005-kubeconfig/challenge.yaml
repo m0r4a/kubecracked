@@ -1,0 +1,93 @@
+id: sa-005
+title: A kubeconfig for the CI robot
+category: security
+resource: serviceaccounts
+resources: [roles, rolebindings]
+type: build
+difficulty: 4
+prereqs: [sa-003, role-001]
+description: |
+  The CI system needs its own kubeconfig file, separate from yours. ServiceAccount `ci` in `kc-sa-005` already
+  has the permissions it needs.
+
+  Write **`ci.kubeconfig`** in your workspace so that, used on its own, it:
+
+  - authenticates as ServiceAccount **`ci`** in `kc-sa-005` (with a token, valid for at least **1 hour**)
+  - talks to **this cluster's** API server, verifying its certificate (no `insecure-skip-tls-verify`)
+  - has a context named **`ci`**, set as the **current context**, with **`kc-sa-005`** as its default namespace
+
+  so `kubectl --kubeconfig ci.kubeconfig get pods` works with no other flags.
+hints:
+  - "`kubectl create token ci -n kc-sa-005 --duration=2h` gives a token. The server URL and the CA come from your own kubeconfig: `kubectl config view --minify --raw`."
+  - "Build it with `kubectl config --kubeconfig ci.kubeconfig set-cluster ...`, `set-credentials ci --token=...`, `set-context ci --cluster=... --user=ci --namespace=kc-sa-005` and `use-context ci`. `set-cluster` takes `--certificate-authority` (a file) with `--embed-certs`."
+docs:
+  - title: Organizing cluster access using kubeconfig files
+    url: https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
+    summary: Clusters, users and contexts, and how kubectl picks them
+  - title: Configure access to multiple clusters
+    url: https://kubernetes.io/docs/tasks/access-application-cluster/configure-access-multiple-clusters/
+    summary: Build a kubeconfig with kubectl config set-cluster, set-credentials and set-context
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: ci
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: ci
+    rules:
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: ci
+    subjects:
+      - kind: ServiceAccount
+        name: ci
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: ci
+solution:
+  notes: |
+    A kubeconfig ties a **cluster** (server URL and CA), a **user** (here a ServiceAccount token from the
+    TokenRequest API) and a default namespace together in a **context**. `kubectl config` edits any kubeconfig
+    file with `--kubeconfig`; `--embed-certs` stores the CA inline so the file works on its own.
+  script: |
+    server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+    kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > ca.crt
+    token=$(kubectl create token ci -n "$KC_NS" --duration=2h)
+    k="command kubectl --kubeconfig ci.kubeconfig"
+    $k config set-cluster kc --server="$server" --certificate-authority=ca.crt --embed-certs
+    $k config set-credentials ci --token="$token"
+    $k config set-context ci --cluster=kc --user=ci --namespace="$KC_NS"
+    $k config use-context ci
+    rm -f ca.crt
+checks:
+  - name: ci.kubeconfig authenticates as ServiceAccount ci
+    type: script
+    run: |
+      f="$KC_WORKSPACE/ci.kubeconfig"
+      [ -s "$f" ] || { echo "ci.kubeconfig not found in the workspace"; exit 1; }
+      who=$(env -u KUBECONFIG kubectl --kubeconfig "$f" auth whoami -o jsonpath='{.status.userInfo.username}' 2>&1) \
+        || { echo "kubectl --kubeconfig ci.kubeconfig fails: ${who##*: }"; exit 1; }
+      [ "$who" = "system:serviceaccount:kc-sa-005:ci" ] || { echo "ci.kubeconfig authenticates as '$who'"; exit 1; }
+  - name: its current context is ci, with kc-sa-005 as namespace
+    type: script
+    run: |
+      f="$KC_WORKSPACE/ci.kubeconfig"
+      [ "$(command kubectl --kubeconfig "$f" config current-context 2>/dev/null)" = "ci" ] || { echo "the current context isn't ci"; exit 1; }
+      ns=$(command kubectl --kubeconfig "$f" config view --minify -o jsonpath='{.contexts[0].context.namespace}')
+      [ "$ns" = "kc-sa-005" ] || { echo "context ci uses namespace '${ns:-default}'"; exit 1; }
+      env -u KUBECONFIG kubectl --kubeconfig "$f" get pods > /dev/null 2>&1 || { echo "kubectl get pods fails with ci.kubeconfig alone"; exit 1; }
+  - name: it verifies the server certificate
+    type: script
+    run: |
+      f="$KC_WORKSPACE/ci.kubeconfig"
+      ! grep -q 'insecure-skip-tls-verify: true' "$f" || { echo "ci.kubeconfig skips TLS verification"; exit 1; }

@@ -1,0 +1,96 @@
+id: pods-027
+title: Say goodbye before you go
+category: workloads
+resource: pods
+resources: [deployments]
+type: build
+difficulty: 4
+prereqs: [pods-007, deploy-001]
+description: |
+  When a Pod of Deployment `api` in `kc-pods-027` is deleted, it must first tell the load balancer to stop
+  sending it traffic, and it gets more time than usual to finish what it's doing.
+
+  Change `api` (keep its image, `busybox:1.37`, and its command) so that each Pod:
+
+  - right **before it's stopped**, runs `wget -qO- -T 3 http://registry/bye?pod=$HOSTNAME` (Service `registry`
+    logs every call)
+  - gets **45 seconds** to shut down before it's killed
+
+  kc checks it for real: it deletes one of `api`'s Pods and looks for its goodbye in `registry`'s log.
+hints:
+  - "Containers have `lifecycle` hooks. The one that runs before the container receives SIGTERM is `preStop`."
+  - "`lifecycle: {preStop: {exec: {command: [sh, -c, 'wget -qO- -T 3 http://registry/bye?pod=$HOSTNAME']}}}` in the container, and `terminationGracePeriodSeconds: 45` in the Pod spec."
+docs:
+  - title: Container lifecycle hooks
+    url: https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/
+    summary: postStart and preStop, how they run and what they block
+    explain: pods.spec.containers.lifecycle.preStop
+  - title: Termination of Pods
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination
+    summary: The grace period, preStop hooks and SIGTERM, step by step
+    explain: pods.spec.terminationGracePeriodSeconds
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: registry
+      labels: {app: registry}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: registry
+    spec:
+      selector: {app: registry}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: api
+              image: busybox:1.37
+              command: [sh, -c, "trap 'exit 0' TERM; while true; do sleep 1; done"]
+  waitFor: [pod/registry, deployment/api]
+solution:
+  notes: |
+    A `preStop` hook runs inside the container when the Pod is being deleted, **before** the container gets
+    SIGTERM, and the grace period counts down while it runs. `terminationGracePeriodSeconds` (30 by default) is
+    the total time the kubelet waits for the hook and the process before it sends SIGKILL. Here the hook
+    deregisters the Pod; in real clusters it's often a short `sleep` so endpoints have time to update.
+  script: |
+    kubectl patch deployment api -n "$KC_NS" -p '{"spec":{"template":{"spec":{"terminationGracePeriodSeconds":45,"containers":[{"name":"api","lifecycle":{"preStop":{"exec":{"command":["sh","-c","wget -qO- -T 3 http://registry/bye?pod=$HOSTNAME"]}}}}]}}}}'
+    kubectl rollout status deployment api -n "$KC_NS" --timeout=180s
+checks:
+  - name: api's Pods get 45 seconds to stop
+    resource: deployments
+    objName: api
+    assert:
+      - path: .spec.template.spec.terminationGracePeriodSeconds
+        equals: 45
+  - name: a deleted api Pod says goodbye to registry
+    type: script
+    timeout: 120s
+    run: |
+      kubectl rollout status deployment api -n "$KC_NS" --timeout=20s > /dev/null 2>&1 || { echo "api is still rolling out"; exit 1; }
+      pod=$(kubectl get pods -n "$KC_NS" -l app=api --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+      kubectl delete pod "$pod" -n "$KC_NS" --wait=false > /dev/null
+      for _ in $(seq 1 10); do
+        kubectl logs registry -n "$KC_NS" | grep -q "GET /bye?pod=$pod " && exit 0
+        sleep 2
+      done
+      echo "$pod was deleted without calling http://registry/bye?pod=$pod"; exit 1

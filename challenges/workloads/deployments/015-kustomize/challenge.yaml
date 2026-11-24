@@ -1,0 +1,87 @@
+id: deploy-015
+title: One base, a production overlay
+category: workloads
+resource: deployments
+resources: [services]
+type: build
+difficulty: 4
+prereqs: [deploy-001]
+description: |
+  `app/base/` in your workspace holds a plain Deployment and Service called `web`, shared by every environment.
+  Production needs a few differences, and nobody wants a second copy of the YAML.
+
+  Create a **kustomize overlay** in **`app/overlays/prod/`** that uses `app/base` without editing it, and apply
+  it to `kc-deploy-015`. Production gets:
+
+  - every object's name prefixed with **`prod-`** (so `prod-web`)
+  - the label **`env: prod`** on every object, including the Pods
+  - **3 replicas**
+  - image **`nginx:1.27-alpine`**
+
+  Then `prod-web` must have 3 available replicas, and Service `prod-web` must send traffic to them.
+hints:
+  - "kubectl has kustomize built in: `kubectl kustomize <dir>` renders, `kubectl apply -k <dir>` applies."
+  - "`app/overlays/prod/kustomization.yaml` with `resources: [../../base]`, `namePrefix: prod-`, `labels: [{pairs: {env: prod}, includeSelectors: true}]`, `replicas: [{name: web, count: 3}]` and `images: [{name: nginx, newTag: 1.27-alpine}]`."
+docs:
+  - title: Declarative management with Kustomize
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
+    summary: Bases, overlays, name prefixes, labels, replicas and image overrides
+  - title: kubectl kustomize
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_kustomize/
+    summary: Render a kustomization without applying it
+solution:
+  notes: |
+    An overlay lists the base under `resources` and describes only the differences. `namePrefix` renames every
+    object and fixes the references between them (the Service still finds the Deployment's Pods);
+    `labels` with `includeSelectors: true` adds a label to objects, templates and selectors; `replicas` and
+    `images` patch the Deployment without writing a patch by hand.
+  script: |
+    mkdir -p app/overlays/prod
+    cat > app/overlays/prod/kustomization.yaml <<'YAML'
+    resources:
+      - ../../base
+    namePrefix: prod-
+    labels:
+      - pairs:
+          env: prod
+        includeSelectors: true
+    replicas:
+      - name: web
+        count: 3
+    images:
+      - name: nginx
+        newTag: 1.27-alpine
+    YAML
+    kubectl apply -k app/overlays/prod -n "$KC_NS"
+    kubectl rollout status deployment prod-web -n "$KC_NS" --timeout=120s
+checks:
+  - name: prod-web has 3 available replicas of nginx:1.27-alpine
+    resource: deployments
+    objName: prod-web
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 3
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: prod-web and its Pods are labelled env=prod
+    resource: deployments
+    objName: prod-web
+    assert:
+      - path: .metadata.labels.env
+        equals: prod
+      - path: .spec.template.metadata.labels.env
+        equals: prod
+  - name: Service prod-web sends traffic to the 3 Pods
+    type: script
+    timeout: 60s
+    run: |
+      [ "$(kubectl get service prod-web -n "$KC_NS" -o jsonpath='{.metadata.labels.env}' 2>/dev/null)" = "prod" ] || { echo "Service prod-web is missing or not labelled env=prod"; exit 1; }
+      n=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=prod-web -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c true || true)
+      [ "$n" = "3" ] || { echo "Service prod-web has $n ready endpoints, expected 3"; exit 1; }
+  - name: the overlay is in app/overlays/prod and the base is unchanged
+    type: script
+    run: |
+      [ -f "$KC_WORKSPACE/app/overlays/prod/kustomization.yaml" ] || [ -f "$KC_WORKSPACE/app/overlays/prod/kustomization.yml" ] \
+        || { echo "no kustomization in app/overlays/prod"; exit 1; }
+      grep -q 'nginx:1.26-alpine' "$KC_WORKSPACE/app/base/deployment.yaml" || { echo "app/base was edited: keep the changes in the overlay"; exit 1; }

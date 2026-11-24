@@ -1,0 +1,99 @@
+id: pods-030
+title: Short names from another namespace
+category: workloads
+resource: pods
+resources: [services]
+type: build
+difficulty: 4
+prereqs: [pods-001, svc-001]
+description: |
+  A legacy app expects to reach its database as plain **`db`**, but `db` is a Service in another namespace,
+  `kc-pods-030-data`. You can't change the app, and creating a copy of the Service is off the table.
+
+  Create Pod **`app`** in `kc-pods-030` (image `busybox:1.37`, command `sleep 86400`) whose DNS settings make the
+  short name **`db`** resolve to the Service in `kc-pods-030-data`, **in addition** to the normal cluster
+  search domains. Also set the resolver option **`ndots` to `2`**, so names with two dots or more are tried as
+  absolute names first.
+hints:
+  - "`dnsConfig` adds to what the Pod's `dnsPolicy` gives it: extra nameservers, search domains and resolver options."
+  - "`dnsConfig: {searches: [kc-pods-030-data.svc.cluster.local], options: [{name: ndots, value: \"2\"}]}` with the default `dnsPolicy: ClusterFirst`."
+docs:
+  - title: Pod's DNS config
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#pod-dns-config
+    summary: searches, nameservers and options, and how they merge with the DNS policy
+    explain: pods.spec.dnsConfig
+setup:
+  script: |
+    kubectl create namespace kc-pods-030-data --dry-run=client -o yaml | kubectl apply -f -
+    kubectl label namespace kc-pods-030-data kubecracked.dev/challenge=pods-030 --overwrite
+    kubectl apply -n kc-pods-030-data -f - <<'YAML'
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: db-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "db\n"; }
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: db
+      labels: {app: db}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+      volumes:
+        - name: conf
+          configMap:
+            name: db-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      selector: {app: db}
+      ports: [{port: 80}]
+    YAML
+    kubectl wait pod/db -n kc-pods-030-data --for=condition=Ready --timeout=120s
+solution:
+  notes: |
+    With `dnsPolicy: ClusterFirst` the Pod gets the cluster's search list (`<ns>.svc.cluster.local`,
+    `svc.cluster.local`, `cluster.local`); `dnsConfig.searches` appends more, and `options` adds resolver
+    options like `ndots`. The kubelet merges them into the Pod's `/etc/resolv.conf`.
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: app
+    spec:
+      dnsConfig:
+        searches: [kc-pods-030-data.svc.cluster.local]
+        options:
+          - name: ndots
+            value: "2"
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+checks:
+  - name: app reaches http://db in kc-pods-030-data
+    type: exec
+    pod: app
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", http://db]
+    output:
+      equals: db
+  - name: app still has the cluster search domains and ndots 2
+    type: exec
+    pod: app
+    command: [cat, /etc/resolv.conf]
+    output:
+      matches: '(?s)search kc-pods-030\.svc\.cluster\.local svc\.cluster\.local cluster\.local.*kc-pods-030-data\.svc\.cluster\.local.*options.*ndots:2'
+cleanup:
+  namespaces: [kc-pods-030-data]

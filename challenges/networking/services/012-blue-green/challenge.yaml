@@ -1,0 +1,119 @@
+id: svc-012
+title: Blue, then green, all at once
+category: networking
+resource: services
+resources: [deployments]
+type: imperative
+difficulty: 2
+prereqs: [svc-001]
+description: |
+  In `kc-svc-012`, Service `shop` serves the **blue** release (Deployment `shop-blue`, Pods labelled
+  `app=shop`, `color=blue`). The **green** release, Deployment `shop-green` (`color=green`), is already running
+  and tested.
+
+  Switch **all** of `shop`'s traffic to green in **one step**: not a gradual rollout, not a mix. Leave `shop-blue`
+  running, so switching back is just as instant.
+hints:
+  - "The Service's selector decides which Pods get its traffic."
+  - "`kubectl patch service shop -p '{\"spec\":{\"selector\":{\"color\":\"green\"}}}'` (a merge patch keeps `app: shop`)."
+docs:
+  - title: Service
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
+    summary: Selectors decide which Pods get a Service's traffic
+    explain: services.spec.selector
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: blue-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "blue\n"; }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: green-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "green\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop-blue
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: shop, color: blue}
+      template:
+        metadata:
+          labels: {app: shop, color: blue}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: blue-conf}
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop-green
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: shop, color: green}
+      template:
+        metadata:
+          labels: {app: shop, color: green}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: green-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop, color: blue}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/shop-blue, deployment/shop-green, pod/client]
+solution:
+  notes: |
+    Blue/green keeps two complete releases running and moves all traffic at once by changing the Service's
+    selector. Rolling back is the same patch with `blue`. It costs twice the capacity while both run.
+  script: |
+    kubectl patch service shop -n "$KC_NS" -p '{"spec":{"selector":{"color":"green"}}}'
+checks:
+  - name: every request to shop reaches green
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [sh, -c, "for i in $(seq 1 20); do wget -qO- -T 2 http://shop; done | sort -u | tr '\\n' ' '"]
+    output:
+      equals: green
+  - name: shop-blue is still running
+    resource: deployments
+    objName: shop-blue
+    assert:
+      - path: .status.availableReplicas
+        equals: 2

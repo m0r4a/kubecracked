@@ -1,0 +1,47 @@
+id: pods-029
+title: Copy it out of the Pod
+category: workloads
+resource: pods
+type: imperative
+difficulty: 2
+prereqs: [pods-002]
+description: |
+  Pod `exporter` in `kc-pods-029` generated a report at `/data/report.csv` inside its container. Nobody mounted a
+  volume, so the only copy lives in the container's filesystem.
+
+  Copy that file to **`report.csv`** in your workspace, byte for byte.
+hints:
+  - "kubectl can copy files between your machine and a container, in either direction."
+  - "`kubectl cp kc-pods-029/exporter:/data/report.csv report.csv` (it uses `tar` inside the container)."
+docs:
+  - title: kubectl cp
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_cp/
+    summary: Copy files and directories to and from containers
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: exporter
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - mkdir -p /data && echo "id,amount" > /data/report.csv && for i in $(seq 1 50); do echo "$i,$RANDOM" >> /data/report.csv; done && sleep 86400
+  waitFor: [pod/exporter]
+solution:
+  notes: |
+    `kubectl cp` runs `tar` in the container through `kubectl exec` and unpacks the stream locally, so the image
+    needs a `tar` binary. For a single file, `kubectl exec exporter -- cat /data/report.csv > report.csv` works too.
+  script: |
+    kubectl cp "$KC_NS/exporter:/data/report.csv" "$KC_WORKSPACE/report.csv"
+checks:
+  - name: report.csv matches the file in the container
+    type: script
+    run: |
+      want=$(kubectl exec exporter -n "$KC_NS" -- md5sum /data/report.csv | cut -d' ' -f1)
+      got=$(md5sum "$KC_WORKSPACE/report.csv" | cut -d' ' -f1)
+      [ "$got" = "$want" ] || { echo "report.csv in the workspace isn't the container's file"; exit 1; }

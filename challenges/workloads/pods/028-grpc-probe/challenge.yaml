@@ -1,0 +1,107 @@
+id: pods-028
+title: Health checks over gRPC
+category: workloads
+resource: pods
+type: build
+difficulty: 3
+prereqs: [pods-007]
+description: |
+  Pod `grpc-app` in `kc-pods-028` speaks only **gRPC**: it implements the standard gRPC health checking service on
+  port **5000**. There's no HTTP endpoint to probe. (Its port 8080 is a test switch: `/make-not-serving` makes it
+  report itself unhealthy.)
+
+  Recreate `grpc-app` (same image, args and ports) with a **readiness probe** that asks the gRPC health service
+  on port 5000, **every 3 seconds**, so the Pod stops being Ready as soon as the app reports `NOT_SERVING`.
+  kc tests it by flipping the switch.
+hints:
+  - "Probes have four mechanisms: `exec`, `httpGet`, `tcpSocket` and one for gRPC. A TCP check would still pass while the app is unhealthy."
+  - "`readinessProbe: {grpc: {port: 5000}, periodSeconds: 3}`. Probes can't be added to a running Pod: `kubectl get pod grpc-app -o yaml`, edit, `kubectl replace --force -f`."
+docs:
+  - title: Define a gRPC liveness probe
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/#define-a-grpc-liveness-probe
+    summary: Probes that call the gRPC health checking protocol
+    explain: pods.spec.containers.readinessProbe.grpc
+  - title: Liveness, readiness and startup probes
+    url: https://kubernetes.io/docs/concepts/workloads/pods/probes/
+    summary: What each probe decides and what happens when it fails
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: grpc-app
+      labels: {app: grpc-app}
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/e2e-test-images/agnhost:2.67.0
+          args: [grpc-health-checking, --port=5000, --http-port=8080]
+          ports:
+            - {name: grpc, containerPort: 5000}
+            - {name: switch, containerPort: 8080}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [pod/grpc-app, pod/client]
+solution:
+  notes: |
+    A `grpc` probe calls `grpc.health.v1.Health/Check` on the port (optionally for a named `service`) and passes
+    only on `SERVING`. A `tcpSocket` probe would keep passing while the app says it's unhealthy, which is the
+    whole point of a health service.
+  script: |
+    kubectl delete pod grpc-app -n "$KC_NS" --wait=true
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: grpc-app
+      labels: {app: grpc-app}
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/e2e-test-images/agnhost:2.67.0
+          args: [grpc-health-checking, --port=5000, --http-port=8080]
+          ports:
+            - {name: grpc, containerPort: 5000}
+            - {name: switch, containerPort: 8080}
+          readinessProbe:
+            grpc:
+              port: 5000
+            periodSeconds: 3
+    YAML
+    kubectl wait pod/grpc-app -n "$KC_NS" --for=condition=Ready --timeout=120s
+checks:
+  - name: grpc-app has a gRPC readiness probe on 5000
+    resource: pods
+    objName: grpc-app
+    assert:
+      - path: .spec.containers[0].readinessProbe.grpc.port
+        equals: 5000
+  - name: grpc-app is Ready while it's serving
+    resource: pods
+    objName: grpc-app
+    timeout: 60s
+    assert:
+      - path: '.status.conditions[?(@.type=="Ready")].status'
+        equals: "True"
+  - name: grpc-app stops being Ready when it reports NOT_SERVING
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get pod grpc-app -n "$KC_NS" -o jsonpath='{.status.podIP}')
+      ready() { kubectl get pod grpc-app -n "$KC_NS" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'; }
+      kubectl exec client -n "$KC_NS" -- curl -s -m 3 "http://$ip:8080/make-not-serving" > /dev/null
+      ok=false
+      for _ in $(seq 1 10); do
+        [ "$(ready)" = "False" ] && { ok=true; break; }
+        sleep 1
+      done
+      kubectl exec client -n "$KC_NS" -- curl -s -m 3 "http://$ip:8080/make-serving" > /dev/null
+      $ok || { echo "grpc-app stayed Ready for 10s while reporting NOT_SERVING"; exit 1; }

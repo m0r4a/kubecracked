@@ -1,0 +1,146 @@
+id: svc-011
+title: A canary with nothing but labels
+category: networking
+resource: services
+resources: [deployments]
+type: build
+difficulty: 3
+prereqs: [svc-001, deploy-001]
+description: |
+  Service `web` in `kc-svc-011` sends all traffic to Deployment `web-v1` (3 replicas, labels `app=web`,
+  `track=stable`; each Pod answers `v1`). Version 2 is ready to try on a small share of real traffic, and there's
+  no service mesh or Gateway here: just a Service and labels.
+
+  Run a canary:
+
+  - Deployment **`web-v2`**: **1 replica**, labels `app=web` and `track=canary`, the same image and config as
+    `web-v1` but with ConfigMap `web-v2-conf` (it answers `v2`)
+  - Service `web` sends traffic to **both** versions, roughly 3 to 1, by Pod count
+
+  Keep `web-v1` as it is.
+hints:
+  - "A Service sends traffic to every ready Pod its selector matches. What do v1 and v2 Pods have in common?"
+  - "Create `web-v2` from `web-v1`'s YAML (name, `track: canary`, `replicas: 1`, the other ConfigMap) and drop `track` from Service `web`'s selector, so it selects `app: web` only."
+docs:
+  - title: Canary deployments
+    url: https://kubernetes.io/docs/concepts/workloads/management/#canary-deployments
+    summary: Run a new release next to the stable one, split by labels
+  - title: Service
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
+    summary: Selectors decide which Pods get a Service's traffic
+    explain: services.spec.selector
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-v1-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "v1\n"; }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-v2-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "v2\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web-v1
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: web, track: stable}
+      template:
+        metadata:
+          labels: {app: web, track: stable}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-v1-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web, track: stable}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/web-v1, pod/client]
+solution:
+  notes: |
+    A Service balances across every ready Pod its selector matches. With `app: web` as the only selector, the 3
+    stable Pods and the 1 canary Pod all get traffic, about 75/25. Scaling the two Deployments changes the ratio;
+    for exact weights you need a Gateway or a mesh (see hr-002).
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web-v2
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web, track: canary}
+      template:
+        metadata:
+          labels: {app: web, track: canary}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-v2-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+checks:
+  - name: web-v1 still has 3 replicas and web-v2 has 1
+    type: script
+    timeout: 60s
+    run: |
+      v1=$(kubectl get deployment web-v1 -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      v2=$(kubectl get deployment web-v2 -n "$KC_NS" -o jsonpath='{.status.availableReplicas}' 2>/dev/null)
+      [ "$v1" = "3" ] && [ "$v2" = "1" ] || { echo "web-v1 has ${v1:-0} and web-v2 ${v2:-0} available replicas, expected 3 and 1"; exit 1; }
+  - name: Service web sends traffic to both versions
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [sh, -c, "for i in $(seq 1 40); do wget -qO- -T 2 http://web; done | sort | uniq -c | awk '{print $2}' | tr '\\n' ' '"]
+    output:
+      equals: v1 v2
+  - name: Service web has 4 ready endpoints
+    type: script
+    run: |
+      n=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=web -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c true || true)
+      [ "$n" = "4" ] || { echo "Service web has $n ready endpoints, expected 4 (3 stable + 1 canary)"; exit 1; }
