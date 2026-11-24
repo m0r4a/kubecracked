@@ -1,0 +1,283 @@
+id: netpol-014
+title: Three tiers, nothing else
+category: networking
+resource: networkpolicies
+type: network
+difficulty: 6
+tags:
+- cka
+- ckad
+- cks
+requires:
+- cilium
+description: |
+  `kc-netpol-014` runs a three-tier app: Deployments `web`, `api` and `db` (labels `tier: web`, `tier: api`,
+  `tier: db`), each behind a Service of the same name on port 80.
+
+  Lock it down with NetworkPolicies so that:
+
+  - `web` is reachable from anywhere (Pod `client` must reach `http://web`);
+  - `api` is reachable **only from `web`**;
+  - `db` is reachable **only from `api`**: not from `web`, not from `client`.
+hints:
+- Write one ingress policy per tier that must be protected, each allowing only the tier in front of it.
+- 'Test from inside the tiers: `kubectl exec deploy/web -- wget -qO- -T 3 http://db` must fail.'
+docs:
+- title: Network Policies
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+  summary: How ingress and egress rules select Pods, namespaces and ports
+  explain: networkpolicies.spec.ingress
+- title: Declare Network Policy
+  url: https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/
+  summary: 'A walkthrough: write a policy, then test it from Pods'
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "web ok\n"; }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: api-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "api ok\n"; }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: db-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "db ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {tier: web}
+      template:
+        metadata:
+          labels: {tier: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-conf
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {tier: api}
+      template:
+        metadata:
+          labels: {tier: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: api-conf
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: db
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {tier: db}
+      template:
+        metadata:
+          labels: {tier: db}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: db-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {tier: web}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {tier: api}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      selector: {tier: db}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - deployment/web
+  - deployment/api
+  - deployment/db
+  - pod/client
+solution:
+  notes: |
+    One ingress policy per protected tier, each allowing only its caller. Pods no policy selects (here `web`) stay open,
+    and each selected Pod accepts only what its policy allows, which gives the chain web → api → db. Adding egress
+    policies too would stop a compromised `web` from even trying to reach `db`.
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: api-from-web
+    spec:
+      podSelector:
+        matchLabels: {tier: api}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {tier: web}
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: db-from-api
+    spec:
+      podSelector:
+        matchLabels: {tier: db}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {tier: api}
+checks:
+- name: client reaches web
+  type: exec
+  pod: client
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://web
+- name: web reaches api
+  type: exec
+  selector: tier=web
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://api
+- name: api reaches db
+  type: exec
+  selector: tier=api
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://db
+- name: web can't reach db
+  type: exec
+  selector: tier=web
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://db
+  fail: true
+- name: client can't reach api
+  type: exec
+  pod: client
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://api
+  fail: true
+- name: client can't reach db
+  type: exec
+  pod: client
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://db
+  fail: true

@@ -1,0 +1,201 @@
+id: netpol-013
+title: Everyone but the scanner
+category: networking
+resource: networkpolicies
+type: network
+difficulty: 5
+tags:
+- cka
+- ckad
+- cks
+requires:
+- cilium
+description: |
+  In `kc-netpol-013`, Deployment `web` (label `app: web`) must accept traffic from **every Pod in its namespace except**
+  the vulnerability scanner (label `app: scanner`), and from nothing outside the namespace.
+
+  Create NetworkPolicy `web-ingress` for that. Pods `frontend` and `reports` must reach `http://web`; Pod `scanner`
+  must not; Pod `client` in `kc-netpol-013-other` must not either.
+hints:
+- NetworkPolicies only allow, they can't deny one Pod. Write the allow rule so it can't match the scanner.
+- A `podSelector` can use `matchExpressions` with the `NotIn` operator.
+docs:
+- title: Network Policies
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+  summary: How ingress and egress rules select Pods, namespaces and ports
+  explain: networkpolicies.spec.ingress
+- title: 'Labels and selectors: set-based requirements'
+  url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#set-based-requirement
+  summary: In, NotIn and Exists in selectors
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "web ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: frontend
+      labels: {app: frontend}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reports
+      labels: {app: reports}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: scanner
+      labels: {app: scanner}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - deployment/web
+  - pod/frontend
+  - pod/reports
+  - pod/scanner
+  script: |
+    kubectl create namespace kc-netpol-013-other --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl label namespace kc-netpol-013-other kubecracked.dev/challenge=netpol-013 --overwrite > /dev/null
+    kubectl apply -n kc-netpol-013-other -f - > /dev/null <<'YAML'
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    YAML
+    kubectl wait pod/client -n kc-netpol-013-other --for=condition=Ready --timeout=120s > /dev/null
+solution:
+  notes: |
+    NetworkPolicies are allow-lists: once a Pod is selected, only what some rule allows gets in, so "everyone but X"
+    becomes "every Pod whose `app` isn't `scanner`" with `NotIn`. A `podSelector` without a `namespaceSelector` only
+    matches Pods of the policy's own namespace, which keeps other namespaces out. Note that Pods without an `app` label
+    match `NotIn` too.
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: web-ingress
+    spec:
+      podSelector:
+        matchLabels: {app: web}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchExpressions:
+                  - {key: app, operator: NotIn, values: [scanner]}
+checks:
+- name: frontend reaches web
+  type: exec
+  pod: frontend
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://web
+- name: reports reaches web
+  type: exec
+  pod: reports
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://web
+- name: scanner can't reach web
+  type: exec
+  pod: scanner
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://web
+  fail: true
+- name: client in kc-netpol-013-other can't reach web
+  type: exec
+  pod: client
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://web.kc-netpol-013
+  namespace: kc-netpol-013-other
+  fail: true
+cleanup:
+  namespaces:
+  - kc-netpol-013-other

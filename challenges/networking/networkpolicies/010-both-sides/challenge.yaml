@@ -1,0 +1,273 @@
+id: netpol-010
+title: Both sides must agree
+category: networking
+resource: networkpolicies
+resources:
+- namespaces
+type: network
+difficulty: 6
+tags:
+- cka
+- ckad
+- cks
+requires:
+- cilium
+description: |
+  Two teams lock their namespaces down:
+
+  - in `kc-netpol-010`, policy `client-egress-lockdown` lets Pods talk to DNS and nothing else;
+  - in `kc-netpol-010-api`, policy `api-default-deny` lets nothing in.
+
+  Pod `client` (label `app: client`) in `kc-netpol-010` must reach `http://api.kc-netpol-010-api`. Keep both policies, and
+  open nothing else:
+
+  - Pod `outsider` in `kc-netpol-010` must still not reach `api`;
+  - `client` must still not reach `http://decoy.kc-netpol-010-api`.
+hints:
+- 'Traffic between namespaces needs two permissions: an egress rule on the sender''s side and an ingress rule on the receiver''s.'
+- Each side's rule names the other with a `namespaceSelector` (`kubernetes.io/metadata.name`) **and** a `podSelector` in the same item.
+docs:
+- title: Network Policies
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+  summary: How ingress and egress rules select Pods, namespaces and ports
+  explain: networkpolicies.spec.ingress
+- title: 'Network Policies: behavior of to and from selectors'
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/#behavior-of-to-and-from-selectors
+  summary: namespaceSelector and podSelector in the same item, or in two
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: outsider
+      labels: {app: outsider}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: client-egress-lockdown
+    spec:
+      podSelector: {}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kube-system}
+              podSelector:
+                matchLabels: {k8s-app: kube-dns}
+          ports:
+            - {protocol: UDP, port: 53}
+            - {protocol: TCP, port: 53}
+  waitFor:
+  - pod/client
+  - pod/outsider
+  script: |
+    kubectl create namespace kc-netpol-010-api --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl label namespace kc-netpol-010-api kubecracked.dev/challenge=netpol-010 --overwrite > /dev/null
+    kubectl apply -n kc-netpol-010-api -f - > /dev/null <<'YAML'
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: api-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "api ok\n"; }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: decoy-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "decoy\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: api-conf
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: decoy
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: decoy}
+      template:
+        metadata:
+          labels: {app: decoy}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: decoy-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: decoy
+    spec:
+      selector: {app: decoy}
+      ports:
+        - port: 80
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: api-default-deny
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress]
+    YAML
+    kubectl rollout status deployment/api deployment/decoy -n kc-netpol-010-api --timeout=120s > /dev/null 2>&1 || \
+      { kubectl rollout status deployment/api -n kc-netpol-010-api --timeout=120s && kubectl rollout status deployment/decoy -n kc-netpol-010-api --timeout=120s; }
+solution:
+  notes: |
+    A NetworkPolicy only controls the Pods it selects, in its own namespace. With egress locked down on the client's side
+    and ingress on the server's, both have to allow the connection: an egress rule in `kc-netpol-010` and an ingress
+    rule in `kc-netpol-010-api`. Putting `namespaceSelector` and `podSelector` in the **same** item means "these Pods in that
+    namespace"; as two items it would mean "anything in that namespace, or these Pods anywhere".
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: client-to-api
+    spec:
+      podSelector:
+        matchLabels: {app: client}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kc-netpol-010-api}
+              podSelector:
+                matchLabels: {app: api}
+          ports:
+            - {protocol: TCP, port: 80}
+    YAML
+    kubectl apply -n kc-netpol-010-api -f - <<'YAML'
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: api-from-client
+    spec:
+      podSelector:
+        matchLabels: {app: api}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kc-netpol-010}
+              podSelector:
+                matchLabels: {app: client}
+          ports:
+            - {protocol: TCP, port: 80}
+    YAML
+checks:
+- name: client reaches api
+  type: exec
+  pod: client
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://api.kc-netpol-010-api
+- name: outsider can't reach api
+  type: exec
+  pod: outsider
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://api.kc-netpol-010-api
+  fail: true
+- name: client can't reach decoy
+  type: exec
+  pod: client
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://decoy.kc-netpol-010-api
+  fail: true
+- name: client-egress-lockdown still exists
+  resource: networkpolicies
+  objName: client-egress-lockdown
+- name: api-default-deny still exists
+  resource: networkpolicies
+  objName: api-default-deny
+  namespace: kc-netpol-010-api
+cleanup:
+  namespaces:
+  - kc-netpol-010-api

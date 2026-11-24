@@ -1,0 +1,148 @@
+id: netpol-016
+title: Neighbours only
+category: networking
+resource: networkpolicies
+type: network
+difficulty: 4
+tags:
+- cka
+- ckad
+- cks
+requires:
+- cilium
+description: |
+  Deployment `web` (label `app: web`) in `kc-netpol-016` must accept traffic from any Pod in its **own** namespace and
+  from nothing outside it.
+
+  Create NetworkPolicy `same-namespace` for that. Pod `client` in `kc-netpol-016` must reach `http://web`; Pod
+  `client` in `kc-netpol-016-other` must not.
+hints:
+- In a `from` rule, a `podSelector` without a `namespaceSelector` only matches Pods of the policy's namespace.
+- 'An empty `podSelector: {}` matches every Pod.'
+docs:
+- title: Network Policies
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+  summary: How ingress and egress rules select Pods, namespaces and ports
+  explain: networkpolicies.spec.ingress
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "web ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - deployment/web
+  - pod/client
+  script: |
+    kubectl create namespace kc-netpol-016-other --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl label namespace kc-netpol-016-other kubecracked.dev/challenge=netpol-016 --overwrite > /dev/null
+    kubectl apply -n kc-netpol-016-other -f - > /dev/null <<'YAML'
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    YAML
+    kubectl wait pod/client -n kc-netpol-016-other --for=condition=Ready --timeout=120s > /dev/null
+solution:
+  notes: |
+    `from: [{podSelector: {}}]` means "every Pod in this namespace": a `podSelector` alone never crosses namespaces. To
+    let other namespaces in you'd add a `namespaceSelector`. Isolating namespaces from each other is the most common
+    baseline policy.
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: same-namespace
+    spec:
+      podSelector:
+        matchLabels: {app: web}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector: {}
+checks:
+- name: client in kc-netpol-016 reaches web
+  type: exec
+  pod: client
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://web
+- name: client in kc-netpol-016-other can't reach web
+  type: exec
+  pod: client
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://web.kc-netpol-016
+  namespace: kc-netpol-016-other
+  fail: true
+cleanup:
+  namespaces:
+  - kc-netpol-016-other

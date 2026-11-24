@@ -1,0 +1,155 @@
+id: netpol-011
+title: The policy names the wrong port
+category: networking
+resource: networkpolicies
+resources:
+- services
+type: troubleshoot
+difficulty: 4
+tags:
+- cka
+- ckad
+- cks
+requires:
+- cilium
+description: |
+  In `kc-netpol-011`, Service `api` listens on port 80, and policy `api-ingress` allows Pods labelled `app: client`
+  to reach it on port 80. Yet Pod `client` can't reach `http://api`.
+
+  Fix it so `client` reaches `http://api`, keeping `api-ingress` (fix it, don't delete it). Pod `intruder` must still
+  be blocked.
+hints:
+- 'Which port does the traffic have when it arrives at the Pod: the Service''s port or the container''s?'
+- 'Policies see traffic after the Service translated it: compare the policy''s port with the Service''s `targetPort`.'
+docs:
+- title: Network Policies
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+  summary: How ingress and egress rules select Pods, namespaces and ports
+  explain: networkpolicies.spec.ingress
+- title: Service
+  url: https://kubernetes.io/docs/concepts/services-networking/service/
+  summary: Selectors, ports and targetPort, and how a Service picks its endpoints
+  explain: services.spec.ports.targetPort
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: api-conf
+    data:
+      default.conf: |
+        server { listen 8080; default_type text/plain; return 200 "api ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 8080
+              readinessProbe:
+                tcpSocket: {port: 8080}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: api-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports:
+        - port: 80
+          targetPort: 8080
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: intruder
+      labels: {app: intruder}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: api-ingress
+    spec:
+      podSelector:
+        matchLabels: {app: api}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {app: client}
+          ports:
+            - {protocol: TCP, port: 80}
+  waitFor:
+  - deployment/api
+  - pod/client
+  - pod/intruder
+solution:
+  notes: |
+    A Service rewrites the destination to the Pod's IP and `targetPort` before the traffic reaches the Pod, and that's
+    the traffic a NetworkPolicy sees. Policy ports are container ports (8080 here), never Service ports. A named port
+    (`port: http`) avoids the confusion.
+  script: |
+    kubectl patch networkpolicy api-ingress -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/ingress/0/ports/0/port","value":8080}]'
+checks:
+- name: client reaches api
+  type: exec
+  pod: client
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://api
+- name: intruder is still blocked
+  type: exec
+  pod: intruder
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://api
+  fail: true
+- name: api-ingress still exists
+  resource: networkpolicies
+  objName: api-ingress

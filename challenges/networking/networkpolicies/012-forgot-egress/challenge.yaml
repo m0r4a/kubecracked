@@ -1,0 +1,258 @@
+id: netpol-012
+title: One side forgot egress
+category: networking
+resource: networkpolicies
+type: troubleshoot
+difficulty: 5
+tags:
+- cka
+- ckad
+- cks
+requires:
+- cilium
+description: |
+  Namespace `kc-netpol-012` denies all traffic by default (policy `deny-all`, ingress and egress), with exceptions for
+  DNS and for `client` to reach `web`. Still, Pod `client` can't reach `http://web`.
+
+  Fix it, keeping `deny-all` as it is:
+
+  - `client` reaches `http://web`;
+  - `client` can't reach `http://decoy`;
+  - Pod `other` can't reach `http://web`.
+hints:
+- List the policies (`kubectl get networkpolicy`) and ask, for each direction, which one allows client → web.
+- 'With egress denied by default, the sender needs an egress rule too: ingress on `web` isn''t enough.'
+docs:
+- title: Network Policies
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+  summary: How ingress and egress rules select Pods, namespaces and ports
+  explain: networkpolicies.spec.ingress
+- title: 'Network Policies: default deny all'
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/#default-deny-all-ingress-and-all-egress-traffic
+  summary: What a deny-all policy blocks, in both directions
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "web ok\n"; }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: decoy-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "decoy\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-conf
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: decoy
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: decoy}
+      template:
+        metadata:
+          labels: {app: decoy}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: decoy-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: decoy
+    spec:
+      selector: {app: decoy}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: other
+      labels: {app: other}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: deny-all
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress, Egress]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-dns
+    spec:
+      podSelector: {}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kube-system}
+              podSelector:
+                matchLabels: {k8s-app: kube-dns}
+          ports:
+            - {protocol: UDP, port: 53}
+            - {protocol: TCP, port: 53}
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: web-ingress
+    spec:
+      podSelector:
+        matchLabels: {app: web}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {app: client}
+          ports:
+            - {protocol: TCP, port: 80}
+  waitFor:
+  - deployment/web
+  - deployment/decoy
+  - pod/client
+  - pod/other
+solution:
+  notes: |
+    A connection must be allowed by the egress policies of the sender **and** the ingress policies of the receiver.
+    `deny-all` covers egress too, so `client` couldn't send anything but DNS: `web-ingress` alone was half the work. A
+    narrow egress rule for `client` to `web` completes it without opening anything else.
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: client-egress
+    spec:
+      podSelector:
+        matchLabels: {app: client}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - podSelector:
+                matchLabels: {app: web}
+          ports:
+            - {protocol: TCP, port: 80}
+checks:
+- name: client reaches web
+  type: exec
+  pod: client
+  timeout: 45s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://web
+- name: client can't reach decoy
+  type: exec
+  pod: client
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://decoy
+  fail: true
+- name: other can't reach web
+  type: exec
+  pod: other
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://web
+  fail: true
+- name: deny-all is unchanged
+  resource: networkpolicies
+  objName: deny-all
+  assert:
+  - path: .spec.policyTypes
+    contains: Egress
+  - path: .spec.policyTypes
+    contains: Ingress
+  - path: .metadata.generation
+    equals: 1
+    message: deny-all was changed
