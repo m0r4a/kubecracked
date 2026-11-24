@@ -5,6 +5,7 @@ resource: persistentvolumes
 resources: [persistentvolumeclaims, deployments]
 type: troubleshoot
 difficulty: 4
+requires: [multi-worker]
 prereqs: [pv-001]
 description: |
   Deployment `db` in `kc-pv-004` uses PVC `db-data`, bound to local PersistentVolume **`kc-pv-db`**. After a

@@ -4,6 +4,7 @@ category: scheduling
 resource: nodes
 type: build
 difficulty: 4
+requires: [node-changes]
 prereqs: [node-001]
 description: |
   Reserve a node for GPU work:

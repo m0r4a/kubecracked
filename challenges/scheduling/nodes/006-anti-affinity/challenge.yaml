@@ -5,14 +5,13 @@ resource: nodes
 resources: [deployments]
 type: build
 difficulty: 4
+requires: [multi-worker]
 prereqs: [node-005]
 description: |
   A cache with 2 replicas is useless if both replicas die with the same node.
 
   Create Deployment `cache` in `kc-node-006` (2 replicas, `nginx:1.27-alpine`, label `app=cache`) whose Pods
   are **never** scheduled on the same node as another `cache` Pod. It's a hard rule, not a preference.
-
-  > Your cluster needs at least 2 schedulable nodes (kc's kind cluster has 2 workers).
 hints:
   - "This is Pod (anti-)affinity, not node affinity: the rule is about other Pods."
   - "`podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution` with a `labelSelector` for `app=cache` and `topologyKey: kubernetes.io/hostname`."

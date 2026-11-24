@@ -5,6 +5,7 @@ resource: services
 resources: [daemonsets]
 type: build
 difficulty: 5
+requires: [multi-worker]
 prereqs: [svc-001, ds-001]
 description: |
   DaemonSet `cache` in `kc-svc-013` runs one cache Pod per worker node, behind Service `cache`. Each answers with

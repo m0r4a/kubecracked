@@ -5,6 +5,7 @@ resource: nodes
 resources: [deployments]
 type: troubleshoot
 difficulty: 5
+requires: [node-changes, multi-worker]
 prereqs: [node-001, node-003]
 description: |
   Deployment `db` in `kc-node-007` must run on the worker with fast disks, labelled **`disktype=ssd`**. That

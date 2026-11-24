@@ -4,7 +4,7 @@ category: cilium
 resource: ciliumnetworkpolicies
 type: network
 difficulty: 6
-requires: [cilium]
+requires: [cilium, internet]
 prereqs: [cnp-001, netpol-004]
 description: |
   Pod `fetcher` in `kc-cnp-003` (label `app=fetcher`) downloads data from **`example.com`** over HTTP. Its IP
