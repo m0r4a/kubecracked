@@ -57,6 +57,8 @@ section alone, which `kc solution` prints.
 - **`Settings`** (kubeconfig path and context) are worked out once by `cli.newApp` from flags/config and stored on
   the client (`Client.Settings`). Both client-go *and* the exec helpers use them: `Settings.Kubectl`, `.Helm` and
   `.Bash` add `--context` and export `KUBECONFIG`/`KC_CONTEXT`, so every tool talks to the same cluster.
+- **`NewFromClients`** builds a client from existing clients and a fixed REST mapper; tests use it through
+  `kube/kubetest` with client-go's fakes.
 - **`New(settings)`** uses the standard kubeconfig loading rules (`$KUBECONFIG`, `~/.kube/config`) so kc talks to the same
   cluster as kubectl. It builds three clients: dynamic (for any resource), typed (SubjectAccessReview, discovery,
   nodes…) and a memory-cached discovery client feeding a `DeferredDiscoveryRESTMapper` wrapped in a
@@ -255,6 +257,8 @@ terminal (non-interactive means "no").
 `kc dev test`, hidden from `--help`. It creates a **temporary workspace root and DB**, so self-tests never touch
 your real progress, then runs `SelfTest` for each target with a semaphore for parallelism. Challenges whose
 requirements are missing (or listed in `--skip`) are skipped. `--sabotage` only runs `type: cleanup` challenges.
+After each challenge `waitHealthy` calls `kube.Client.Healthy` (API server ready, kc's user allowed `*` on `*`)
+for up to 3 minutes; if the cluster stays broken, the remaining challenges aren't started.
 
 `dev_docs.go` is `kc dev docs`: it fetches every `docs:` page once (in parallel), and fails on a status other than
 200, a redirect stub (`http-equiv="refresh"`, docs.cilium.io's "You should have been redirected") or a missing

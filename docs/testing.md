@@ -26,9 +26,15 @@ The rest, by package:
 | `config` | `config_test.go` | `Filters.Allows/Visible/Active`, `Expand`, strict `Load` errors |
 | `store` | `store_test.go` | active challenge, completion once, cleanup bonus, `streaks` (gaps, yesterday, DST), migrations |
 | `runner` | `points_test.go`, `steps_test.go`, `tip_test.go` | points with hints and the solution, the "how to solve" steps, the "did you apply it?" tip |
-| `kube` | `exec_test.go` | scripts run every line (`bash -c`, not stdin) |
+| `kube` | `exec_test.go`, `resolve_test.go` | scripts run every line (`bash -c`, not stdin), `Resolve` (plural, `x.group`, `x.version.group`, scope) |
+| `verify` | `checks_test.go`, `assert_test.go`, `engine_test.go` | `resource` (get, selector, any/all, count, absent), `can-i`, `file`, `answer` (fixed and `fromResource`), `script`, `StopOnFail` |
 | `tui` | `snapshot_test.go`, `list_test.go`, `term_shell_test.go` | the first screen against `testdata/initial.golden`, list scrolling, `compact`, the embedded shell's rc files |
 | `cli` | `dev_docs_test.go` | anchor detection for `kc dev docs` |
+
+Tests that need a cluster use `kube/kubetest.New(objects...)`: a `kube.Client` over client-go's fake dynamic client
+and clientset, with a fixed REST mapper (pods, configmaps, services, namespaces, deployments; plural names only). Add
+a kind to its `resources` list when a test needs it. It's a separate package so the fakes stay out of the kc binary.
+For `can-i`, add a reactor for `subjectaccessreviews` to the returned clientset (see `TestCanICheck`).
 
 The TUI snapshot builds the model from a two-challenge `fstest.MapFS` catalog and a fake probe result, so it needs no
 cluster. After an intended UI change: `go test ./internal/tui -run InitialScreen -update`, then review the diff of
@@ -48,8 +54,9 @@ just kind-down
 ```
 
 It's exactly what `kc cluster up` builds for users (`internal/cluster`), under a different name
-(`kubecracked-test`) so testing never touches your learning cluster: kind with 1 control plane + 2 workers, no
-default CNI and no kube-proxy, then, via Helm:
+(`kubecracked-test`) so testing never touches your learning cluster: kind with 1 control plane + 2 workers on
+Kubernetes v1.36.4 (`cluster.DefaultNodeImage`, the newest version Cilium 1.20 supports; kind v0.33's own default is
+v1.37), no default CNI and no kube-proxy, then, via Helm:
 
 - **Cilium** (latest chart unless `cluster.ciliumVersion` / `--cilium-version` pins it) with kube-proxy replacement
   and the ingress and Gateway API controllers, so NetworkPolicies are enforced, L7 policies work, there's an
@@ -80,6 +87,11 @@ For each challenge (`runner.SelfTest`):
 3. **Apply the reference solution** (`solution.manifests`, then `solution.script`).
 4. **Verify** with a 120s minimum timeout per check and stop at the first failure.
 5. **Reset** again, then verify the cleanup really removed everything (warns `cleanup incomplete: …` otherwise).
+
+Before starting and after every challenge, it checks the cluster is healthy (`kube.Client.Healthy`: `/readyz` is
+`ok` and kc's user may still do everything), waiting up to 3 minutes since node challenges restart the API server.
+If it isn't, it prints `the cluster is broken after <id>` and marks the challenges it hadn't started yet as
+`not run`, instead of failing hundreds of them one by one (ops-011 once wiped etcd that way).
 
 It uses a **temporary workspace root and database**, so your real progress and workspaces are never touched.
 `-p N` runs N challenges in parallel (default 8 in the recipes, 4 in the raw command).
