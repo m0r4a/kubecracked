@@ -100,8 +100,8 @@ fi
 const nodeHelpers = `
 kc_node() {
   if [ -n "$(docker inspect -f '{{index .Config.Labels "io.x-k8s.kind.cluster"}}' "$1" 2>/dev/null)" ]; then
-    # No -i, and stdin from /dev/null: scripts run as "bash -s", so a command that
-    # reads stdin would swallow the rest of the script.
+    # No -i, and stdin from /dev/null: a command on the node that reads stdin must
+    # get EOF instead of waiting forever.
     docker exec "$1" sh -c "$2" < /dev/null
   else
     kc_node_pod "$1" "$2"

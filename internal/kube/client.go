@@ -4,6 +4,7 @@ package kube
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os/exec"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 // Client talks to the cluster kc is configured for.
@@ -101,16 +103,12 @@ func New() (*Client, error) {
 
 // checkContext turns client-go's cryptic "no configuration has been provided"
 // into an actionable message when no usable context is selected.
-func checkContext[T any](contexts map[string]T, current string, rules *clientcmd.ClientConfigLoadingRules) error {
+func checkContext(contexts map[string]*clientcmdapi.Context, current string, rules *clientcmd.ClientConfigLoadingRules) error {
 	files := rules.ExplicitPath
 	if files == "" {
 		files = strings.Join(rules.GetLoadingPrecedence(), ":")
 	}
-	names := make([]string, 0, len(contexts))
-	for n := range contexts {
-		names = append(names, n)
-	}
-	slices.Sort(names)
+	names := slices.Sorted(maps.Keys(contexts))
 	available := "it has no contexts at all"
 	if len(names) > 0 {
 		available = "available: " + strings.Join(names, ", ")
@@ -170,14 +168,13 @@ func (c *Client) resolve(resource string) (Mapping, error) {
 		in = gr.WithVersion("")
 	}
 	full, err := c.short.ResourceFor(in)
+	if err != nil && gvr != nil {
+		// "x.y.z" parses both as resource.version.group and as resource.group:
+		// try the second reading too.
+		full, err = c.short.ResourceFor(gr.WithVersion(""))
+	}
 	if err != nil {
-		if gvr != nil {
-			if full, err = c.short.ResourceFor(gr.WithVersion("")); err != nil {
-				return Mapping{}, err
-			}
-		} else {
-			return Mapping{}, err
-		}
+		return Mapping{}, err
 	}
 	gvk, err := c.short.KindFor(full)
 	if err != nil {
