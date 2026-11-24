@@ -1,0 +1,120 @@
+id: netpol-009
+title: The port has a name
+category: networking
+resource: networkpolicies
+resources: [pods]
+type: troubleshoot
+difficulty: 3
+prereqs: [netpol-002]
+description: |
+  In `kc-netpol-009`, NetworkPolicy `web-ingress` is supposed to let Pods labelled `role=frontend` reach the
+  `web` Pods (label `app=web`) on their HTTP port, and nobody else. The policy is applied, yet `frontend`'s
+  requests to `http://web` time out.
+
+  Fix it so `frontend` reaches `http://web` and Pod `intruder` still can't. Don't change the `web` Deployment.
+hints:
+  - "The policy refers to the port by **name**. Names in a NetworkPolicy are matched against the Pod's container ports, not the Service's."
+  - "`kubectl get deploy web -o jsonpath='{.spec.template.spec.containers[0].ports}'`: what is the port really called?"
+docs:
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    summary: Ports in rules, by number or by the container port's name
+    explain: networkpolicies.spec.ingress.ports.port
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: www
+                  containerPort: 80
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - name: http
+          port: 80
+          targetPort: www
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: web-ingress
+    spec:
+      podSelector:
+        matchLabels: {app: web}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {role: frontend}
+          ports:
+            - protocol: TCP
+              port: http
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: frontend
+      labels: {role: frontend}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: intruder
+      labels: {role: intruder}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, pod/frontend, pod/intruder]
+solution:
+  notes: |
+    A named port in a NetworkPolicy is resolved against the **container** ports of the selected Pods. The Service
+    calls its port `http`, but the container's port is named `www`, so the rule matches no port and everything is
+    dropped. Use `www` (or the number 80).
+  script: |
+    kubectl patch networkpolicy web-ingress -n "$KC_NS" --type=json \
+      -p '[{"op":"replace","path":"/spec/ingress/0/ports/0/port","value":"www"}]'
+checks:
+  - name: frontend reaches http://web
+    type: exec
+    pod: frontend
+    timeout: 45s
+    command: [wget, -qO-, -T, "3", http://web]
+    output:
+      contains: Welcome to nginx
+  - name: intruder can't reach http://web
+    type: exec
+    pod: intruder
+    timeout: 45s
+    fail: true
+    command: [wget, -qO-, -T, "3", http://web]
+  - name: the web Deployment is unchanged
+    resource: deployments
+    objName: web
+    assert:
+      - path: '.spec.template.spec.containers[0].ports[0].name'
+        equals: www

@@ -1,0 +1,126 @@
+id: netpol-007
+title: A whole range of ports
+category: networking
+resource: networkpolicies
+type: network
+difficulty: 3
+prereqs: [netpol-002]
+description: |
+  Pod `backend` in `kc-netpol-007` (label `app=backend`) runs a service on a range of ports: **8000 to 8010**
+  are its workers, and **8020** is an admin port. Pod `client` uses them through Service `backend`.
+
+  Create NetworkPolicy **`backend-ports`** so `client` (label `role=client`) can reach `backend` on **every port
+  from 8000 to 8010**, and nothing else reaches `backend` at all (the admin port included). One rule, not eleven.
+hints:
+  - "A NetworkPolicy port can describe a range, not just one port."
+  - "`ports: [{protocol: TCP, port: 8000, endPort: 8010}]` in an ingress rule from `podSelector: {matchLabels: {role: client}}`."
+docs:
+  - title: Targeting a range of ports
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/#targeting-a-range-of-ports
+    summary: port plus endPort in a NetworkPolicy rule
+    explain: networkpolicies.spec.ingress.ports.endPort
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: ports-conf
+    data:
+      default.conf: |
+        server { listen 8000; return 200 "worker 8000\n"; }
+        server { listen 8005; return 200 "worker 8005\n"; }
+        server { listen 8010; return 200 "worker 8010\n"; }
+        server { listen 8020; return 200 "admin\n"; }
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: backend
+      labels: {app: backend}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+      volumes:
+        - name: conf
+          configMap:
+            name: ports-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: backend
+    spec:
+      selector: {app: backend}
+      ports:
+        - {name: w8000, port: 8000}
+        - {name: w8005, port: 8005}
+        - {name: w8010, port: 8010}
+        - {name: admin, port: 8020}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {role: client}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: other
+      labels: {role: other}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [pod/backend, pod/client, pod/other]
+solution:
+  notes: |
+    `endPort` turns a rule's `port` into the start of a range (both ends included, TCP or UDP). Once a policy
+    selects `backend` for ingress, anything not allowed is dropped: port 8020 and every other Pod.
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: backend-ports
+    spec:
+      podSelector:
+        matchLabels: {app: backend}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {role: client}
+          ports:
+            - protocol: TCP
+              port: 8000
+              endPort: 8010
+checks:
+  - name: client reaches 8000, 8005 and 8010
+    type: exec
+    pod: client
+    timeout: 45s
+    command: [sh, -c, "wget -qO- -T 3 http://backend:8000 && wget -qO- -T 3 http://backend:8005 && wget -qO- -T 3 http://backend:8010"]
+    output:
+      equals: "worker 8000\nworker 8005\nworker 8010"
+  - name: client can't reach the admin port 8020
+    type: exec
+    pod: client
+    timeout: 45s
+    fail: true
+    command: [wget, -qO-, -T, "3", "http://backend:8020"]
+  - name: other Pods can't reach backend
+    type: exec
+    pod: other
+    timeout: 45s
+    fail: true
+    command: [wget, -qO-, -T, "3", "http://backend:8000"]

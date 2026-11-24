@@ -1,0 +1,106 @@
+id: cnp-007
+title: Ask Hubble what's being dropped
+category: cilium
+resource: ciliumnetworkpolicies
+resources: [pods]
+type: troubleshoot
+difficulty: 4
+requires: [cilium]
+prereqs: [cnp-001]
+description: |
+  `kc-cnp-007` runs with a default-deny policy. Pod `legacy-job` (label `app=legacy-job`) keeps failing: it
+  tries to reach some other Pod in the namespace on a port nobody documented, and the connection is dropped.
+  The source code is lost.
+
+  Use **Hubble**, Cilium's flow observer, to find out which **TCP destination port** `legacy-job` is trying to
+  reach, and write just the number into `answer.txt` in the workspace.
+hints:
+  - "Hubble runs inside every Cilium agent and sees the flows of its own node. Find the node `legacy-job` runs on, then the `cilium` Pod on that node."
+  - "`kubectl exec -n kube-system <cilium pod> -c cilium-agent -- hubble observe --pod kc-cnp-007/legacy-job --verdict DROPPED --last 20`."
+docs:
+  - title: Network observability with Hubble
+    url: https://docs.cilium.io/en/stable/observability/hubble/
+    summary: What Hubble records and how to query flows
+  - title: Inspecting network flows with the CLI
+    url: https://docs.cilium.io/en/stable/observability/hubble/hubble-cli/
+    summary: hubble observe filters by Pod, verdict, port and more
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      name: default-deny
+    spec:
+      endpointSelector: {}
+      ingress:
+        - {}
+      egress:
+        - toEndpoints:
+            - matchLabels:
+                k8s:io.kubernetes.pod.namespace: kube-system
+                k8s-app: kube-dns
+          toPorts:
+            - ports:
+                - {port: "53", protocol: ANY}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: target
+      labels: {app: target}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: legacy-job
+      labels: {app: legacy-job}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          env:
+            - name: P
+              valueFrom:
+                secretKeyRef:
+                  name: legacy-config
+                  key: p
+          command: [sh, -c, "while true; do nc -w 2 $(cat /etc/target-ip) $P < /dev/null; sleep 3; done"]
+          volumeMounts:
+            - name: target
+              mountPath: /etc/target-ip
+              subPath: ip
+      volumes:
+        - name: target
+          configMap:
+            name: legacy-target
+  script: |
+    kubectl wait pod/target -n "$KC_NS" --for=condition=Ready --timeout=120s
+    ip=$(kubectl get pod target -n "$KC_NS" -o jsonpath='{.status.podIP}')
+    kubectl create configmap legacy-target -n "$KC_NS" --from-literal=ip="$ip"
+    kubectl create secret generic legacy-config -n "$KC_NS" --from-literal=p=9437
+    kubectl wait pod/legacy-job -n "$KC_NS" --for=condition=Ready --timeout=120s
+solution:
+  notes: |
+    Hubble records every flow the Cilium agent handles, with the verdict and the reason. `hubble observe --pod
+    kc-cnp-007/legacy-job --verdict DROPPED` on the agent of `legacy-job`'s node shows lines like
+    `... -> kc-cnp-007/target:9437 policy-verdict:none EGRESS DENIED`: the port is right there. With Hubble Relay
+    and the `hubble` CLI on your machine, the same query covers every node.
+  script: |
+    node=$(kubectl get pod legacy-job -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+    agent=$(kubectl get pods -n kube-system -l k8s-app=cilium --field-selector spec.nodeName="$node" -o jsonpath='{.items[0].metadata.name}')
+    sleep 8
+    kubectl exec -n kube-system "$agent" -c cilium-agent -- hubble observe --pod "$KC_NS/legacy-job" --verdict DROPPED \
+      --last 50 -o jsonpb | grep -o '"destination_port":[0-9]*' | head -1 | cut -d: -f2 > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt holds the port legacy-job tries to reach
+    type: answer
+    path: answer.txt
+    assert:
+      - equals: "9437"

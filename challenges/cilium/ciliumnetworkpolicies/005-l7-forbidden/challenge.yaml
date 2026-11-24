@@ -1,0 +1,125 @@
+id: cnp-005
+title: 403 from a policy, not from the app
+category: cilium
+resource: ciliumnetworkpolicies
+type: troubleshoot
+difficulty: 5
+requires: [cilium]
+prereqs: [cnp-002]
+description: |
+  The `shop` frontend in `kc-cnp-005` (Pod `client`, label `app=client`) can browse the `orders` API, but
+  placing an order fails: `POST /api/v1/orders` returns **`403 Access denied`**. The `orders` developers swear
+  their service never answers 403.
+
+  Fix it so `client` can **`POST /api/v1/orders`** and still **`GET`** anything under `/api/v1/`, while every
+  other method stays denied (`DELETE /api/v1/orders` must still get a 403).
+hints:
+  - "A 403 with the body `Access denied` comes from Cilium's L7 proxy (Envoy), not from nginx. Which CiliumNetworkPolicy selects the `orders` Pods?"
+  - "Its `rules.http` list allows requests that match **any** entry. Add one for `method: POST` and `path: /api/v1/orders`."
+docs:
+  - title: Layer 7 policies
+    url: https://docs.cilium.io/en/stable/security/policy/layer7/
+    summary: HTTP rules by method, path and headers, and the 403 they answer with
+  - title: Inspecting HTTP with Hubble
+    url: https://docs.cilium.io/en/stable/observability/visibility/
+    summary: See L7 requests and the policy verdicts for them
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "orders $request_method $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: orders
+      labels: {app: orders}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+      volumes:
+        - name: conf
+          configMap:
+            name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: orders
+    spec:
+      selector: {app: orders}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      containers:
+        - name: main
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+    ---
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      name: orders-api
+    spec:
+      endpointSelector:
+        matchLabels: {app: orders}
+      ingress:
+        - fromEndpoints:
+            - matchLabels: {app: client}
+          toPorts:
+            - ports:
+                - {port: "80", protocol: TCP}
+              rules:
+                http:
+                  - method: GET
+                    path: "/api/v1/.*"
+  waitFor: [pod/orders, pod/client]
+solution:
+  notes: |
+    `orders-api` sends the `orders` Pods' traffic through Cilium's Envoy proxy, which allows only requests that
+    match one of the `http` rules and answers everything else with `403 Access denied`. Adding a rule for
+    `POST /api/v1/orders` allows exactly that call; `DELETE` still matches nothing.
+  script: |
+    kubectl patch ciliumnetworkpolicy orders-api -n "$KC_NS" --type=json \
+      -p '[{"op":"add","path":"/spec/ingress/0/toPorts/0/rules/http/-","value":{"method":"POST","path":"/api/v1/orders"}}]'
+checks:
+  - name: POST /api/v1/orders works
+    type: exec
+    pod: client
+    timeout: 45s
+    command: [curl, -s, -m, "3", -X, POST, http://orders/api/v1/orders]
+    output:
+      equals: orders POST /api/v1/orders
+  - name: GET /api/v1/orders/42 still works
+    type: exec
+    pod: client
+    timeout: 45s
+    command: [curl, -s, -m, "3", http://orders/api/v1/orders/42]
+    output:
+      equals: orders GET /api/v1/orders/42
+  - name: DELETE /api/v1/orders is still denied
+    type: exec
+    pod: client
+    timeout: 45s
+    command: [curl, -s, -m, "3", -o, /dev/null, -w, "%{http_code}", -X, DELETE, http://orders/api/v1/orders]
+    output:
+      equals: "403"

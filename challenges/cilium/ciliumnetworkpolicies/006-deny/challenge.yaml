@@ -1,0 +1,114 @@
+id: cnp-006
+title: A deny that beats every allow
+category: cilium
+resource: ciliumnetworkpolicies
+type: network
+difficulty: 5
+requires: [cilium]
+prereqs: [cnp-001]
+description: |
+  In `kc-cnp-006`, the platform team manages CiliumNetworkPolicy `allow-everything`, which lets any Pod in the
+  cluster reach Service `web`. You may not edit or delete it.
+
+  Security found that Pods labelled **`role=scanner`** keep probing `web`. Create CiliumNetworkPolicy
+  **`block-scanners`** so that **scanners can't reach `web`**, while everyone else (like Pod `client`) still can,
+  whatever other policies say.
+hints:
+  - "Allow rules add up: another allow can't take away what `allow-everything` grants. Cilium has rules that only deny."
+  - "`ingressDeny: [{fromEndpoints: [{matchLabels: {role: scanner}}]}]` on the `web` Pods. Deny rules win over allow rules."
+docs:
+  - title: Deny policies
+    url: https://docs.cilium.io/en/stable/security/policy/deny/
+    summary: ingressDeny and egressDeny, and why they take precedence over allows
+  - title: Policy enforcement modes
+    url: https://docs.cilium.io/en/stable/security/policy/intro/
+    summary: How allow and deny rules combine for an endpoint
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+      labels: {app: web}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      name: allow-everything
+    spec:
+      endpointSelector:
+        matchLabels: {app: web}
+      ingress:
+        - fromEntities: [cluster]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {role: client}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: scanner
+      labels: {role: scanner}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [pod/web, pod/client, pod/scanner]
+  script: |
+    kubectl get ciliumnetworkpolicy allow-everything -n "$KC_NS" -o jsonpath='{.metadata.generation}' > "$KC_WORKSPACE/.allow-generation"
+solution:
+  notes: |
+    CiliumNetworkPolicies can carry `ingressDeny`/`egressDeny` rules. A deny always takes precedence over any
+    allow, from this policy or any other, so `block-scanners` cuts scanners off without touching the platform
+    team's policy.
+  manifests: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      name: block-scanners
+    spec:
+      endpointSelector:
+        matchLabels: {app: web}
+      ingressDeny:
+        - fromEndpoints:
+            - matchLabels: {role: scanner}
+checks:
+  - name: scanner can't reach web
+    type: exec
+    pod: scanner
+    timeout: 45s
+    fail: true
+    command: [wget, -qO-, -T, "3", http://web]
+  - name: client still reaches web
+    type: exec
+    pod: client
+    timeout: 45s
+    command: [wget, -qO-, -T, "3", http://web]
+    output:
+      contains: Welcome to nginx
+  - name: allow-everything is untouched
+    type: script
+    run: |
+      gen=$(kubectl get ciliumnetworkpolicy allow-everything -n "$KC_NS" -o jsonpath='{.metadata.generation}' 2>/dev/null)
+      [ "$gen" = "$(cat "$KC_WORKSPACE/.allow-generation")" ] || { echo "allow-everything was changed or deleted"; exit 1; }

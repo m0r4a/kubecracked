@@ -1,0 +1,125 @@
+id: netpol-008
+title: bad address
+category: networking
+resource: networkpolicies
+type: troubleshoot
+difficulty: 4
+prereqs: [netpol-004]
+description: |
+  Pod `worker` in `kc-netpol-008` (label `app=worker`) is locked down by NetworkPolicy `worker-egress`: it may
+  only reach Service `api` and the cluster DNS. Since the policy was applied, every request fails with
+  `wget: bad address 'api'`.
+
+  Fix the policy so `worker` reaches **`http://api`** again, while it still **can't reach** Service `billing`
+  (or anything else besides `api` and DNS).
+hints:
+  - "`bad address` is a DNS failure, not a blocked connection. Which rule is meant to allow DNS, and what does it select?"
+  - "Compare that rule's selectors with the real DNS Pods: `kubectl get pods -n kube-system --show-labels | grep dns`."
+docs:
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    summary: Egress rules, and selecting Pods in another namespace
+    explain: networkpolicies.spec.egress.to
+  - title: Debugging DNS resolution
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+    summary: The CoreDNS Pods, their labels and how to test lookups
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: api
+      labels: {app: api}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: billing
+      labels: {app: billing}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: billing
+    spec:
+      selector: {app: billing}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: worker
+      labels: {app: worker}
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: worker-egress
+    spec:
+      podSelector:
+        matchLabels: {app: worker}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - podSelector:
+                matchLabels: {app: api}
+          ports:
+            - {protocol: TCP, port: 80}
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kube-system}
+              podSelector:
+                matchLabels: {k8s-app: coredns}
+          ports:
+            - {protocol: UDP, port: 53}
+            - {protocol: TCP, port: 53}
+  waitFor: [pod/api, pod/billing, pod/worker]
+solution:
+  notes: |
+    The DNS rule selects Pods labelled `k8s-app: coredns`, but the CoreDNS Pods are labelled `k8s-app: kube-dns`
+    (the label kept from the old kube-dns add-on). No DNS Pod matches, so lookups are dropped and every name
+    fails to resolve. Fix the label; the `api` rule was fine all along.
+  script: |
+    kubectl patch networkpolicy worker-egress -n "$KC_NS" --type=json \
+      -p '[{"op":"replace","path":"/spec/egress/1/to/0/podSelector/matchLabels","value":{"k8s-app":"kube-dns"}}]'
+checks:
+  - name: worker reaches http://api
+    type: exec
+    pod: worker
+    timeout: 45s
+    command: [wget, -qO-, -T, "3", http://api]
+    output:
+      contains: Welcome to nginx
+  - name: worker still can't reach billing
+    type: exec
+    pod: worker
+    timeout: 45s
+    fail: true
+    command: [wget, -qO-, -T, "3", http://billing]
+  - name: worker-egress still restricts egress
+    resource: networkpolicies
+    objName: worker-egress
+    assert:
+      - path: .spec.policyTypes
+        contains: Egress

@@ -1,0 +1,111 @@
+id: cnp-003
+title: Egress by domain name
+category: cilium
+resource: ciliumnetworkpolicies
+type: network
+difficulty: 6
+requires: [cilium]
+prereqs: [cnp-001, netpol-004]
+description: |
+  Pod `fetcher` in `kc-cnp-003` (label `app=fetcher`) downloads data from **`example.com`** over HTTP. Its IP
+  addresses change whenever the provider likes, so an IP-based rule won't do.
+
+  Create CiliumNetworkPolicy **`fetcher-egress`** so that `fetcher` can only:
+
+  - resolve names through the cluster DNS (`kube-dns` in `kube-system`)
+  - reach **`example.com`** on TCP port **80**
+
+  Everything else is blocked: other websites, and Pods in the cluster such as Service `internal`.
+
+  > This one needs internet access from the cluster (kind clusters have it through Docker).
+hints:
+  - "Cilium can allow egress to names: `toFQDNs`. It learns the IPs by watching the Pod's DNS answers, so the DNS rule must send queries through its DNS proxy."
+  - "The DNS rule needs `rules: {dns: [{matchPattern: \"*\"}]}` on port 53 (UDP and TCP) to `k8s-app: kube-dns` in `kube-system`. Then `toFQDNs: [{matchName: example.com}]` with `toPorts` 80/TCP."
+docs:
+  - title: DNS based policies
+    url: https://docs.cilium.io/en/stable/security/policy/layer7/
+    summary: toFQDNs, the DNS proxy and the dns rules it needs
+  - title: Layer 3 policies
+    url: https://docs.cilium.io/en/stable/security/policy/layer3/
+    summary: toEndpoints, toEntities and toFQDNs
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: fetcher
+      labels: {app: fetcher}
+    spec:
+      containers:
+        - name: main
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: internal
+      labels: {app: internal}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: internal
+    spec:
+      selector: {app: internal}
+      ports: [{port: 80}]
+  waitFor: [pod/fetcher, pod/internal]
+solution:
+  notes: |
+    `toFQDNs` allows destinations by name. Cilium's DNS proxy sees the Pod's DNS answers (that's why the DNS rule
+    carries `rules.dns`) and allows the returned IPs for their TTL. Without the `dns` rule the proxy never sees
+    the lookups and the FQDN rule never matches anything.
+  manifests: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      name: fetcher-egress
+    spec:
+      endpointSelector:
+        matchLabels: {app: fetcher}
+      egress:
+        - toEndpoints:
+            - matchLabels:
+                k8s:io.kubernetes.pod.namespace: kube-system
+                k8s-app: kube-dns
+          toPorts:
+            - ports:
+                - {port: "53", protocol: UDP}
+                - {port: "53", protocol: TCP}
+              rules:
+                dns:
+                  - matchPattern: "*"
+        - toFQDNs:
+            - matchName: example.com
+          toPorts:
+            - ports:
+                - {port: "80", protocol: TCP}
+checks:
+  - name: fetcher reaches http://example.com
+    type: exec
+    pod: fetcher
+    timeout: 60s
+    command: [curl, -s, -o, /dev/null, -m, "5", -w, "%{http_code}", http://example.com]
+    output:
+      equals: "200"
+  - name: fetcher can't reach other websites
+    type: exec
+    pod: fetcher
+    timeout: 60s
+    fail: true
+    command: [curl, -s, -o, /dev/null, -m, "5", http://kubernetes.io]
+  - name: fetcher can't reach Pods in the cluster
+    type: exec
+    pod: fetcher
+    timeout: 60s
+    fail: true
+    command: [curl, -s, -o, /dev/null, -m, "3", http://internal]

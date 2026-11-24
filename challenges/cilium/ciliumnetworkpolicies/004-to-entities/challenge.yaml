@@ -1,0 +1,103 @@
+id: cnp-004
+title: Talk to the API server, and nothing else
+category: cilium
+resource: ciliumnetworkpolicies
+type: network
+difficulty: 5
+requires: [cilium]
+prereqs: [cnp-001]
+description: |
+  Pod `operator` in `kc-cnp-004` (label `app=operator`) is a small controller: it only ever talks to the
+  **Kubernetes API server**. If it's compromised, it shouldn't be able to reach anything else.
+
+  Create CiliumNetworkPolicy **`operator-egress`** so `operator` can reach the API server (through
+  `https://kubernetes.default.svc`, so it also needs DNS), and **nothing else**: not Service `web` in the same
+  namespace, not the internet.
+hints:
+  - "The API server isn't a Pod you can select with labels. Cilium has named **entities** for things like it."
+  - "`toEntities: [kube-apiserver]`, plus a DNS rule to `k8s-app: kube-dns` in `kube-system` on port 53."
+docs:
+  - title: Layer 3 policies
+    url: https://docs.cilium.io/en/stable/security/policy/layer3/
+    summary: Entities such as kube-apiserver, host, world and cluster
+  - title: Accessing the Kubernetes API from a Pod
+    url: https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/
+    summary: How in-cluster clients find and authenticate to the API server
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: operator
+      labels: {app: operator}
+    spec:
+      containers:
+        - name: main
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+      labels: {app: web}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+  waitFor: [pod/operator, pod/web]
+solution:
+  notes: |
+    The `kube-apiserver` entity matches the API server wherever it runs (on control plane nodes, or outside the
+    cluster), so the rule survives IP changes. DNS is still needed to resolve `kubernetes.default.svc`.
+  manifests: |
+    apiVersion: cilium.io/v2
+    kind: CiliumNetworkPolicy
+    metadata:
+      name: operator-egress
+    spec:
+      endpointSelector:
+        matchLabels: {app: operator}
+      egress:
+        - toEntities: [kube-apiserver]
+        - toEndpoints:
+            - matchLabels:
+                k8s:io.kubernetes.pod.namespace: kube-system
+                k8s-app: kube-dns
+          toPorts:
+            - ports:
+                - {port: "53", protocol: UDP}
+                - {port: "53", protocol: TCP}
+checks:
+  - name: operator reaches the API server
+    type: exec
+    pod: operator
+    timeout: 60s
+    command:
+      - sh
+      - -c
+      - >-
+        curl -s -m 5 --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        https://kubernetes.default.svc/version | grep -q gitVersion && echo ok
+    output:
+      equals: ok
+  - name: operator can't reach Service web
+    type: exec
+    pod: operator
+    timeout: 60s
+    fail: true
+    command: [curl, -s, -o, /dev/null, -m, "3", http://web]
+  - name: operator can't reach the internet
+    type: exec
+    pod: operator
+    timeout: 60s
+    fail: true
+    command: [curl, -s, -o, /dev/null, -m, "5", http://example.com]
