@@ -43,3 +43,11 @@ func TestClampScrollKeepsCursorVisible(t *testing.T) {
 		t.Errorf("offset = %d; want 9 (the Networking header)", m.offset)
 	}
 }
+
+func TestCompact(t *testing.T) {
+	in := "First paragraph.\n\n\nSecond paragraph.\n\n• item one\n• item two\n\n## Heading\n\nText after heading.\n\n1. step\n\nEnd."
+	want := "First paragraph.\n\nSecond paragraph.\n• item one\n• item two\n## Heading\nText after heading.\n1. step\nEnd."
+	if got := compact(in); got != want {
+		t.Errorf("compact() =\n%s\nwant\n%s", got, want)
+	}
+}

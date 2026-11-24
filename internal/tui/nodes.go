@@ -174,7 +174,8 @@ func (m *model) runInShell(command string) tea.Cmd {
 	m.termShown = true
 	m.layout()
 	m.term.scroll = 0
-	m.term.emu.SendText(command + "\r")
+	t := m.term
+	t.send(func() { t.emu.SendText(command + "\r") })
 	m.setMsg(msgInfo, "running %s · exit returns to your shell", command)
 	return cmd
 }

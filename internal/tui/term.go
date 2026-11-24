@@ -6,9 +6,13 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -49,6 +53,8 @@ type term struct {
 	tmp       string        // rc files and the context kubeconfig, removed on exit
 	output    chan struct{} // signals new output (buffered, size 1)
 	done      chan error    // the shell exited
+	input     chan func()   // keys and mouse events for the shell, sent in order by inputLoop
+	exited    chan struct{} // closed when the shell exits
 	scroll    int           // lines scrolled back into the scrollback (0 = live screen)
 	mouse     atomic.Uint32 // mouse tracking modes the program enabled (bit i = mouseModes[i])
 }
@@ -85,7 +91,8 @@ func startTerm(ch *challenge.Challenge, dir string, env []string, sk shellKube, 
 	if shell == "" {
 		shell = "bash"
 	}
-	tmp, err := os.MkdirTemp("", "kc-shell-")
+	removeStaleShellDirs()
+	tmp, err := os.MkdirTemp("", fmt.Sprintf("kc-shell-%d-", os.Getpid()))
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +124,8 @@ func startTerm(ch *challenge.Challenge, dir string, env []string, sk shellKube, 
 		tmp:       tmp,
 		output:    make(chan struct{}, 1),
 		done:      make(chan error, 1),
+		input:     make(chan func(), 256),
+		exited:    make(chan struct{}),
 	}
 	t.emu.SetCallbacks(vt.Callbacks{
 		EnableMode:  func(m ansi.Mode) { t.trackMouseMode(m, true) },
@@ -141,14 +150,53 @@ func startTerm(ch *challenge.Challenge, dir string, env []string, sk shellKube, 
 	}()
 	// emulator (keys, query replies) -> shell
 	go func() { _, _ = io.Copy(p, t.emu) }()
+	go t.inputLoop()
 	go func() {
 		err := xpty.WaitProcess(context.Background(), cmd)
+		close(t.exited)
 		t.emu.Close()
 		p.Close()
 		os.RemoveAll(tmp)
 		t.done <- err
 	}()
 	return t, nil
+}
+
+// inputLoop hands keys and mouse events to the emulator. Sending them
+// blocks while the shell isn't reading its input and the PTY buffer is full
+// (a program stopped with ctrl+s, a paste into a busy command): doing it here
+// keeps the TUI responsive.
+func (t *term) inputLoop() {
+	for {
+		select {
+		case send := <-t.input:
+			send()
+		case <-t.exited:
+			return
+		}
+	}
+}
+
+// send queues an input event for the shell. Events are dropped when 256 are
+// already waiting: the shell isn't reading them anyway.
+func (t *term) send(f func()) {
+	select {
+	case t.input <- f:
+	default:
+	}
+}
+
+// removeStaleShellDirs removes the temp dirs of shells whose kc was killed
+// (closing the terminal window sends SIGHUP, and kc never gets to clean up).
+// Each dir is named after the pid of the kc that created it.
+func removeStaleShellDirs() {
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "kc-shell-*-*"))
+	for _, d := range dirs {
+		pid, err := strconv.Atoi(strings.Split(filepath.Base(d), "-")[2])
+		if err == nil && pid != os.Getpid() && !processAlive(pid) {
+			os.RemoveAll(d)
+		}
+	}
 }
 
 // wait returns the next output or exit event as a message.
@@ -180,7 +228,8 @@ func (t *term) kill() {
 
 func (t *term) sendKey(msg tea.KeyPressMsg) {
 	t.scroll = 0 // typing jumps back to the live screen, like a real terminal
-	t.emu.SendKey(vt.KeyPressEvent(uv.Key(msg)))
+	key := vt.KeyPressEvent(uv.Key(msg))
+	t.send(func() { t.emu.SendKey(key) })
 }
 
 // wheel scrolls the shell pane. In full-screen programs (alt screen: vim,
@@ -190,16 +239,19 @@ func (t *term) sendKey(msg tea.KeyPressMsg) {
 func (t *term) wheel(msg tea.MouseWheelMsg, x, y int) {
 	if t.emu.IsAltScreen() {
 		if t.mouse.Load() != 0 {
-			t.emu.SendMouse(vt.MouseWheel{X: x, Y: y, Button: uv.MouseButton(msg.Button)})
+			ev := vt.MouseWheel{X: x, Y: y, Button: uv.MouseButton(msg.Button)}
+			t.send(func() { t.emu.SendMouse(ev) })
 			return
 		}
 		key := vt.KeyPressEvent{Code: vt.KeyUp}
 		if msg.Button == tea.MouseWheelDown {
 			key.Code = vt.KeyDown
 		}
-		for range 3 {
-			t.emu.SendKey(key)
-		}
+		t.send(func() {
+			for range 3 {
+				t.emu.SendKey(key)
+			}
+		})
 		return
 	}
 	switch msg.Button {
@@ -292,15 +344,33 @@ func (m *model) termTitle(ch *challenge.Challenge, p store.Progress) string {
 	return t + "  " + m.metaLine(ch, p)
 }
 
-// compact drops the blank lines glamour puts between blocks.
+// compact drops the blank lines glamour puts between blocks, except one
+// between two paragraphs of text, so they don't read as one.
 func compact(s string) string {
 	var out []string
+	blank := false
 	for _, l := range strings.Split(s, "\n") {
-		if strings.TrimSpace(ansi.Strip(l)) != "" {
-			out = append(out, l)
+		text := strings.TrimSpace(ansi.Strip(l))
+		if text == "" {
+			blank = true
+			continue
 		}
+		if blank && len(out) > 0 && isProse(text) && isProse(strings.TrimSpace(ansi.Strip(out[len(out)-1]))) {
+			out = append(out, "")
+		}
+		blank = false
+		out = append(out, l)
 	}
 	return strings.Join(out, "\n")
+}
+
+// orderedItem matches the start of a numbered list item ("1. ").
+var orderedItem = regexp.MustCompile(`^\d+\. `)
+
+// isProse reports whether a rendered line is paragraph text rather than a
+// list item or a heading.
+func isProse(text string) bool {
+	return !strings.HasPrefix(text, "•") && !strings.HasPrefix(text, "#") && !orderedItem.MatchString(text)
 }
 
 // termSize is the inner size of the terminal pane.

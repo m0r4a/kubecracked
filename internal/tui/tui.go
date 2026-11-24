@@ -566,7 +566,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		if m.termOpen() {
 			m.term.scroll = 0
-			m.term.emu.Paste(msg.Content)
+			t, text := m.term, msg.Content
+			t.send(func() { t.emu.Paste(text) })
 			return m, nil
 		}
 
