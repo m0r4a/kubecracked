@@ -36,7 +36,7 @@ categories:
     resources: [customresourcedefinitions, apiservices]
   - id: operations
     title: Nodes & Control Plane
-    resources: [nodes, pods]
+    resources: [nodes, pods, secrets]
   - id: cluster
     title: Cluster
     resources: [namespaces, events, leases, flowschemas, componentstatuses]
