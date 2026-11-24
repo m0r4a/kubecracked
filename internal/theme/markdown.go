@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"regexp"
 	"strings"
 
 	"charm.land/glamour/v2"
@@ -41,9 +42,40 @@ func Markdown(md string, width int) string {
 	if err != nil {
 		return md
 	}
-	out, err := r.Render(md)
+	out, err := r.Render(joinListLines(md))
 	if err != nil {
 		return md
 	}
 	return strings.Trim(out, "\n")
+}
+
+// listItem matches the start of a list item: "- ", "* " or "1. ".
+var listItem = regexp.MustCompile(`^\s*([-*]|\d+\.) `)
+
+// joinListLines joins the lines that continue a list item to it. Glamour
+// keeps those soft line breaks inside list items as real ones, so an item
+// wrapped in the YAML would break in the middle of a line on screen.
+func joinListLines(md string) string {
+	var out []string
+	inItem, inFence := false, false
+	for _, line := range strings.Split(md, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+			inItem = false
+		}
+		switch {
+		case inFence || trimmed == "":
+			inItem = false
+		case listItem.MatchString(line):
+			inItem = true
+		case inItem && line != trimmed: // indented: it continues the item above
+			out[len(out)-1] += " " + trimmed
+			continue
+		default:
+			inItem = false
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }
