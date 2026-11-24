@@ -58,8 +58,9 @@ like `kc solution`.
   reject the "delete the namespace" shortcut; a mistake there makes a cleanup challenge trivially solvable.
 - 🧪 **Full regression** (recipe in `docs/testing.md`): last run 2026-11-24, all green after fixing pc-003 and
   ops-014. Timing-sensitive ones to watch: `hpa-004` (metrics-server + HPA sync), `cnp-007` (Hubble ring buffer),
-  `pods-027` (preStop timing), `cleanup-007` (long setup), `ops-018` (flapping node), `deploy-018` and `ds-006`
-  (rollouts inside the 30s check cap), `cm-008` and `secret-007` (kubelet volume refresh, up to ~2 minutes).
+  `pods-027` (preStop timing), `cleanup-007` (long setup), `ops-018` (flapping node), `deploy-018`, `ds-006`,
+  `deploy-006` and `deploy-007` (rollouts sampled inside the 30s check cap), `ing-005` (failed once in a parallel
+  run, passed on every rerun), `cm-008` and `secret-007` (kubelet volume refresh, up to ~2 minutes).
 - 🧪 **CI** (GitHub Actions): `go vet`, `go test`, `kc lint` on every push. Optionally a nightly job that runs
   `just kind-up` + `just dev-test` and `just dev-test-negative`. It takes ~15 minutes and catches API/image drift.
 

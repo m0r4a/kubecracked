@@ -10,6 +10,8 @@ description: |
 
   Create Deployment `singleton` (1 replica, `nginx:1.27-alpine`, label `app=singleton`) using the strategy that
   kills the old Pods before starting new ones.
+
+  `kc verify` restarts the rollout and watches that two `singleton` Pods never run at the same time.
 hints:
   - "`RollingUpdate` (the default) starts new Pods before the old ones are gone. Look at `kubectl explain deployment.spec.strategy`."
   - "There are two strategy types: `RollingUpdate` and `Recreate`. Which one kills the old Pods first?"
@@ -60,3 +62,18 @@ checks:
         equals: 1
       - path: .status.availableReplicas
         equals: 1
+  - name: a rollout never runs two singleton Pods at once
+    type: script
+    run: |
+      old=$(kubectl get pods -n "$KC_NS" -l app=singleton -o jsonpath='{.items[*].metadata.uid}')
+      kubectl rollout restart deployment/singleton -n "$KC_NS" > /dev/null
+      end=$(( $(date +%s) + 20 ))
+      while [ "$(date +%s)" -lt "$end" ]; do
+        running=$(kubectl get pods -n "$KC_NS" -l app=singleton --field-selector=status.phase=Running -o name | grep -c . || true)
+        [ "$running" -le 1 ] || { echo "$running singleton Pods were running at the same time"; exit 1; }
+        now=$(kubectl get pods -n "$KC_NS" -l app=singleton --field-selector=status.phase=Running -o jsonpath='{.items[*].metadata.uid}')
+        [ -n "$now" ] && [ "$now" != "$old" ] && exit 0
+        sleep 0.3
+      done
+      echo "the restarted singleton Pod wasn't running within 20 seconds"
+      exit 1

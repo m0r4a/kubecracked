@@ -12,6 +12,8 @@ description: |
 
   - allows at most **1** Pod to be unavailable at a time
   - always lets crash-looping (not Ready) Pods be evicted, so they don't block drains
+
+  To check it, `kc verify` evicts one `queue` Pod for real and then asks whether a second one could go too.
 hints:
   - "`maxUnavailable` instead of `minAvailable` (you can't set both)."
   - "`unhealthyPodEvictionPolicy: AlwaysAllow`"
@@ -87,3 +89,23 @@ checks:
       - path: .status.disruptionsAllowed
         equals: 1
         message: queue-pdb doesn't allow exactly one disruption yet
+  - name: only one queue Pod can be evicted at a time
+    type: script
+    timeout: 90s
+    run: |
+      # Ask the Eviction API, as a drain does; "dry" only asks.
+      evict() {
+        body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"}"
+        [ "${2:-}" = dry ] && body="$body,\"deleteOptions\":{\"dryRun\":[\"All\"]}"
+        kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body}" 2>&1
+      }
+      # Wait for a settled budget, evict one Pod for real, then a second eviction must be refused.
+      for _ in $(seq 1 15); do
+        [ "$(kubectl get pdb queue-pdb -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}' 2>/dev/null)" = 1 ] && break
+        sleep 1
+      done
+      first=$(kubectl get pods -n "$KC_NS" -l app=queue -o jsonpath='{.items[0].metadata.name}')
+      second=$(kubectl get pods -n "$KC_NS" -l app=queue -o jsonpath='{.items[1].metadata.name}')
+      out=$(evict "$first") || { echo "evicting $first fails: $out"; exit 1; }
+      out=$(evict "$second" dry) && { echo "right after evicting $first, $second could be evicted too"; exit 1; }
+      echo "$out" | grep -q 'disruption budget' || { echo "evicting $second fails, but not because of the budget: $out"; exit 1; }

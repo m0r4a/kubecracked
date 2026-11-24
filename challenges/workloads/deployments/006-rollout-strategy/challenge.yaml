@@ -11,6 +11,8 @@ description: |
   - `RollingUpdate` with **maxSurge 1** and **maxUnavailable 0**
   - a new Pod only counts as available after being ready for **5 seconds**
   - keep only **3** old ReplicaSets around
+
+  `kc verify` restarts the rollout and watches it: there must always be 4 Ready Pods, and never more than 5.
 hints:
   - "`spec.strategy.rollingUpdate.{maxSurge,maxUnavailable}`"
   - "`spec.minReadySeconds` and `spec.revisionHistoryLimit`"
@@ -73,3 +75,18 @@ checks:
     assert:
       - path: .status.availableReplicas
         equals: 4
+  - name: a rollout never drops below 4 Ready Pods or goes above 5
+    type: script
+    run: |
+      kubectl rollout restart deployment/careful -n "$KC_NS" > /dev/null
+      end=$(( $(date +%s) + 15 ))
+      while [ "$(date +%s)" -lt "$end" ]; do
+        # Pods that are shutting down no longer count: skip them.
+        pods=$(kubectl get pods -n "$KC_NS" -l app=careful \
+          -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | awk 'NF == 1')
+        total=$(echo "$pods" | grep -c . || true)
+        ready=$(echo "$pods" | grep -c True || true)
+        [ "$ready" -ge 4 ] || { echo "only $ready Ready careful Pods during the rollout"; exit 1; }
+        [ "$total" -le 5 ] || { echo "$total careful Pods at once during the rollout"; exit 1; }
+        sleep 0.5
+      done

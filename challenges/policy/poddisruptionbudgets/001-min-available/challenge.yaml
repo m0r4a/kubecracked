@@ -9,6 +9,8 @@ description: |
   always be running.
 
   Create PodDisruptionBudget `web-pdb` that enforces this. Check `kubectl get pdb`: how many disruptions are allowed?
+
+  To check it, `kc verify` evicts one `web` Pod for real and then asks whether a second one could go too.
 hints:
   - "A PodDisruptionBudget limits *voluntary* evictions (drains), not crashes. It selects Pods by label and sets either a minimum available or a maximum unavailable."
   - "`spec.minAvailable` + `spec.selector.matchLabels`"
@@ -64,3 +66,23 @@ checks:
         equals: 3
       - path: .status.disruptionsAllowed
         equals: 1
+  - name: only one web Pod can be evicted at a time
+    type: script
+    timeout: 90s
+    run: |
+      # Ask the Eviction API, as a drain does; "dry" only asks.
+      evict() {
+        body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"}"
+        [ "${2:-}" = dry ] && body="$body,\"deleteOptions\":{\"dryRun\":[\"All\"]}"
+        kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body}" 2>&1
+      }
+      # Wait for a settled budget, evict one Pod for real, then a second eviction must be refused.
+      for _ in $(seq 1 15); do
+        [ "$(kubectl get pdb web-pdb -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}' 2>/dev/null)" = 1 ] && break
+        sleep 1
+      done
+      first=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{.items[0].metadata.name}')
+      second=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{.items[1].metadata.name}')
+      out=$(evict "$first") || { echo "evicting $first fails: $out"; exit 1; }
+      out=$(evict "$second" dry) && { echo "right after evicting $first, $second could be evicted too"; exit 1; }
+      echo "$out" | grep -q 'disruption budget' || { echo "evicting $second fails, but not because of the budget: $out"; exit 1; }

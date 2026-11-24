@@ -9,7 +9,8 @@ description: |
   Create Job `batch` in `kc-job-002` that needs **6** successful completions, running at most **2** Pods
   at a time. Each Pod runs `busybox:1.37` with `sh -c 'echo processing; sleep 3'`.
 
-  Watch it with `kubectl get pods -w` to see the parallelism.
+  Watch it with `kubectl get pods -w` to see the parallelism. `kc verify` also checks, from the Pods' start and
+  finish times, that no more than 2 ran at once.
 hints:
   - "A Job can need several successful Pods in total and run only some of them at the same time."
   - "`spec.completions` and `spec.parallelism`."
@@ -56,3 +57,17 @@ checks:
     assert:
       - path: .status.succeeded
         equals: 6
+  - name: never more than 2 Pods ran at the same time
+    type: script
+    run: |
+      # Sweep over start/end times: +1 when a Pod starts, -1 when it finishes (ends first on ties).
+      kubectl get pods -n "$KC_NS" -l batch.kubernetes.io/job-name=batch \
+        -o jsonpath='{range .items[*]}{.status.startTime} {.status.containerStatuses[0].state.terminated.finishedAt}{"\n"}{end}' |
+      while read -r start end; do
+        [ -n "$end" ] || continue
+        echo "$(date -d "$start" +%s) 1"
+        echo "$(date -d "$end" +%s) 0"
+      done | sort -n -k1,1 -k2,2 > "$KC_WORKSPACE/.job-timeline"
+      max=$(awk '{ n += ($2 == 1 ? 1 : -1); if (n > m) m = n } END { print m + 0 }' "$KC_WORKSPACE/.job-timeline")
+      [ "$max" -gt 0 ] || { echo "no finished batch Pod found"; exit 1; }
+      [ "$max" -le 2 ] || { echo "$max batch Pods ran at the same time"; exit 1; }

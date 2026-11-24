@@ -10,7 +10,8 @@ description: |
   forever.
 
   The business rule is that **at least 3** `web` Pods must be running at all times, and that must stay
-  guaranteed. Make it possible to evict **at least one** `web` Pod at a time.
+  guaranteed. Make it possible to evict **at least one** `web` Pod at a time. `kc verify` asks the Eviction API with a dry run,
+  so nothing is really evicted.
 hints:
   - "`kubectl get pdb`: compare MIN AVAILABLE with the number of replicas."
   - "If 3 must stay up and only 3 exist, none can go. Keep the budget and add room above it."
@@ -70,3 +71,15 @@ checks:
       - path: .status.desiredHealthy
         gte: 3
         message: a PDB in the namespace lets fewer than 3 web Pods run
+  - name: a web Pod can be evicted
+    type: script
+    timeout: 90s
+    run: |
+      # Ask the Eviction API, as a drain does; "dry" only asks.
+      evict() {
+        body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"}"
+        [ "${2:-}" = dry ] && body="$body,\"deleteOptions\":{\"dryRun\":[\"All\"]}"
+        kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body}" 2>&1
+      }
+      p=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{.items[0].metadata.name}')
+      out=$(evict "$p" dry) || { echo "evicting $p fails: $out"; exit 1; }
