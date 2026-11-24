@@ -44,16 +44,23 @@ func (c *Challenge) BodyMarkdown(r Reveal) string {
 		}
 	}
 	if r.Solution {
-		b.WriteString("\n## Solution\n\n")
-		if n := strings.TrimSpace(c.Solution.Notes); n != "" {
-			b.WriteString(n + "\n\n")
-		}
-		if m := strings.TrimSpace(c.Solution.Manifests); m != "" {
-			b.WriteString("```yaml\n" + m + "\n```\n\n")
-		}
-		if s := strings.TrimSpace(c.Solution.Script); s != "" {
-			b.WriteString("```bash\n" + s + "\n```\n")
-		}
+		b.WriteString("\n" + c.SolutionMarkdown())
+	}
+	return b.String()
+}
+
+// SolutionMarkdown is the reference solution: notes, manifests and script.
+func (c *Challenge) SolutionMarkdown() string {
+	var b strings.Builder
+	b.WriteString("## Solution\n\n")
+	if n := strings.TrimSpace(c.Solution.Notes); n != "" {
+		b.WriteString(n + "\n\n")
+	}
+	if m := strings.TrimSpace(c.Solution.Manifests); m != "" {
+		b.WriteString("```yaml\n" + m + "\n```\n\n")
+	}
+	if s := strings.TrimSpace(c.Solution.Script); s != "" {
+		b.WriteString("```bash\n" + s + "\n```\n")
 	}
 	return b.String()
 }

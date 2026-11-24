@@ -266,13 +266,7 @@ func (c Check) Kind() string {
 
 // TimeoutDuration parses Timeout. It returns 0 when Timeout is empty or invalid.
 func (c Check) TimeoutDuration() time.Duration {
-	if c.Timeout == "" {
-		return 0
-	}
-	d, err := time.ParseDuration(c.Timeout)
-	if err != nil {
-		return 0
-	}
+	d, _ := time.ParseDuration(c.Timeout)
 	return d
 }
 
@@ -337,7 +331,7 @@ func (c *Challenge) Validate() []error {
 	if c.Solution.Manifests == "" && c.Solution.Script == "" {
 		add("no solution")
 	}
-	for i, ck := range append(append([]Check{}, c.Checks...), c.Cleanup.Checks...) {
+	for i, ck := range slices.Concat(c.Checks, c.Cleanup.Checks) {
 		if ck.Name == "" {
 			add("check %d has no name", i)
 		}
