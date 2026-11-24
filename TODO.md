@@ -74,14 +74,19 @@ warning before running scripts from catalogs you didn't build.
 
 ## Content
 
-- 📚 **Docs links rot**: every challenge has `docs:` (236 links, checked on 2026-11-23: HTTP 200, anchors present,
+- 📚 **Docs links rot**: every challenge has `docs:` (checked on 2026-11-23: HTTP 200, anchors present,
   canonical kubernetes.io URLs from the sitemap, no redirect stubs; docs.cilium.io serves JavaScript redirects
-  with HTTP 200, so a plain status check isn't enough). Nothing re-checks them yet. A `kc dev docs` command (or a CI
-  job) that does the same checks would catch moved pages.
+  with HTTP 200, so a plain status check isn't enough). It already happened once: a day later every
+  gateway-api.sigs.k8s.io guide had moved under `guides/user-guides/` (fixed on 2026-11-24). Nothing re-checks
+  them yet. A `kc dev docs` command (or a CI job) that does the same checks would catch moved pages.
 
-- 🖥️ **More node challenges**: kubeadm upgrade of a node, joining a node with a new token, expired certificates,
-  a crash-looping CNI agent, a full `/var` (without filling the host disk: a small tmpfs), kubelet client
-  certificate rotation.
+- 🖥️ **More node challenges**: kubeadm upgrade of a node, joining a node with a new token, a full `/var`
+  (without filling the host disk: a small tmpfs), kubelet client certificate rotation. (Expired API server
+  certificate, crash-looping CNI agent, etcd restore, CoreDNS, static Pods, crictl, NoExecute taints and Lease
+  renewals were added on 2026-11-24 as ops-011..018.)
+- 🖥️ **A rogue container found with crictl** doesn't work as a challenge: the kubelet kills any CRI sandbox it
+  didn't create within ~100s. A container started with `ctr` in another containerd namespace would survive, but
+  `crictl` can't see it either.
 
 ## Features (from the roadmap)
 
