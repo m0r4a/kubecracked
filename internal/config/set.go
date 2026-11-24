@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,12 +49,7 @@ var Keys = map[string]keyKind{
 
 // KeyNames returns the settable keys, sorted.
 func KeyNames() []string {
-	names := make([]string, 0, len(Keys))
-	for k := range Keys {
-		names = append(names, k)
-	}
-	slices.Sort(names)
-	return names
+	return slices.Sorted(maps.Keys(Keys))
 }
 
 // Set changes one key in the config file at path, creating the file from

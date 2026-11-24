@@ -212,7 +212,7 @@ filters:
   excludeTypes: []
   # Only these categories (empty = all):
   # workloads, config, networking, storage, security, policy, scheduling,
-  # autoscaling, helm, cilium, extensibility, cluster
+  # autoscaling, helm, cilium, extensibility, operations, cluster, capstone
   categories: []
   excludeCategories: []
   hideCompleted: false
