@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -240,12 +241,7 @@ func (r *Runner) MainFile(ch *challenge.Challenge) string {
 			return filepath.Join(dir, name)
 		}
 	}
-	names := make([]string, 0, len(ch.Files))
-	for name := range ch.Files {
-		names = append(names, name)
-	}
-	if len(names) > 0 {
-		slices.Sort(names)
+	if names := slices.Sorted(maps.Keys(ch.Files)); len(names) > 0 {
 		return filepath.Join(dir, names[0])
 	}
 	return filepath.Join(dir, "solution.yaml")
@@ -334,7 +330,8 @@ func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspa
 			errs = append(errs, errors.New(res.Output()))
 		}
 	}
-	nss := append([]string{}, ch.Cleanup.Namespaces...)
+	var nss []string
+	nss = append(nss, ch.Cleanup.Namespaces...)
 	if ch.NS() != "" {
 		nss = append(nss, ch.NS())
 	}
@@ -380,8 +377,7 @@ func (r *Runner) ApplySolution(ctx context.Context, ch *challenge.Challenge) err
 // Points awarded on completion, reduced by hints and by peeking at the
 // solution.
 func Points(ch *challenge.Challenge, p store.Progress) int {
-	factor := 1 - 0.15*float64(p.HintsUsed)
-	factor = math.Max(factor, 0.4)
+	factor := max(1-0.15*float64(p.HintsUsed), 0.4)
 	if p.SolutionViewed {
 		factor = 0.2
 	}
@@ -422,15 +418,7 @@ func (r *Runner) applyTip(ch *challenge.Challenge, rep verify.Report) string {
 	if rep.Passed() || commandDriven(ch) {
 		return ""
 	}
-	missing := false
-	for _, res := range rep.Results {
-		m := res.Message
-		if !res.Passed && (strings.HasSuffix(m, " not found") || strings.HasPrefix(m, "no ") && strings.HasSuffix(m, " found")) {
-			missing = true
-			break
-		}
-	}
-	if !missing {
+	if !slices.ContainsFunc(rep.Results, objectMissing) {
 		return ""
 	}
 	files := manifestFiles(r.Workspace(ch))
@@ -442,6 +430,16 @@ func (r *Runner) applyTip(ch *challenge.Challenge, rep verify.Report) string {
 	default:
 		return strings.Join(files, ", ") + " have manifests but some objects aren't in the cluster: did you apply them? " + applyCmd(ch, "<file>")
 	}
+}
+
+// objectMissing reports whether a failed check says an object isn't in the
+// cluster ("Pod web not found", "no pods found").
+func objectMissing(res verify.CheckResult) bool {
+	m := res.Message
+	if res.Passed {
+		return false
+	}
+	return strings.HasSuffix(m, " not found") || (strings.HasPrefix(m, "no ") && strings.HasSuffix(m, " found"))
 }
 
 // manifestFiles lists the top-level .yaml/.yml files in dir that contain a
@@ -513,15 +511,14 @@ func (r *Runner) SelfTest(ctx context.Context, ch *challenge.Challenge, keep, ne
 	}
 	rep := r.Engine.Verify(ctx, ch, verify.Options{MinTimeout: 120 * time.Second, StopOnFail: true})
 	cleanUp()
-	if !keep {
-		if rep.Passed() && (len(ch.Cleanup.Resources) > 0 || len(ch.Cleanup.Helm) > 0 || len(ch.Cleanup.Checks) > 0) {
-			if cr := r.Engine.VerifyCleanup(ctx, ch, verify.Options{MinTimeout: 30 * time.Second}); !cr.Passed() {
-				for _, res := range cr.Results {
-					if !res.Passed {
-						log("cleanup incomplete: %s: %s", res.Name, res.Message)
-					}
-				}
-			}
+	hasCleanup := len(ch.Cleanup.Resources) > 0 || len(ch.Cleanup.Helm) > 0 || len(ch.Cleanup.Checks) > 0
+	if keep || !rep.Passed() || !hasCleanup {
+		return rep, nil
+	}
+	cr := r.Engine.VerifyCleanup(ctx, ch, verify.Options{MinTimeout: 30 * time.Second})
+	for _, res := range cr.Results {
+		if !res.Passed {
+			log("cleanup incomplete: %s: %s", res.Name, res.Message)
 		}
 	}
 	return rep, nil
