@@ -9,7 +9,7 @@ categories:
     resources: [configmaps, secrets]
   - id: networking
     title: Networking
-    resources: [services, endpoints, endpointslices, servicecidrs, ipaddresses, ingresses, ingressclasses, gateways, httproutes, networkpolicies]
+    resources: [services, endpoints, endpointslices, servicecidrs, ipaddresses, ingresses, ingressclasses, gateways, httproutes, grpcroutes, networkpolicies]
   - id: storage
     title: Storage
     resources: [persistentvolumeclaims, persistentvolumes, storageclasses, csidrivers, volumeattributesclasses]

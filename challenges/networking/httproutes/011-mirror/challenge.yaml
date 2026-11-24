@@ -1,0 +1,183 @@
+id: hr-011
+title: Test v2 on real traffic, invisibly
+category: networking
+resource: httproutes
+resources: [gateways]
+type: build
+difficulty: 5
+requires: [gateway-api]
+prereqs: [hr-001]
+description: |
+  In `kc-hr-011`, Service `main` answers for host **`api.kubecracked.local`** behind Gateway `api-gw` (HTTP on
+  port 80). The team wants to see how the new version, Service `shadow`, behaves with **real** requests, without
+  any user ever getting an answer from it.
+
+  Create HTTPRoute **`api`** attached to `api-gw` for `api.kubecracked.local` that:
+
+  - sends every request to **`main`**, and clients get `main`'s answer
+  - also sends a **copy** of every request to **`shadow`**, whose answers are thrown away
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "This isn't a traffic split: there's a filter that duplicates requests."
+  - "`filters: [{type: RequestMirror, requestMirror: {backendRef: {name: shadow, port: 80}}}]` on a rule whose `backendRefs` is `main`."
+docs:
+  - title: HTTP request mirroring
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/http-request-mirroring/
+    summary: Send a copy of requests to another backend and ignore its responses
+    explain: httproutes.spec.rules.filters.requestMirror
+  - title: HTTPRoute
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/
+    summary: Matches, filters and backendRefs of an HTTPRoute
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: main
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: main}
+      template:
+        metadata:
+          labels: {app: main}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: main
+    spec:
+      selector: {app: main}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shadow
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: shadow}
+      template:
+        metadata:
+          labels: {app: shadow}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shadow
+    spec:
+      selector: {app: shadow}
+      ports:
+        - port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: api-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/main, deployment/shadow, pod/client]
+solution:
+  notes: |
+    `RequestMirror` sends a copy of each matching request to another backend, fire-and-forget: the client only
+    ever sees the response of the rule's `backendRefs`. It's a safe way to load-test a new version with
+    production traffic (watch out for requests with side effects, which happen twice).
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: api
+    spec:
+      parentRefs:
+        - name: api-gw
+      hostnames: [api.kubecracked.local]
+      rules:
+        - filters:
+            - type: RequestMirror
+              requestMirror:
+                backendRef:
+                  name: shadow
+                  port: 80
+          backendRefs:
+            - name: main
+              port: 80
+checks:
+  - name: HTTPRoute api is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: api
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: api is not accepted by its Gateway (kubectl describe httproute api)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of api don't resolve (kubectl describe httproute api)
+  - name: clients get main, and shadow gets a copy
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway api-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "api-gw has no address yet"; exit 1; }
+      token="kc-$RANDOM$RANDOM"
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve api.kubecracked.local:80:$ip "http://api.kubecracked.local/$token" || true)
+      case "$out" in main-*) ;; *) echo "/$token was answered by: ${out:-nothing}"; exit 1;; esac
+      for _ in 1 2 3 4 5; do
+        kubectl logs deployment/shadow -n "$KC_NS" 2>/dev/null | grep -q "/$token" && exit 0
+        sleep 1
+      done
+      echo "shadow never saw a copy of /$token"; exit 1

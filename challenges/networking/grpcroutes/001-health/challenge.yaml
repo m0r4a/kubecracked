@@ -1,0 +1,141 @@
+id: grpc-001
+title: Route gRPC through the Gateway
+category: networking
+resource: grpcroutes
+resources: [gateways, services]
+type: build
+difficulty: 5
+requires: [gateway-api]
+prereqs: [gw-001]
+description: |
+  Service `health` in `kc-grpc-001` is a gRPC server (the standard `grpc.health.v1.Health` service, port 5000;
+  the Service's `appProtocol: kubernetes.io/h2c` tells the Gateway it speaks HTTP/2 without TLS).
+
+  Publish it through the Gateway API:
+
+  - Gateway **`grpc-gw`** (GatewayClass `cilium`) with an **HTTP** listener on port **80**
+  - **GRPCRoute** **`health`** for host **`grpc.kubecracked.local`** that sends calls to the **`grpc.health.v1.Health`**
+    service to `health` on port 5000
+
+  Pod `client` has `grpcurl` and the service's proto in `/protos/health.proto`.
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "gRPC has its own route type, which matches on gRPC service and method names instead of paths."
+  - "`kind: GRPCRoute`, `rules: [{matches: [{method: {service: grpc.health.v1.Health}}], backendRefs: [{name: health, port: 5000}]}]`."
+  - "Test: `kubectl exec client -- grpcurl -plaintext -import-path /protos -proto health.proto -authority grpc.kubecracked.local <gateway address>:80 grpc.health.v1.Health/Check`."
+docs:
+  - title: gRPC routing
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/grpc-routing/
+    summary: GRPCRoute matches by service and method, and how it attaches to Gateways
+    explain: grpcroutes.spec.rules.matches
+  - title: GRPCRoute
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/grpcroute/
+    summary: The fields of a GRPCRoute
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: health
+      labels: {app: health}
+    spec:
+      containers:
+        - name: app
+          image: registry.k8s.io/e2e-test-images/agnhost:2.67.0
+          args: [grpc-health-checking, --port=5000, --http-port=8080]
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: health
+    spec:
+      selector: {app: health}
+      ports:
+        - port: 5000
+          appProtocol: kubernetes.io/h2c
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: protos
+    data:
+      health.proto: |
+        syntax = "proto3";
+        package grpc.health.v1;
+        message HealthCheckRequest { string service = 1; }
+        message HealthCheckResponse {
+          enum ServingStatus { UNKNOWN = 0; SERVING = 1; NOT_SERVING = 2; SERVICE_UNKNOWN = 3; }
+          ServingStatus status = 1;
+        }
+        service Health { rpc Check(HealthCheckRequest) returns (HealthCheckResponse); }
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: grpcurl
+          image: fullstorydev/grpcurl:v1.9.3-alpine
+          command: [sleep, "86400"]
+          volumeMounts:
+            - name: protos
+              mountPath: /protos
+      volumes:
+        - name: protos
+          configMap:
+            name: protos
+  waitFor: [pod/health, pod/client]
+solution:
+  notes: |
+    A GRPCRoute matches on the gRPC service and method (`/grpc.health.v1.Health/Check` on the wire) and is served
+    over HTTP/2 by the same HTTP listener as HTTPRoutes. The backend Service's `appProtocol` tells the Gateway to
+    talk HTTP/2 cleartext (h2c) to the Pods.
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: grpc-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: GRPCRoute
+    metadata:
+      name: health
+    spec:
+      parentRefs:
+        - name: grpc-gw
+      hostnames: [grpc.kubecracked.local]
+      rules:
+        - matches:
+            - method:
+                service: grpc.health.v1.Health
+          backendRefs:
+            - name: health
+              port: 5000
+checks:
+  - name: GRPCRoute health is accepted and its backend resolves
+    resource: grpcroutes.gateway.networking.k8s.io
+    objName: health
+    timeout: 90s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+  - name: Health/Check through grpc-gw answers SERVING
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway grpc-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "grpc-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- grpcurl -plaintext -max-time 3 -import-path /protos -proto health.proto \
+        -authority grpc.kubecracked.local "$ip:80" grpc.health.v1.Health/Check 2>&1 || true)
+      case "$out" in *SERVING*) ;; *) echo "grpcurl through grpc-gw said: ${out:-nothing}"; exit 1;; esac

@@ -1,0 +1,205 @@
+id: gw-003
+title: HTTPS through the Gateway, three ways broken
+category: networking
+resource: gateways
+resources: [httproutes, referencegrants, secrets]
+type: troubleshoot
+difficulty: 7
+requires: [gateway-api]
+prereqs: [gw-002, hr-004, hr-005]
+description: |
+  `https://shop.kubecracked.local` should reach Service `shop` in `kc-gw-003` through Gateway `shop-gw` and
+  HTTPRoute `shop`. The certificate is managed by the security team: Secret **`shop-tls`** lives in
+  **`kc-gw-003-certs`**, and must stay there. Nothing works, and there's more than one reason.
+
+  Fix it so that `https://shop.kubecracked.local/` reaches `shop` with that certificate. Rules:
+
+  - **don't copy** the Secret into `kc-gw-003`
+  - grant access to it **only** to Gateways in `kc-gw-003`
+  - keep the Gateway's HTTPS listener for `shop.kubecracked.local` on port 443
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "Read the status of every object from the Gateway down: `kubectl describe gateway shop-gw` (each listener has its own conditions), then `kubectl describe httproute shop`."
+  - "A Gateway can only use a Secret in another namespace if a ReferenceGrant **in that namespace** allows it (`from: Gateway` in `kc-gw-003`, `to: Secret`)."
+  - "The route must attach to a listener that exists (`sectionName`), and its `hostnames` must intersect the listener's `hostname`."
+docs:
+  - title: ReferenceGrant
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/referencegrant/
+    summary: Allow references across namespaces, for routes and for Gateways' certificates
+    explain: referencegrants.spec
+  - title: TLS
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/tls/
+    summary: Certificates on listeners, including ones in another namespace
+  - title: Gateway API troubleshooting
+    url: https://gateway-api.sigs.k8s.io/docs/concepts/troubleshooting/
+    summary: Read status conditions on Gateways, listeners and routes
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: shop-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: https
+          protocol: HTTPS
+          port: 443
+          hostname: shop.kubecracked.local
+          tls:
+            mode: Terminate
+            certificateRefs:
+              - name: shop-tls
+                namespace: kc-gw-003-certs
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: shop
+    spec:
+      parentRefs:
+        - name: shop-gw
+          sectionName: http
+      hostnames: [www.shop.kubecracked.local]
+      rules:
+        - backendRefs:
+            - name: shop
+              port: 80
+  waitFor: [deployment/shop, pod/client]
+  script: |
+    kubectl create namespace kc-gw-003-certs --dry-run=client -o yaml | kubectl apply -f -
+    kubectl label namespace kc-gw-003-certs kubecracked.dev/challenge=gw-003 --overwrite
+    d=$(mktemp -d)
+    openssl req -x509 -nodes -newkey rsa:2048 -days 30 -subj "/CN=shop.kubecracked.local" \
+      -addext "subjectAltName=DNS:shop.kubecracked.local" -keyout "$d/tls.key" -out "$d/tls.crt" > /dev/null 2>&1
+    kubectl create secret tls shop-tls -n kc-gw-003-certs --cert="$d/tls.crt" --key="$d/tls.key"
+    rm -rf "$d"
+solution:
+  notes: |
+    Three faults, each visible in a status condition:
+
+    1. The listener references a Secret in `kc-gw-003-certs` with no ReferenceGrant there: the listener's
+       `ResolvedRefs` is `False` (`RefNotPermitted`). A ReferenceGrant in the Secret's namespace, from `Gateway`
+       in `kc-gw-003` to `Secret`, fixes it without copying the key.
+    2. The route attaches to `sectionName: http`, but the only listener is `https`: `Accepted: False`
+       (`NoMatchingParent`).
+    3. The route's hostname `www.shop.kubecracked.local` doesn't intersect the listener's `shop.kubecracked.local`,
+       so even attached it would serve nothing (`NoMatchingListenerHostname`).
+  script: |
+    kubectl apply -f - <<'YAML'
+    apiVersion: gateway.networking.k8s.io/v1beta1
+    kind: ReferenceGrant
+    metadata:
+      name: shop-gw-certs
+      namespace: kc-gw-003-certs
+    spec:
+      from:
+        - group: gateway.networking.k8s.io
+          kind: Gateway
+          namespace: kc-gw-003
+      to:
+        - group: ""
+          kind: Secret
+    YAML
+    kubectl patch httproute shop -n "$KC_NS" --type=json -p '[
+      {"op":"replace","path":"/spec/parentRefs/0/sectionName","value":"https"},
+      {"op":"replace","path":"/spec/hostnames","value":["shop.kubecracked.local"]}]'
+checks:
+  - name: shop-gw's https listener resolves its certificate
+    resource: gateways.gateway.networking.k8s.io
+    objName: shop-gw
+    timeout: 90s
+    assert:
+      - path: '.status.listeners[?(@.name=="https")].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: the https listener can't use its certificate (kubectl describe gateway shop-gw)
+      - path: '.spec.listeners[?(@.name=="https")].port'
+        equals: 443
+  - name: HTTPRoute shop is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: shop
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: shop is not accepted by its Gateway (kubectl describe httproute shop)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of shop don't resolve (kubectl describe httproute shop)
+  - name: https://shop.kubecracked.local reaches shop with the shop-tls certificate
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      kubectl get secret shop-tls -n kc-gw-003-certs -o jsonpath='{.data.tls\.crt}' | base64 -d |
+        kubectl exec -i client -n "$KC_NS" -- sh -c 'cat > /tmp/shop.crt'
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --cacert /tmp/shop.crt \
+        --resolve shop.kubecracked.local:443:"$ip" https://shop.kubecracked.local/ 2>&1 || true)
+      case "$out" in shop-*) ;; *) echo "https://shop.kubecracked.local answered: ${out:-nothing (TLS failed?)}"; exit 1;; esac
+  - name: the certificate wasn't copied, and only kc-gw-003's Gateways may use it
+    type: script
+    run: |
+      ! kubectl get secret shop-tls -n "$KC_NS" > /dev/null 2>&1 || { echo "shop-tls was copied into $KC_NS"; exit 1; }
+      from=$(kubectl get referencegrants -n kc-gw-003-certs -o jsonpath='{range .items[*].spec.from[*]}{.kind}/{.namespace}{"\n"}{end}' | sort -u | tr '\n' ' ')
+      [ "$from" = "Gateway/kc-gw-003 " ] || { echo "ReferenceGrants in kc-gw-003-certs allow: ${from:-nothing}"; exit 1; }
+cleanup:
+  namespaces: [kc-gw-003-certs]
