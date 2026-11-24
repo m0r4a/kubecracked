@@ -50,6 +50,7 @@ setup:
       [ "$ready" = "True" ] || break
       sleep 2
     done
+    [ "$ready" != "True" ] || { echo "$node is still Ready after 3 minutes"; exit 1; }
 
     kubectl apply -n "$KC_NS" -f - <<'YAML'
     apiVersion: v1

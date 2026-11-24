@@ -44,6 +44,7 @@ setup:
       kubectl get --raw=/readyz > /dev/null 2>&1 || break
       sleep 2
     done
+    ! kubectl get --raw=/readyz > /dev/null 2>&1 || { echo "the API server still answers after 3 minutes"; exit 1; }
 solution:
   notes: |
     The API server can't reach etcd: its manifest says `--etcd-servers=https://127.0.0.1:2378`, but etcd listens on

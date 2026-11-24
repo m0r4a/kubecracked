@@ -135,6 +135,7 @@ setup:
       kubectl get node "$node" -o jsonpath='{.spec.taints[*].key}' | grep -q quarantine && break
       sleep 2
     done
+    kubectl get node "$node" -o jsonpath='{.spec.taints[*].key}' | grep -q quarantine || { echo "$node never got the quarantine taint"; exit 1; }
 solution:
   notes: |
     The taint comes back because Deployment `janitor` in `kc-ops-017-ops` patches the node every 10 seconds, as

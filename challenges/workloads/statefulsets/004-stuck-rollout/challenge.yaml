@@ -58,6 +58,7 @@ setup:
       [ "$img" = "nginx:0.0-does-not-exist" ] && break
       sleep 2
     done
+    [ "$img" = "nginx:0.0-does-not-exist" ] || { echo "ledger-2 was never recreated with the broken image"; exit 1; }
 solution:
   notes: |
     `kubectl rollout undo` restores the template, but `ledger-2` keeps the broken image: with `OrderedReady`, the

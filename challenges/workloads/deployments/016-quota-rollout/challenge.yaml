@@ -65,6 +65,7 @@ setup:
       [ "$reason" = "ProgressDeadlineExceeded" ] && break
       sleep 2
     done
+    [ "$reason" = "ProgressDeadlineExceeded" ] || { echo "api never reached ProgressDeadlineExceeded"; exit 1; }
 solution:
   notes: |
     A rolling update surges: with 3 replicas and the default `maxSurge` it creates a 4th Pod before removing an

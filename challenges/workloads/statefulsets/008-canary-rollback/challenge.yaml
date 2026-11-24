@@ -68,6 +68,8 @@ setup:
       [ "$img" = "nginx:1.27-alpine" ] && kubectl wait pod/ledger-2 -n "$KC_NS" --for=condition=Ready --timeout=60s > /dev/null 2>&1 && break
       sleep 2
     done
+    [ "$img" = "nginx:1.27-alpine" ] && kubectl wait pod/ledger-2 -n "$KC_NS" --for=condition=Ready --timeout=10s > /dev/null 2>&1 \
+      || { echo "ledger-2 never became Ready on nginx:1.27-alpine"; exit 1; }
 solution:
   notes: |
     Reverting the template makes the update revision the old one again. The controller then recreates only the

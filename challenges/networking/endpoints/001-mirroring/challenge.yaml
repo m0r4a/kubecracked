@@ -50,6 +50,8 @@ setup:
       kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=external-db -o name | grep -q . && break
       sleep 1
     done
+    kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=external-db -o name | grep -q . \
+      || { echo "no EndpointSlice was mirrored for external-db"; exit 1; }
 solution:
   notes: |
     For Services without a selector, the **EndpointSlice mirroring controller** copies custom Endpoints into

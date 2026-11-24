@@ -90,6 +90,7 @@ setup:
       [ "$(kubectl get pv kc-pv-archive -o jsonpath='{.status.phase}')" = "Released" ] && break
       sleep 1
     done
+    [ "$(kubectl get pv kc-pv-archive -o jsonpath='{.status.phase}')" = "Released" ] || { echo "kc-pv-archive never became Released"; exit 1; }
 solution:
   notes: |
     With `Retain`, deleting the claim leaves the volume and its data, in phase `Released`. Its `spec.claimRef`

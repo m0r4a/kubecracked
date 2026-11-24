@@ -48,6 +48,7 @@ setup:
       [ -n "$want" ] && [ "$want" != "0" ] && [ "$ready" = "$want" ] && break
       sleep 2
     done
+    [ -n "$want" ] && [ "$want" != "0" ] && [ "$ready" = "$want" ] || { echo "DaemonSet agent never became ready ($ready of $want)"; exit 1; }
     kubectl set image daemonset/agent agent=nginx:1.27-alpine -n "$KC_NS"
 solution:
   notes: |

@@ -77,6 +77,7 @@ setup:
       kubectl get --raw=/readyz > /dev/null 2>&1 || break
       sleep 2
     done
+    ! kubectl get --raw=/readyz > /dev/null 2>&1 || { echo "the API server still answers after 3 minutes"; exit 1; }
 solution:
   notes: |
     `kubeadm certs check-expiration` shows `apiserver` as `<invalid>`: its certificate expired. `kubeadm certs renew

@@ -72,6 +72,7 @@ setup:
       [ $(( $(date +%s) - $(date -d "$renew" +%s) )) -gt 20 ] && break
       sleep 2
     done
+    [ $(( $(date +%s) - $(date -d "$renew" +%s) )) -gt 20 ] || { echo "the Lease of $node is still being renewed"; exit 1; }
 solution:
   notes: |
     The kubelet runs fine, but every Lease renewal fails: `journalctl -u kubelet` shows `Failed to update lease ...

@@ -87,6 +87,7 @@ setup:
       [ "${r:-0}" -ge 1 ] && break
       sleep 2
     done
+    [ "${r:-0}" -ge 1 ] || { echo "the Cilium agent on $node never crashed"; exit 1; }
 
     kubectl run probe -n "$KC_NS" --image=busybox:1.37 --overrides="{\"spec\":{\"nodeName\":\"$node\"}}" -- sleep 86400
 solution:

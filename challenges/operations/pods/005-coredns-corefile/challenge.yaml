@@ -61,6 +61,7 @@ setup:
       [ "$ok" -eq 0 ] && break
       sleep 2
     done
+    [ "$ok" -eq 0 ] || { echo "CoreDNS still resolves cluster names after 2 minutes"; exit 1; }
 solution:
   notes: |
     The Corefile's `kubernetes` plugin serves the zone `cluster.locl`, so CoreDNS doesn't consider itself
