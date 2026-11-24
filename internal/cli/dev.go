@@ -161,7 +161,7 @@ func devCmd(app **App) *cobra.Command {
 	test.Flags().BoolVar(&sabotage, "sabotage", false, "cleanup challenges only: delete everything instead of cleaning up; expect verification to fail")
 	test.Flags().IntVarP(&parallel, "parallel", "p", 4, "challenges tested concurrently")
 	test.Flags().StringVar(&skipReq, "skip", "", "skip challenges with these requirements (comma separated)")
-	dev.AddCommand(test)
+	dev.AddCommand(test, devDocsCmd(app))
 	return dev
 }
 

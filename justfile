@@ -57,6 +57,10 @@ dev-test-negative *args="--all": build
 dev-test-sabotage *args="--all": build
     ./{{bin}} --kubeconfig {{kind_kubeconfig}} --challenges challenges dev test -p 8 --sabotage {{args}}
 
+# Check every docs link of the catalog (HTTP 200, no redirect stub, #anchor present)
+docs-check *ids: build
+    ./{{bin}} --challenges challenges dev docs {{ids}}
+
 # Create the kind test cluster (same setup as `kc cluster up`, separate name and kubeconfig)
 kind-up: build
     ./{{bin}} cluster up --name {{test_cluster}} --write-kubeconfig {{kind_kubeconfig}}
