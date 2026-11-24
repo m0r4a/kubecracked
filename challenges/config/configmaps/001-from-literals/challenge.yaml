@@ -9,6 +9,9 @@ description: |
 
   - `LOG_LEVEL=debug`
   - `MODE=development`
+
+  Pod `app` is already waiting for it: it reads its settings from that ConfigMap as environment variables and
+  starts once the ConfigMap exists.
 hints:
   - "`kubectl create configmap app-config --from-literal=KEY=VALUE ...`"
 docs:
@@ -18,6 +21,19 @@ docs:
   - title: kubectl create configmap
     url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_configmap/
     summary: Create ConfigMaps from literals, files or env files
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: app
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          envFrom:
+            - configMapRef: {name: app-config}
 solution:
   script: |
     kubectl create configmap app-config -n "$KC_NS" --from-literal=LOG_LEVEL=debug --from-literal=MODE=development
@@ -34,3 +50,17 @@ checks:
     assert:
       - path: .data.MODE
         equals: development
+  - name: Pod app started
+    resource: pods
+    objName: app
+    timeout: 60s
+    assert:
+      - path: .status.phase
+        equals: Running
+        message: app isn't Running yet. The kubelet retries every few seconds, so verify again in a moment
+  - name: app sees LOG_LEVEL and MODE
+    type: exec
+    pod: app
+    command: [sh, -c, 'echo "$LOG_LEVEL $MODE"']
+    output:
+      equals: debug development

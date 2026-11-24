@@ -44,18 +44,17 @@ solution:
         - name: nginx
           image: nginx:1.27-alpine
 checks:
-  - name: LimitRange defaults
+  - name: LimitRange container-defaults exists
     resource: limitranges
     objName: container-defaults
-    assert:
-      - path: '.spec.limits[?(@.type=="Container")].default.cpu'
-        equals: 200m
-      - path: '.spec.limits[?(@.type=="Container")].default.memory'
-        equals: 128Mi
-      - path: '.spec.limits[?(@.type=="Container")].defaultRequest.cpu'
-        equals: 100m
-      - path: '.spec.limits[?(@.type=="Container")].defaultRequest.memory'
-        equals: 64Mi
+  - name: New containers without resources get the defaults
+    type: script
+    run: |
+      r='{.spec.containers[0].resources'
+      got=$(kubectl run kc-probe -n "$KC_NS" --image=nginx:1.27-alpine --dry-run=server \
+        -o jsonpath="$r.requests.cpu} $r.requests.memory} $r.limits.cpu} $r.limits.memory}")
+      [ "$got" = "100m 64Mi 200m 128Mi" ] || {
+        echo "a new container gets requests cpu/memory and limits cpu/memory '$got', want '100m 64Mi 200m 128Mi'"; exit 1; }
   - name: Pod inherit received the defaults
     resource: pods
     objName: inherit

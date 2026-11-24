@@ -48,10 +48,16 @@ checks:
         equals: kubernetes.io/service-account-token
       - path: '.metadata.annotations.kubernetes\.io/service-account\.name'
         equals: ci-bot
-  - name: The token was issued
-    resource: secrets
-    objName: ci-bot-token
+  - name: The token authenticates as ci-bot
+    type: script
     timeout: 20s
-    assert:
-      - path: .data.token
-        exists: true
+    run: |
+      tok=$(kubectl get secret ci-bot-token -n "$KC_NS" -o jsonpath='{.data.token}' | base64 -d)
+      [ -n "$tok" ] || { echo "ci-bot-token has no token yet"; exit 1; }
+      who=$(kubectl create -o jsonpath='{.status.user.username}' -f - <<EOF
+      apiVersion: authentication.k8s.io/v1
+      kind: TokenReview
+      spec: {token: "$tok"}
+      EOF
+      )
+      [ "$who" = "system:serviceaccount:$KC_NS:ci-bot" ] || { echo "the API server doesn't accept the token as ci-bot"; exit 1; }
