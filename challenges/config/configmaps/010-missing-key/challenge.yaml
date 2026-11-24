@@ -1,0 +1,104 @@
+id: cm-010
+title: The key that isn't there
+category: config
+resource: configmaps
+resources:
+- deployments
+type: troubleshoot
+difficulty: 4
+tags:
+- cka
+- ckad
+prereqs:
+- cm-001
+description: |
+  Deployment `web` in `kc-cm-010` has been stuck in `ContainerCreating` since its config was moved to ConfigMap
+  `web-conf`. The server block in `web-conf` is the right one.
+
+  Get both `web` Pods running and serving that config (`web ok` on port 80), **without changing the Deployment**.
+hints:
+- '`kubectl describe pod` on a `web` Pod: the events say what the kubelet can''t mount.'
+- The Deployment mounts one key of the ConfigMap by name, through `items`. Does `web-conf` have a key with that name?
+- Add the key the Deployment expects to `web-conf` (same content). The kubelet retries the mount by itself.
+docs:
+- title: ConfigMaps
+  url: https://kubernetes.io/docs/concepts/configuration/configmap/
+  summary: 'How Pods consume ConfigMaps: environment variables, files, keys and updates'
+  explain: configmaps.data
+- title: 'Configure a Pod to use a ConfigMap: add to a specific path'
+  url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/#add-configmap-data-to-a-specific-path-in-the-volume
+  summary: items, and what happens when a key is missing
+  explain: pods.spec.volumes.configMap.items
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "web ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-conf
+                items:
+                  - key: site.conf
+                    path: default.conf
+solution:
+  notes: |
+    The volume asks for key `site.conf`, and the ConfigMap only has `default.conf`. With `items`, a missing key is an
+    error (`MountVolume.SetUp failed ... configmap references non-existent config key`), so the Pod waits in
+    `ContainerCreating`. Adding the key fixes it without touching the Deployment; the kubelet retries on its own (it can
+    take a minute).
+  script: |
+    kubectl create configmap web-conf -n "$KC_NS" --dry-run=client -o yaml \
+      --from-literal=default.conf='server { listen 80; default_type text/plain; return 200 "web ok\n"; }' \
+      --from-literal=site.conf='server { listen 80; default_type text/plain; return 200 "web ok\n"; }' | kubectl apply -f -
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=180s
+checks:
+- name: web has 2 available replicas
+  resource: deployments
+  objName: web
+  timeout: 180s
+  assert:
+  - path: .status.availableReplicas
+    equals: 2
+- name: web serves its config
+  type: exec
+  selector: app=web
+  timeout: 30s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://127.0.0.1/
+  output:
+    equals: web ok
+- name: Deployment web is unchanged
+  resource: deployments
+  objName: web
+  assert:
+  - path: .metadata.generation
+    equals: 1
+    message: Deployment web was changed

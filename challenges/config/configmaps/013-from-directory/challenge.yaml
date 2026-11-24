@@ -1,0 +1,49 @@
+id: cm-013
+title: A ConfigMap from a whole folder
+category: config
+resource: configmaps
+type: imperative
+difficulty: 3
+tags:
+- cka
+- ckad
+prereqs:
+- cm-001
+description: |
+  The `conf/` folder in your workspace has three config files. Create ConfigMap `app-conf` in `kc-cm-013` with **one
+  key per file** (the key is the file name, the value its content), and nothing else, with a single `kubectl`
+  command.
+hints:
+- '`kubectl create configmap --from-file` accepts a directory, not just a file.'
+docs:
+- title: Configure a Pod to use a ConfigMap
+  url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+  summary: Every way to create a ConfigMap and use it from a Pod, with examples
+  explain: configmaps.data
+- title: ConfigMaps
+  url: https://kubernetes.io/docs/concepts/configuration/configmap/
+  summary: 'How Pods consume ConfigMaps: environment variables, files, keys and updates'
+  explain: configmaps.data
+files:
+  conf/app.properties: |
+    port=8080
+  conf/db.properties: |
+    host=db
+    port=5432
+  conf/cache.yaml: |
+    ttl: 60
+solution:
+  notes: '`--from-file=<dir>` adds one key per regular file in the directory, named after the file. Subdirectories are skipped.'
+  script: |
+    kubectl create configmap app-conf -n "$KC_NS" --from-file="$KC_WORKSPACE/conf"
+checks:
+- name: app-conf has one key per file, with its content
+  type: script
+  run: |
+    n=$(kubectl get configmap app-conf -n "$KC_NS" -o go-template='{{len .data}}') || { echo "ConfigMap app-conf not found"; exit 1; }
+    [ "$n" = 3 ] || { echo "app-conf has $n keys, the folder has 3 files"; exit 1; }
+    for f in app.properties db.properties cache.yaml; do
+      key=$(printf '%s' "$f" | sed 's/\./\\./g')
+      got=$(kubectl get configmap app-conf -n "$KC_NS" -o jsonpath="{.data.$key}")
+      [ "$got" = "$(cat "$KC_WORKSPACE/conf/$f")" ] || { echo "key $f doesn't hold the file's content"; exit 1; }
+    done

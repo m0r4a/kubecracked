@@ -1,0 +1,101 @@
+id: cm-009
+title: Only some keys, where they belong
+category: config
+resource: configmaps
+type: build
+difficulty: 4
+tags:
+- cka
+- ckad
+prereqs:
+- cm-001
+description: |
+  ConfigMap `app-config` in `kc-cm-009` has three keys: `app.conf`, `logging.conf` and `notes.txt` (internal notes
+  the app must not see).
+
+  Create Pod `app` (`busybox:1.37`, command `sleep 86400`) that mounts `app-config` so that:
+
+  - `app.conf` is at `/etc/app/app.conf`
+  - `logging.conf` is at `/etc/app/conf.d/logging.conf`
+  - `notes.txt` is **not** there at all
+hints:
+- 'A ConfigMap volume can list `items`: each picks a key and the path to put it at, relative to the mount.'
+- Only the listed keys are mounted. A path can contain directories (`conf.d/logging.conf`).
+docs:
+- title: ConfigMaps
+  url: https://kubernetes.io/docs/concepts/configuration/configmap/
+  summary: 'How Pods consume ConfigMaps: environment variables, files, keys and updates'
+  explain: configmaps.data
+- title: 'Configure a Pod to use a ConfigMap: add to a specific path'
+  url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/#add-configmap-data-to-a-specific-path-in-the-volume
+  summary: Mount chosen keys at chosen paths with items
+  explain: pods.spec.volumes.configMap.items
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: app-config
+    data:
+      app.conf: "port=8080\n"
+      logging.conf: "level=info\n"
+      notes.txt: "internal notes, not for the app\n"
+solution:
+  notes: |
+    `items` turns a ConfigMap volume from "every key as a file" into "these keys, at these paths": keys not listed aren't
+    mounted, and a path can include subdirectories. It's how one ConfigMap feeds a layout an app expects without
+    exposing every key.
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: app
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/app
+      volumes:
+        - name: config
+          configMap:
+            name: app-config
+            items:
+              - key: app.conf
+                path: app.conf
+              - key: logging.conf
+                path: conf.d/logging.conf
+checks:
+- name: app.conf is at /etc/app/app.conf
+  type: exec
+  pod: app
+  timeout: 60s
+  command:
+  - cat
+  - /etc/app/app.conf
+  output:
+    equals: port=8080
+- name: logging.conf is at /etc/app/conf.d/logging.conf
+  type: exec
+  pod: app
+  command:
+  - cat
+  - /etc/app/conf.d/logging.conf
+  output:
+    equals: level=info
+- name: notes.txt isn't mounted
+  type: exec
+  pod: app
+  command:
+  - sh
+  - -c
+  - '! find /etc/app -name notes.txt | grep -q .'
+- name: the files come from app-config
+  resource: pods
+  objName: app
+  assert:
+  - path: .spec.volumes[*].configMap.name
+    contains: app-config

@@ -1,0 +1,120 @@
+id: cm-014
+title: Change an immutable ConfigMap
+category: config
+resource: configmaps
+resources:
+- deployments
+type: build
+difficulty: 4
+tags:
+- cka
+- ckad
+prereqs:
+- cm-001
+description: |
+  Deployment `app` in `kc-cm-014` reads its feature flags from ConfigMap `flags-v1`, which is **immutable**. The team
+  wants `FEATURE_X=on` in the app.
+
+  - `app` must see `FEATURE_X=on`.
+  - `flags-v1` must stay exactly as it is (the audit trail needs it).
+  - The new configuration must be immutable too.
+hints:
+- An immutable ConfigMap can't be edited, only deleted. And `flags-v1` must stay.
+- Create a new immutable ConfigMap (a versioned name like `flags-v2`) and point the Deployment at it.
+docs:
+- title: 'ConfigMaps: immutable ConfigMaps'
+  url: https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-immutable
+  summary: 'Why immutable ConfigMaps exist and how to change them: by replacing them'
+  explain: configmaps.immutable
+- title: Configure a Pod to use a ConfigMap
+  url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+  summary: Every way to create a ConfigMap and use it from a Pod, with examples
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: flags-v1
+    immutable: true
+    data:
+      FEATURE_X: "off"
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: app
+    spec:
+      replicas: 1
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: app}
+      template:
+        metadata:
+          labels: {app: app}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: main
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              envFrom:
+                - configMapRef: {name: flags-v1}
+  waitFor:
+  - deployment/app
+solution:
+  notes: |
+    Immutable ConfigMaps can't change, so the pattern is versioned names: create `flags-v2`, point the Deployment at it
+    (which rolls out new Pods), and keep `flags-v1` for history or rollbacks. The kubelet doesn't need to watch immutable
+    ConfigMaps, which saves API server load on large clusters.
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: flags-v2
+    immutable: true
+    data:
+      FEATURE_X: "on"
+    YAML
+    kubectl patch deployment app -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/envFrom/0/configMapRef/name","value":"flags-v2"}]'
+    kubectl rollout status deployment/app -n "$KC_NS" --timeout=120s
+checks:
+- name: app is rolled out and available
+  resource: deployments
+  objName: app
+  timeout: 120s
+  assert:
+  - path: .status.availableReplicas
+    equals: 1
+  - path: .status.updatedReplicas
+    equals: 1
+  - path: .status.replicas
+    equals: 1
+    message: an old Pod is still around
+- name: FEATURE_X is on in app
+  type: exec
+  selector: app=app
+  timeout: 60s
+  command:
+  - printenv
+  - FEATURE_X
+  output:
+    equals: 'on'
+- name: the new configuration is immutable
+  type: script
+  run: |
+    for name in $(kubectl get deployment app -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].envFrom[*].configMapRef.name}'); do
+      [ "$name" != flags-v1 ] || continue
+      [ "$(kubectl get configmap "$name" -n "$KC_NS" -o jsonpath='{.immutable}')" = true ] || { echo "ConfigMap $name isn't immutable"; exit 1; }
+      exit 0
+    done
+    echo "app doesn't read a new ConfigMap"; exit 1
+- name: flags-v1 is unchanged
+  resource: configmaps
+  objName: flags-v1
+  assert:
+  - path: .data.FEATURE_X
+    equals: 'off'
+  - path: .immutable
+    equals: true

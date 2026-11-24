@@ -1,0 +1,76 @@
+id: cm-011
+title: A binary file in a ConfigMap
+category: config
+resource: configmaps
+type: build
+difficulty: 4
+tags:
+- ckad
+prereqs:
+- cm-001
+description: |
+  Your workspace has `motd.gz`, a gzipped message of the day. It isn't text, so it can't go in a ConfigMap's `data` as
+  is.
+
+  1. Create ConfigMap `motd` in `kc-cm-011` from that file, with the key `motd.gz`.
+  2. Create Pod `reader` (`busybox:1.37`, command `sleep 86400`) that mounts it at `/etc/motd.d`, so that
+     `zcat /etc/motd.d/motd.gz` prints the message.
+hints:
+- '`kubectl create configmap --from-file` handles binary files by itself. Look at where it puts them.'
+- Non-UTF-8 content goes to `binaryData`, base64 encoded. A volume mounts it as the original bytes.
+docs:
+- title: ConfigMaps
+  url: https://kubernetes.io/docs/concepts/configuration/configmap/
+  summary: 'How Pods consume ConfigMaps: environment variables, files, keys and updates'
+  explain: configmaps.data
+- title: 'ConfigMap API: binaryData'
+  url: https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/config-map-v1/
+  summary: data and binaryData, and what each can hold
+  explain: configmaps.binaryData
+setup:
+  script: |
+    [ -f "$KC_WORKSPACE/motd.gz" ] || printf 'welcome to kubecracked\n' | gzip > "$KC_WORKSPACE/motd.gz"
+solution:
+  notes: |
+    `data` only holds UTF-8 strings; `binaryData` holds bytes, base64 encoded in the object. `kubectl create configmap
+    --from-file` picks the right one for each file. Mounted as a volume, a `binaryData` key becomes a file with the
+    original bytes, so `zcat` reads it like the original.
+  script: |
+    kubectl create configmap motd -n "$KC_NS" --from-file=motd.gz="$KC_WORKSPACE/motd.gz"
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reader
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - name: motd
+              mountPath: /etc/motd.d
+      volumes:
+        - name: motd
+          configMap:
+            name: motd
+    YAML
+    kubectl wait pod/reader -n "$KC_NS" --for=condition=Ready --timeout=60s
+checks:
+- name: motd keeps motd.gz as binary data
+  resource: configmaps
+  objName: motd
+  assert:
+  - path: .binaryData.motd\.gz
+    exists: true
+    message: motd.gz isn't in binaryData
+- name: reader can unzip the message
+  type: exec
+  pod: reader
+  timeout: 60s
+  command:
+  - zcat
+  - /etc/motd.d/motd.gz
+  output:
+    equals: welcome to kubecracked

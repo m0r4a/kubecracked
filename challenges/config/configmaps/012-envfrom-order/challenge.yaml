@@ -1,0 +1,125 @@
+id: cm-012
+title: Two ConfigMaps, one wins
+category: config
+resource: configmaps
+resources:
+- deployments
+type: troubleshoot
+difficulty: 5
+tags:
+- cka
+- ckad
+prereqs:
+- cm-001
+description: |
+  Deployment `app` in `kc-cm-012` reads its settings from two ConfigMaps: `base` (defaults) and `override` (what this
+  environment changes). The team expects `override` to win for every key it sets, but the app logs at level `info`
+  instead of `debug`.
+
+  Fix the Deployment so values from `override` win over `base`, while every key of `base` still reaches the app.
+  Don't change the ConfigMaps.
+hints:
+- '`kubectl exec deploy/app -- env`: which value of `LOG_LEVEL` does the container get, and from where?'
+- When a key comes from several `envFrom` sources, the **last** one listed wins.
+docs:
+- title: ConfigMaps
+  url: https://kubernetes.io/docs/concepts/configuration/configmap/
+  summary: 'How Pods consume ConfigMaps: environment variables, files, keys and updates'
+  explain: configmaps.data
+- title: Configure all key-value pairs as environment variables
+  url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/#configure-all-key-value-pairs-in-a-configmap-as-container-environment-variables
+  summary: envFrom, and which source wins for duplicate keys
+  explain: pods.spec.containers.envFrom
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: base
+    data:
+      LOG_LEVEL: info
+      REGION: eu-west
+      CACHE: "on"
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: override
+    data:
+      LOG_LEVEL: debug
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: app
+    spec:
+      replicas: 1
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: app}
+      template:
+        metadata:
+          labels: {app: app}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: main
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              envFrom:
+                - configMapRef: {name: override}
+                - configMapRef: {name: base}
+  waitFor:
+  - deployment/app
+solution:
+  notes: |
+    `envFrom` sources are applied in order, and for a key that appears in more than one, the last source wins. Listing
+    `base` first and `override` last gives the intended layering (`env` entries, if any, win over all `envFrom`).
+  script: |
+    kubectl patch deployment app -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/envFrom","value":[{"configMapRef":{"name":"base"}},{"configMapRef":{"name":"override"}}]}]'
+    kubectl rollout status deployment/app -n "$KC_NS" --timeout=120s
+checks:
+- name: app is rolled out and available
+  resource: deployments
+  objName: app
+  timeout: 120s
+  assert:
+  - path: .status.availableReplicas
+    equals: 1
+  - path: .status.updatedReplicas
+    equals: 1
+  - path: .status.replicas
+    equals: 1
+    message: an old Pod is still around
+- name: LOG_LEVEL is debug in app
+  type: exec
+  selector: app=app
+  timeout: 60s
+  command:
+  - printenv
+  - LOG_LEVEL
+  output:
+    equals: debug
+- name: REGION is eu-west in app
+  type: exec
+  selector: app=app
+  timeout: 60s
+  command:
+  - printenv
+  - REGION
+  output:
+    equals: eu-west
+- name: CACHE is on in app
+  type: exec
+  selector: app=app
+  timeout: 60s
+  command:
+  - printenv
+  - CACHE
+  output:
+    equals: 'on'
+- name: the ConfigMaps are unchanged
+  type: script
+  run: |
+    [ "$(kubectl get configmap override -n "$KC_NS" -o jsonpath='{.data.LOG_LEVEL}')" = debug ] && [ "$(kubectl get configmap base -n "$KC_NS" -o jsonpath='{.data.LOG_LEVEL}')" = info ] || { echo "a ConfigMap was changed"; exit 1; }
