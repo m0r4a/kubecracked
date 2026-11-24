@@ -5,6 +5,7 @@ resource: serviceaccounts
 resources: [pods, roles, rolebindings]
 type: troubleshoot
 difficulty: 4
+tags: [cka, ckad, cks]
 prereqs: [sa-001]
 description: |
   Pod `pod-lister` in `kc-sa-004` asks the API for the Pods in its namespace every few seconds, and its log is

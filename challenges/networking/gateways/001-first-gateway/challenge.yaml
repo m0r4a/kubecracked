@@ -5,6 +5,7 @@ resource: gateways
 resources: [httproutes, gatewayclasses]
 type: build
 difficulty: 3
+tags: [cka]
 requires: [gateway-api]
 description: |
   The **Gateway API** is the successor of Ingress: a cluster operator runs a **Gateway**, and app teams attach

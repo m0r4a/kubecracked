@@ -5,6 +5,7 @@ resource: charts
 resources: [deployments]
 type: helm
 difficulty: 6
+tags: [cka, ckad]
 requires: [helm]
 prereqs: [helm-008, helm-010]
 description: |

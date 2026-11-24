@@ -4,6 +4,7 @@ category: workloads
 resource: cronjobs
 type: build
 difficulty: 3
+tags: [ckad]
 prereqs: [cj-001]
 description: |
   Cron schedules run in the kube-controller-manager's time zone (usually UTC) unless you say otherwise.

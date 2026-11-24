@@ -4,6 +4,7 @@ category: storage
 resource: persistentvolumeclaims
 type: troubleshoot
 difficulty: 4
+tags: [cka, ckad]
 requires: [default-storage]
 prereqs: [pvc-001]
 description: |

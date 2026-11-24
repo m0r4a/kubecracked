@@ -4,6 +4,7 @@ category: helm
 resource: releases
 type: cleanup
 difficulty: 2
+tags: [cka, ckad]
 requires: [helm]
 prereqs: [helm-001]
 description: |

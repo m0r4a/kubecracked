@@ -5,6 +5,7 @@ resource: poddisruptionbudgets
 resources: [statefulsets]
 type: imperative
 difficulty: 3
+tags: [cka]
 prereqs: [pdb-001]
 description: |
   StatefulSet `db` in `kc-pdb-006` runs a 3-member database cluster that survives losing one member, never two.

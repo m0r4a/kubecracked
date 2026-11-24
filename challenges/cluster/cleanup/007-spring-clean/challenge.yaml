@@ -5,6 +5,7 @@ resource: pods
 resources: [jobs, replicasets, deployments]
 type: cleanup
 difficulty: 6
+tags: [cka]
 prereqs: [cleanup-004, cleanup-005]
 description: |
   `kc-cleanup-007` is a production namespace that nobody has cleaned in months. Clean it **by these rules**, and

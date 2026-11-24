@@ -4,6 +4,7 @@ category: networking
 resource: ingressclasses
 type: build
 difficulty: 2
+tags: [cka]
 namespace: ""
 description: |
   IngressClasses are **cluster-scoped** and tell Kubernetes which controller handles which Ingresses.

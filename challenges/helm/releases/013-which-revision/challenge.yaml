@@ -5,6 +5,7 @@ resource: releases
 resources: [deployments, services]
 type: rollback
 difficulty: 5
+tags: [cka, ckad]
 requires: [helm]
 prereqs: [helm-003]
 description: |

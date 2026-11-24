@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 2
+tags: [cka, ckad]
 description: |
   Create a Pod `bounded` in `kc-pods-004` (image `nginx:1.27-alpine`) whose container has:
 

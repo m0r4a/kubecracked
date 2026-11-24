@@ -4,6 +4,7 @@ category: networking
 resource: ingresses
 type: build
 difficulty: 4
+tags: [cka, ckad]
 requires: [ingress, cilium]
 prereqs: [ing-001]
 description: |

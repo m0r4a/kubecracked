@@ -4,6 +4,7 @@ category: workloads
 resource: jobs
 type: build
 difficulty: 2
+tags: [ckad]
 description: |
   Create Job `hello` in `kc-job-001` that runs `busybox:1.37` with
   `echo "hello from a job"` and then exits successfully.

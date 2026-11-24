@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: fix
 difficulty: 2
+tags: [cka, ckad]
 description: |
   Pod `storefront` in `kc-pods-006` never starts.
 

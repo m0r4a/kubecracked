@@ -4,6 +4,7 @@ category: policy
 resource: resourcequotas
 type: troubleshoot
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [quota-001]
 description: |
   Deployment `worker` in `kc-quota-002` is set to 4 replicas but only 2 Pods exist. No Pod is failing:

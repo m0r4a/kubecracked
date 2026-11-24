@@ -5,6 +5,7 @@ resource: apps
 resources: [gateways, httproutes, ciliumnetworkpolicies, roles, poddisruptionbudgets]
 type: build
 difficulty: 8
+tags: [cka, ckad]
 requires: [gateway-api, cilium]
 prereqs: [gw-001, hr-001, cnp-001, role-001, pdb-001]
 description: |

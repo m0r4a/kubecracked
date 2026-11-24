@@ -5,6 +5,7 @@ resource: tokenreviews
 resources: [serviceaccounts]
 type: imperative
 difficulty: 3
+tags: [cka, cks]
 prereqs: [sa-003]
 description: |
   A bearer token turned up in a CI log; it's in `token.txt` in your workspace. Before revoking anything, find

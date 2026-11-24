@@ -4,6 +4,7 @@ category: config
 resource: configmaps
 type: build
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [cm-001]
 description: |
   Make nginx answer `/healthz` with the body `ok`, using a custom config delivered through a ConfigMap.

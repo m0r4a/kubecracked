@@ -5,6 +5,7 @@ resource: gateways
 resources: [httproutes, secrets]
 type: build
 difficulty: 5
+tags: [cka]
 requires: [gateway-api]
 prereqs: [gw-001]
 description: |

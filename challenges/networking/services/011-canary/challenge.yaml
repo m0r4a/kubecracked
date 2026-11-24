@@ -5,6 +5,7 @@ resource: services
 resources: [deployments]
 type: build
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [svc-001, deploy-001]
 description: |
   Service `web` in `kc-svc-011` sends all traffic to Deployment `web-v1` (3 replicas, labels `app=web`,

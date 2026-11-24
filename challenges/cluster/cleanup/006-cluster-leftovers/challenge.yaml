@@ -5,6 +5,7 @@ resource: namespaces
 resources: [clusterroles, clusterrolebindings, priorityclasses, storageclasses]
 type: cleanup
 difficulty: 5
+tags: [cka, ckad]
 namespace: ""
 prereqs: [cleanup-002]
 description: |

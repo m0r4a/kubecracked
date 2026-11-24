@@ -5,6 +5,7 @@ resource: services
 resources: [deployments]
 type: imperative
 difficulty: 2
+tags: [cka, ckad]
 prereqs: [svc-001]
 description: |
   In `kc-svc-012`, Service `shop` serves the **blue** release (Deployment `shop-blue`, Pods labelled

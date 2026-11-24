@@ -5,6 +5,7 @@ resource: releases
 resources: [pods, charts]
 type: helm
 difficulty: 4
+tags: [cka, ckad]
 requires: [helm]
 prereqs: [helm-008]
 description: |

@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: imperative
 difficulty: 2
+tags: [cka, ckad]
 description: |
   Deployment `cache` in `kc-deploy-011` only reads its configuration at startup, and the configuration just
   changed. Replace all of its Pods with fresh ones, **gradually** (a rolling restart), without editing the

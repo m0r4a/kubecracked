@@ -5,6 +5,7 @@ resource: daemonsets
 resources: [controllerrevisions]
 type: rollback
 difficulty: 3
+tags: [cka, ckad]
 description: |
   DaemonSet `agent` in `kc-ds-004` was just updated to an image that doesn't exist, and its Pods are stuck in
   `ImagePullBackOff` node after node.

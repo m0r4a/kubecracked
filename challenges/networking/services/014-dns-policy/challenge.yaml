@@ -5,6 +5,7 @@ resource: services
 resources: [pods]
 type: troubleshoot
 difficulty: 5
+tags: [cka, ckad]
 prereqs: [svc-001]
 description: |
   In `kc-svc-014`, Pod `client` must call Service `api` (port 80). From `client`,

@@ -4,6 +4,7 @@ category: workloads
 resource: replicasets
 type: build
 difficulty: 2
+tags: [cka, ckad]
 description: |
   You'll almost always use Deployments, but they're built on **ReplicaSets**. Create one directly.
 

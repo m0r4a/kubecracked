@@ -5,6 +5,7 @@ resource: resourcequotas
 resources: [limitranges, deployments]
 type: troubleshoot
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [quota-001]
 description: |
   Deployment `api` in `kc-quota-004` was scaled to 2 replicas, but it has **0 Pods** and there are no failing

@@ -4,6 +4,7 @@ category: cluster
 resource: componentstatuses
 type: imperative
 difficulty: 1
+tags: [cka]
 namespace: ""
 description: |
   Old tutorials check the control plane with `kubectl get componentstatuses`. It's been deprecated since 1.19

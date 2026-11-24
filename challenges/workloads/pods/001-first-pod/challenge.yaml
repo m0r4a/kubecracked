@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 1
+tags: [cka, ckad]
 description: |
   Create a Pod in namespace `kc-pods-001`, with a manifest or with `kubectl run`:
 

@@ -5,6 +5,7 @@ resource: persistentvolumes
 resources: [persistentvolumeclaims, deployments]
 type: troubleshoot
 difficulty: 4
+tags: [cka]
 requires: [multi-worker]
 prereqs: [pv-001]
 description: |

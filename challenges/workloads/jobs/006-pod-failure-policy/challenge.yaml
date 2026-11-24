@@ -4,6 +4,7 @@ category: workloads
 resource: jobs
 type: build
 difficulty: 5
+tags: [ckad]
 prereqs: [job-001]
 description: |
   The migration tool exits with code **42** when the database schema doesn't match. Retrying never helps,

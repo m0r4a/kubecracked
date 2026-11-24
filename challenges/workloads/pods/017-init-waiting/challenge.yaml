@@ -5,6 +5,7 @@ resource: pods
 resources: [services]
 type: troubleshoot
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [pods-001]
 description: |
   Pod `app` in `kc-pods-017` has been in `Init:0/1` for ages. The database it waits for, Deployment `db`

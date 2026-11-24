@@ -5,6 +5,7 @@ resource: ingresses
 resources: [services, ingressclasses]
 type: troubleshoot
 difficulty: 4
+tags: [cka, ckad]
 requires: [ingress, cilium]
 prereqs: [ing-001]
 description: |

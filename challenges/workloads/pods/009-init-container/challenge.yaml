@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [pods-008]
 description: |
   Create Pod `site` in `kc-pods-009` that serves a page generated **before** nginx starts:

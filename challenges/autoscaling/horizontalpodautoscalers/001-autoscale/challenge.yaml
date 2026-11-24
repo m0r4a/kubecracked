@@ -4,6 +4,7 @@ category: autoscaling
 resource: horizontalpodautoscalers
 type: imperative
 difficulty: 3
+tags: [cka, ckad]
 requires: [metrics]
 description: |
   Deployment `web` in `kc-hpa-001` declares CPU requests. Autoscale it with **`kubectl autoscale`** (the HPA must be named `web`, which is the default):

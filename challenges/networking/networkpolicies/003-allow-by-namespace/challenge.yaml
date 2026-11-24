@@ -4,6 +4,7 @@ category: networking
 resource: networkpolicies
 type: network
 difficulty: 5
+tags: [cka, ckad, cks]
 prereqs: [netpol-002]
 description: |
   Service `api` lives in `kc-netpol-003`. Two other namespaces have a client Pod called `caller`:

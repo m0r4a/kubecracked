@@ -4,6 +4,7 @@ category: workloads
 resource: statefulsets
 type: build
 difficulty: 4
+tags: [cka, ckad]
 description: |
   In `kc-sts-001` create:
 

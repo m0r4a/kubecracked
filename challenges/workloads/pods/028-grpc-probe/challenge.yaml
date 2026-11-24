@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [pods-007]
 description: |
   Pod `grpc-app` in `kc-pods-028` speaks only **gRPC**: it implements the standard gRPC health checking service on

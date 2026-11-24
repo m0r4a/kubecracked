@@ -5,6 +5,7 @@ resource: deployments
 resources: [configmaps, replicasets]
 type: rollback
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [deploy-004, cm-002]
 description: |
   Deployment `web` in `kc-deploy-017` serves its pages from a ConfigMap. The team keeps one ConfigMap per release

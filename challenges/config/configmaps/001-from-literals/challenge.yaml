@@ -4,6 +4,7 @@ category: config
 resource: configmaps
 type: imperative
 difficulty: 1
+tags: [cka, ckad]
 description: |
   In `kc-cm-001`, create ConfigMap `app-config` **imperatively** with two keys:
 

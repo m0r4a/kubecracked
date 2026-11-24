@@ -4,6 +4,7 @@ category: security
 resource: roles
 type: rbac
 difficulty: 5
+tags: [cka, cks]
 prereqs: [role-001]
 description: |
   ServiceAccount `flag-bot` in `kc-role-005` toggles feature flags. It may **get and update** the ConfigMap

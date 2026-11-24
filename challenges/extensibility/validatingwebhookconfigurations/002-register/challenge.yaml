@@ -5,6 +5,7 @@ resource: validatingwebhookconfigurations
 resources: [services, configmaps]
 type: build
 difficulty: 6
+tags: [cka, cks]
 prereqs: [vwh-001]
 description: |
   Deployment `admission` in `kc-vwh-002` runs a policy server, behind Service `admission` (port 443, HTTPS). Its

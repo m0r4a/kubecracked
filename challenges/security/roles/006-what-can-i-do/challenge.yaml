@@ -5,6 +5,7 @@ resource: roles
 resources: [selfsubjectrulesreviews, rolebindings, clusterroles]
 type: rbac
 difficulty: 3
+tags: [cka, cks]
 description: |
   An audit asks a simple question about ServiceAccount `reporter` in `kc-role-007`: **which resources can it
   delete in that namespace?** Its permissions come from more than one binding, so reading a single Role won't

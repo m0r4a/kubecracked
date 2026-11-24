@@ -4,6 +4,7 @@ category: security
 resource: rolebindings
 type: rbac
 difficulty: 4
+tags: [cka, cks]
 prereqs: [role-001]
 description: |
   Kubernetes ships ClusterRoles like `view`, `edit` and `admin`. You can grant them **in a single namespace**

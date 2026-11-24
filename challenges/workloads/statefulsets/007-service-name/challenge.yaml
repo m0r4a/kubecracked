@@ -5,6 +5,7 @@ resource: statefulsets
 resources: [services, persistentvolumeclaims]
 type: troubleshoot
 difficulty: 6
+tags: [cka, ckad]
 requires: [default-storage]
 prereqs: [sts-001, sts-002]
 description: |

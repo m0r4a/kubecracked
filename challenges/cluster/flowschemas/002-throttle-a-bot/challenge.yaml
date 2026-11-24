@@ -4,6 +4,7 @@ category: cluster
 resource: flowschemas
 type: build
 difficulty: 8
+tags: [cka]
 prereqs: [fs-001]
 description: |
   ServiceAccount `scraper` in `kc-fs-002` hammers the API server. Put it in its own small lane:

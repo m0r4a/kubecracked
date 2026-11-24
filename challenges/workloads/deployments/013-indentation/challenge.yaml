@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: fix
 difficulty: 2
+tags: [cka, ckad]
 prereqs: [deploy-008]
 description: |
   `solution.yaml` in your workspace holds Deployment `api`, written by hand in a hurry. `kubectl apply` refuses

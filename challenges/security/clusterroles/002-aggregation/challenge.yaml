@@ -4,6 +4,7 @@ category: security
 resource: clusterroles
 type: rbac
 difficulty: 7
+tags: [cka, cks]
 prereqs: [crole-001]
 description: |
   Built-in roles like `view` and `edit` are **aggregated**: other ClusterRoles inject rules into them via labels.

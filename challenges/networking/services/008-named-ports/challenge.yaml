@@ -4,6 +4,7 @@ category: networking
 resource: services
 type: build
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [svc-002]
 description: |
   `kc-svc-008` runs two Deployments behind the same label `app=web`, in the middle of a migration:

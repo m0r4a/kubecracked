@@ -5,6 +5,7 @@ resource: deployments
 resources: [services, pods]
 type: troubleshoot
 difficulty: 6
+tags: [cka, ckad]
 prereqs: [deploy-006, pods-007]
 description: |
   Deployment `web` in `kc-deploy-018` sits behind Service `web` (port 80). Every time it's rolled out, clients

@@ -5,6 +5,7 @@ resource: pods
 resources: [deployments]
 type: build
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [pods-007, deploy-001]
 description: |
   When a Pod of Deployment `api` in `kc-pods-027` is deleted, it must first tell the load balancer to stop

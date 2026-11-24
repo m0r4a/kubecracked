@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [pods-004]
 description: |
   Create Pod `vip` in `kc-pods-005` with **two** containers:

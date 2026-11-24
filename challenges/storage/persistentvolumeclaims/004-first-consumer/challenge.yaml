@@ -5,6 +5,7 @@ resource: persistentvolumeclaims
 resources: [storageclasses, pods]
 type: troubleshoot
 difficulty: 2
+tags: [cka, ckad]
 requires: [default-storage]
 description: |
   PVC `logs` in `kc-pvc-004` has been `Pending` for an hour. A colleague already deleted and recreated it twice

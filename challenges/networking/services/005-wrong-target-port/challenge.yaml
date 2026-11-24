@@ -4,6 +4,7 @@ category: networking
 resource: services
 type: troubleshoot
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [svc-004]
 description: |
   `client` in `kc-svc-005` gets **connection refused** from `http://billing`. The Service has endpoints

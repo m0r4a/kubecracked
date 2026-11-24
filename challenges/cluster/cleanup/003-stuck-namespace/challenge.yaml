@@ -4,6 +4,7 @@ category: cluster
 resource: namespaces
 type: cleanup
 difficulty: 6
+tags: [cka, ckad]
 prereqs: [ns-001]
 namespace: ""
 description: |

@@ -4,6 +4,7 @@ category: extensibility
 resource: customresourcedefinitions
 type: build
 difficulty: 5
+tags: [cka, ckad]
 description: |
   Create a CustomResourceDefinition for **`backups.kubecracked.dev`**:
 

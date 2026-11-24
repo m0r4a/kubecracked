@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 5
+tags: [cka, ckad, cks]
 requires: [node-access]
 prereqs: [pods-011]
 description: |

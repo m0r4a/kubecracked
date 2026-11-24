@@ -4,6 +4,7 @@ category: scheduling
 resource: nodes
 type: build
 difficulty: 3
+tags: [cka]
 requires: [node-changes]
 description: |
   1. Label **one** node of your choice with `kubecracked.dev/disk=ssd`.

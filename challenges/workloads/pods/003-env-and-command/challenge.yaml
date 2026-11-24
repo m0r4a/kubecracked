@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 2
+tags: [cka, ckad]
 description: |
   Create a Pod `printer` in `kc-pods-003` with image `busybox:1.37` that:
 

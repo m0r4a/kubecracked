@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: imperative
 difficulty: 1
+tags: [cka, ckad]
 description: |
   No manifests this time: use **`kubectl run`** only.
 

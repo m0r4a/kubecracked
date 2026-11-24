@@ -5,6 +5,7 @@ resource: ipaddresses
 resources: [services]
 type: imperative
 difficulty: 2
+tags: [cka]
 prereqs: [scidr-001]
 description: |
   A firewall log shows traffic to a ClusterIP, and you need to know which Service it belongs to. The address is

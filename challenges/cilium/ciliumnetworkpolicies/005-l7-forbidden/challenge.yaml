@@ -4,6 +4,7 @@ category: cilium
 resource: ciliumnetworkpolicies
 type: troubleshoot
 difficulty: 5
+tags: [cks]
 requires: [cilium]
 prereqs: [cnp-002]
 description: |

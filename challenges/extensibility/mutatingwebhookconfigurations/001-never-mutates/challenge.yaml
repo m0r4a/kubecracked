@@ -5,6 +5,7 @@ resource: mutatingwebhookconfigurations
 resources: [pods]
 type: troubleshoot
 difficulty: 5
+tags: [cka, cks]
 prereqs: [vwh-002]
 description: |
   MutatingWebhookConfiguration `kc-mwh-001` should add the label `added-label: yes` to every **new** Pod in

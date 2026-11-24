@@ -4,6 +4,7 @@ category: workloads
 resource: daemonsets
 type: build
 difficulty: 3
+tags: [cka, ckad]
 description: |
   Create DaemonSet `node-agent` in `kc-ds-001`:
 

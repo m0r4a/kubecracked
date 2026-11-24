@@ -4,6 +4,7 @@ category: networking
 resource: networkpolicies
 type: network
 difficulty: 4
+tags: [cka, ckad, cks]
 prereqs: [netpol-001]
 description: |
   `kc-netpol-002` already has a default-deny ingress policy. There's a `backend` Service (Pods `app=backend`)

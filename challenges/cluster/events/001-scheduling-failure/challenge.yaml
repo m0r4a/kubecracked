@@ -4,6 +4,7 @@ category: cluster
 resource: events
 type: troubleshoot
 difficulty: 2
+tags: [cka, ckad]
 description: |
   Pod `ghost` in `kc-events-001` is Pending. Events tell you why.
 

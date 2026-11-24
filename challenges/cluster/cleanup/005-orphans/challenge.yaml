@@ -5,6 +5,7 @@ resource: replicasets
 resources: [pods, deployments, services]
 type: cleanup
 difficulty: 4
+tags: [cka]
 prereqs: [cleanup-002]
 description: |
   In `kc-cleanup-005`, someone retired Deployment `api-old` with `kubectl delete --cascade=orphan`. The Deployment

@@ -4,6 +4,7 @@ category: workloads
 resource: podtemplates
 type: build
 difficulty: 2
+tags: [cka]
 description: |
   `PodTemplate` is a little-known core resource: a stored Pod template that tools can stamp out.
 

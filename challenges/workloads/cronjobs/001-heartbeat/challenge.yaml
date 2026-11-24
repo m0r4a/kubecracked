@@ -4,6 +4,7 @@ category: workloads
 resource: cronjobs
 type: build
 difficulty: 2
+tags: [ckad]
 prereqs: [job-001]
 description: |
   Create CronJob `heartbeat` in `kc-cj-001` that:

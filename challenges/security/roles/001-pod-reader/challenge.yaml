@@ -4,6 +4,7 @@ category: security
 resource: roles
 type: rbac
 difficulty: 3
+tags: [cka, cks]
 description: |
   In `kc-role-001`, ServiceAccount `viewer` exists. Give it permission to **get, list and watch Pods**
   in this namespace, and nothing else:

@@ -4,6 +4,7 @@ category: workloads
 resource: cronjobs
 type: fix
 difficulty: 3
+tags: [ckad]
 prereqs: [cj-001]
 description: |
   CronJob `sync` in `kc-cj-003` runs every minute and its runs pile up on each other.

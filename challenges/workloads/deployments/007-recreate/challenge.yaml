@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: build
 difficulty: 2
+tags: [cka, ckad]
 description: |
   `singleton` in `kc-deploy-007` must **never** have an old and a new Pod running at the same time,
   because it holds an exclusive lock.

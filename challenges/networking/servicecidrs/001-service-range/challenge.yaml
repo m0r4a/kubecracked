@@ -5,6 +5,7 @@ resource: servicecidrs
 resources: [services]
 type: imperative
 difficulty: 1
+tags: [cka]
 namespace: ""
 description: |
   Every Service gets its ClusterIP from a range the cluster was configured with. Since Kubernetes 1.33 that

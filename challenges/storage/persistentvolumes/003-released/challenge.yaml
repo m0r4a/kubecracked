@@ -5,6 +5,7 @@ resource: persistentvolumes
 resources: [persistentvolumeclaims, pods]
 type: troubleshoot
 difficulty: 5
+tags: [cka]
 prereqs: [pv-001, pv-002]
 description: |
   Someone deleted PVC `archive` in `kc-pv-003` by mistake. Luckily its PersistentVolume **`kc-pv-archive`** has

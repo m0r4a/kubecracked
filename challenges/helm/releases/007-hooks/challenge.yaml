@@ -5,6 +5,7 @@ resource: releases
 resources: [jobs, charts]
 type: helm
 difficulty: 5
+tags: [cka, ckad]
 requires: [helm]
 prereqs: [helm-008]
 description: |

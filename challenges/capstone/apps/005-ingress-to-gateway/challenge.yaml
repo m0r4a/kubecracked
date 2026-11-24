@@ -5,6 +5,7 @@ resource: apps
 resources: [gateways, httproutes, ingresses, secrets]
 type: build
 difficulty: 8
+tags: [cka, ckad]
 requires: [gateway-api, ingress, cilium]
 prereqs: [ing-003, gw-002, hr-001]
 description: |

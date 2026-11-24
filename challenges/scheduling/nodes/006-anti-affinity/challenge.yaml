@@ -5,6 +5,7 @@ resource: nodes
 resources: [deployments]
 type: build
 difficulty: 4
+tags: [cka]
 requires: [multi-worker]
 prereqs: [node-005]
 description: |

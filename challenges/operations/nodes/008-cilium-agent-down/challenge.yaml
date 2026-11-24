@@ -5,6 +5,7 @@ resource: nodes
 resources: [pods, ciliumnodeconfigs, daemonsets]
 type: troubleshoot
 difficulty: 6
+tags: [cka]
 requires: [node-access, cilium]
 prereqs: [ops-002]
 description: |

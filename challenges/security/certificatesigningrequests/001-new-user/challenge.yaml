@@ -4,6 +4,7 @@ category: security
 resource: certificatesigningrequests
 type: imperative
 difficulty: 7
+tags: [cka, cks]
 prereqs: [role-002]
 description: |
   Create a client certificate for a new user **`kc-dev`** (group `kc-devs`) signed by the cluster CA.

@@ -5,6 +5,7 @@ resource: poddisruptionbudgets
 resources: [deployments]
 type: troubleshoot
 difficulty: 3
+tags: [cka]
 description: |
   Node maintenance is blocked: every eviction of the `web` Pods in `kc-pdb-003` is refused, so drains hang
   forever.

@@ -4,6 +4,7 @@ category: workloads
 resource: statefulsets
 type: build
 difficulty: 5
+tags: [cka, ckad]
 requires: [default-storage]
 prereqs: [sts-001]
 description: |

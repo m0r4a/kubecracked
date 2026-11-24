@@ -4,6 +4,7 @@ category: policy
 resource: limitranges
 type: troubleshoot
 difficulty: 5
+tags: [cka, ckad]
 prereqs: [limits-001]
 description: |
   Deployment `cache` in `kc-limits-002` has 0 Pods. Its ReplicaSet can't create them.

@@ -4,6 +4,7 @@ category: workloads
 resource: replicasets
 type: imperative
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [rs-001]
 description: |
   ReplicaSet `legacy` in `kc-rs-002` manages 2 Pods (`app=legacy`). We want to get rid of the ReplicaSet

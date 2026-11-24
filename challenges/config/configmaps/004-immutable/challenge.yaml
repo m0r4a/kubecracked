@@ -4,6 +4,7 @@ category: config
 resource: configmaps
 type: build
 difficulty: 2
+tags: [cka, ckad]
 description: |
   Immutable ConfigMaps protect against accidental edits and take load off the API server.
 

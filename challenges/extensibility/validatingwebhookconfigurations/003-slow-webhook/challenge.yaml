@@ -5,6 +5,7 @@ resource: validatingwebhookconfigurations
 resources: [pods]
 type: troubleshoot
 difficulty: 6
+tags: [cka, cks]
 prereqs: [vwh-001]
 description: |
   In `kc-vwh-003`, creating any Pod takes over five seconds, and on days the audit service is down, nothing can

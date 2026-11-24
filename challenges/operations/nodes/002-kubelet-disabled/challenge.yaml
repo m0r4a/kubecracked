@@ -4,6 +4,7 @@ category: operations
 resource: nodes
 type: troubleshoot
 difficulty: 3
+tags: [cka]
 requires: [node-access]
 description: |
   A worker was rebooted for patching last night and has been `NotReady` since. The node itself is up and you

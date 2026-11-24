@@ -4,6 +4,7 @@ category: networking
 resource: networkpolicies
 type: troubleshoot
 difficulty: 5
+tags: [cka, ckad, cks]
 prereqs: [netpol-002]
 description: |
   In `kc-netpol-005` the `gateway` Pod must reach Service `payments`, but requests time out.

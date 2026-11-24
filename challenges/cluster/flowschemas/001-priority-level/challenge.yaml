@@ -4,6 +4,7 @@ category: cluster
 resource: flowschemas
 type: troubleshoot
 difficulty: 3
+tags: [cka]
 namespace: ""
 description: |
   The API server classifies every request with **FlowSchemas** and queues it in a **PriorityLevelConfiguration**,

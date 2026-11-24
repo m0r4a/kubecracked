@@ -4,6 +4,7 @@ category: storage
 resource: storageclasses
 type: build
 difficulty: 3
+tags: [cka]
 namespace: ""
 description: |
   Create StorageClass `kc-local-slow` (cluster-scoped) for manually provisioned local disks:

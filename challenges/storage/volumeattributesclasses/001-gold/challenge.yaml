@@ -4,6 +4,7 @@ category: storage
 resource: volumeattributesclasses
 type: build
 difficulty: 3
+tags: [cka]
 namespace: ""
 description: |
   **VolumeAttributesClasses** (GA in 1.34) let you change a volume's performance attributes (IOPS, throughput)

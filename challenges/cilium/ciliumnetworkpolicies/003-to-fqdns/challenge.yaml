@@ -4,6 +4,7 @@ category: cilium
 resource: ciliumnetworkpolicies
 type: network
 difficulty: 6
+tags: [cks]
 requires: [cilium, internet]
 prereqs: [cnp-001, netpol-004]
 description: |

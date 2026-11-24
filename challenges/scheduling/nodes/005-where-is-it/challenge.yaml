@@ -4,6 +4,7 @@ category: scheduling
 resource: nodes
 type: troubleshoot
 difficulty: 1
+tags: [cka]
 description: |
   Pod `lost` is running in `kc-node-005`. Which **node** is it on?
 

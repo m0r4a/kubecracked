@@ -4,6 +4,7 @@ category: networking
 resource: ingresses
 type: build
 difficulty: 3
+tags: [cka, ckad]
 requires: [ingress, cilium]
 description: |
   Services `web` and `health` (port 80) run in `kc-ing-004`. Create Ingress `site` (IngressClass `cilium`) for

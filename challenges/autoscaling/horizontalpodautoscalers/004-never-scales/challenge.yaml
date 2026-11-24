@@ -5,6 +5,7 @@ resource: horizontalpodautoscalers
 resources: [deployments]
 type: troubleshoot
 difficulty: 7
+tags: [cka, ckad]
 requires: [metrics]
 prereqs: [hpa-002, hpa-003]
 description: |

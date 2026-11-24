@@ -5,6 +5,7 @@ resource: serviceaccounts
 resources: [roles, rolebindings]
 type: build
 difficulty: 4
+tags: [cka, ckad, cks]
 prereqs: [sa-003, role-001]
 description: |
   The CI system needs its own kubeconfig file, separate from yours. ServiceAccount `ci` in `kc-sa-005` already

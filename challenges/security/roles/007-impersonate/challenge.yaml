@@ -5,6 +5,7 @@ resource: roles
 resources: [rolebindings, serviceaccounts]
 type: rbac
 difficulty: 4
+tags: [cka, cks]
 prereqs: [role-001]
 description: |
   Tester `tess` (user name `tess`) has no permissions in `kc-role-008`, and that's how it should stay.

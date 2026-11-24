@@ -4,6 +4,7 @@ category: networking
 resource: services
 type: build
 difficulty: 2
+tags: [cka, ckad]
 prereqs: [svc-001]
 description: |
   Create Service `web-np` in `kc-svc-003` of type **NodePort** for the Pods labeled `app=web`:

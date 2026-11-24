@@ -4,6 +4,7 @@ category: security
 resource: serviceaccounts
 type: build
 difficulty: 3
+tags: [cka, ckad, cks]
 prereqs: [sa-001]
 description: |
   Since 1.24 tokens are short-lived and projected (`kubectl create token`). Some legacy tools still need a

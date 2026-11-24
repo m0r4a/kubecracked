@@ -5,6 +5,7 @@ resource: configmaps
 resources: [pods]
 type: fix
 difficulty: 2
+tags: [cka, ckad]
 prereqs: [cm-001]
 description: |
   `solution.yaml` in your workspace holds ConfigMap `app-settings` for `kc-cm-007`, but `kubectl apply` rejects it

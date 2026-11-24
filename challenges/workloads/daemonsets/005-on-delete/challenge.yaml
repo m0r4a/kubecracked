@@ -4,6 +4,7 @@ category: workloads
 resource: daemonsets
 type: troubleshoot
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [ds-001]
 description: |
   DaemonSet `agent` in `kc-ds-005` was updated to image `nginx:1.27-alpine` an hour ago. `kubectl get ds` shows

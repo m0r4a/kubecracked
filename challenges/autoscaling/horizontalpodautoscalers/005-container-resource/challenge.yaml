@@ -5,6 +5,7 @@ resource: horizontalpodautoscalers
 resources: [statefulsets]
 type: build
 difficulty: 5
+tags: [cka, ckad]
 requires: [metrics]
 prereqs: [hpa-002]
 description: |

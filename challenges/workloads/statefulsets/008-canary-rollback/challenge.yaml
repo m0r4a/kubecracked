@@ -4,6 +4,7 @@ category: workloads
 resource: statefulsets
 type: rollback
 difficulty: 5
+tags: [cka, ckad]
 prereqs: [sts-003]
 description: |
   StatefulSet `ledger` in `kc-sts-008` runs 3 replicas. Yesterday someone started a canary with a partitioned

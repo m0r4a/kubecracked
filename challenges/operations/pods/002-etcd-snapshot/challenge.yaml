@@ -5,6 +5,7 @@ resource: pods
 resources: [nodes]
 type: imperative
 difficulty: 6
+tags: [cka]
 requires: [node-access]
 description: |
   Everything your cluster knows lives in etcd. Before an upgrade, take a backup.

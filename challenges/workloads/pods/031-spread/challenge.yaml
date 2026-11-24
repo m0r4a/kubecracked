@@ -5,6 +5,7 @@ resource: pods
 resources: [deployments, nodes]
 type: troubleshoot
 difficulty: 6
+tags: [cka, ckad]
 prereqs: [node-004]
 description: |
   Deployment `api` in `kc-pods-031` must survive losing a node, so someone made sure no two of its Pods ever

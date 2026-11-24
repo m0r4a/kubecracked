@@ -4,6 +4,7 @@ category: security
 resource: rolebindings
 type: rbac
 difficulty: 3
+tags: [cka, cks]
 prereqs: [role-001]
 description: |
   User `jane` (authenticated by your cluster's certificates or SSO) needs to manage **Deployments** in

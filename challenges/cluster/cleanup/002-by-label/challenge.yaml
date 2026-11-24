@@ -4,6 +4,7 @@ category: cluster
 resource: pods
 type: cleanup
 difficulty: 2
+tags: [cka]
 description: |
   `kc-cleanup-002` has 8 Pods. The ones labeled `temporary=true` were for a test and must go; the rest are real.
 

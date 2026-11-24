@@ -4,6 +4,7 @@ category: networking
 resource: ingresses
 type: build
 difficulty: 3
+tags: [cka, ckad]
 requires: [ingress, cilium]
 description: |
   Service `web` (port 80) runs in `kc-ing-001`.

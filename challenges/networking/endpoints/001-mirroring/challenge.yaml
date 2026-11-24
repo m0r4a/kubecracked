@@ -5,6 +5,7 @@ resource: endpoints
 resources: [endpointslices, services]
 type: imperative
 difficulty: 3
+tags: [cka]
 prereqs: [eps-001]
 description: |
   Service `external-db` in `kc-ep-001` has **no selector**: it points at a database outside the cluster through

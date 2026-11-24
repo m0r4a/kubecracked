@@ -4,6 +4,7 @@ category: workloads
 resource: daemonsets
 type: build
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [ds-001]
 description: |
   Monitoring agents usually have to run on **every** node, control-plane nodes included, and those are tainted.

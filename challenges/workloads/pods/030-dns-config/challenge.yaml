@@ -5,6 +5,7 @@ resource: pods
 resources: [services]
 type: build
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [pods-001, svc-001]
 description: |
   A legacy app expects to reach its database as plain **`db`**, but `db` is a Service in another namespace,

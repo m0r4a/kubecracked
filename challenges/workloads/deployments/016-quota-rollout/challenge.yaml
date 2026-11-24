@@ -5,6 +5,7 @@ resource: deployments
 resources: [resourcequotas, replicasets]
 type: troubleshoot
 difficulty: 6
+tags: [cka, ckad]
 prereqs: [deploy-003, quota-001]
 description: |
   Deployment `api` in `kc-deploy-016` (3 replicas) was updated to `nginx:1.27-alpine` with bigger CPU requests,

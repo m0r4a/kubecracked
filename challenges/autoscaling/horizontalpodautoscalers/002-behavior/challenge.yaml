@@ -4,6 +4,7 @@ category: autoscaling
 resource: horizontalpodautoscalers
 type: build
 difficulty: 5
+tags: [cka, ckad]
 requires: [metrics]
 prereqs: [hpa-001]
 description: |

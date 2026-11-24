@@ -5,6 +5,7 @@ resource: pods
 resources: [nodes]
 type: troubleshoot
 difficulty: 6
+tags: [cka]
 requires: [node-access]
 description: |
   Deployment `web` in `kc-ops-005` has 2 replicas, and both Pods have been `Pending` since they were created.

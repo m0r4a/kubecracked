@@ -5,6 +5,7 @@ resource: pods
 resources: [secrets]
 type: troubleshoot
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [pods-001]
 description: |
   Pod `reporter` in `kc-pods-016` has been in `ContainerCreating` for a long time.

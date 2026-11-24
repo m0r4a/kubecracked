@@ -4,6 +4,7 @@ category: workloads
 resource: jobs
 type: fix
 difficulty: 2
+tags: [ckad]
 prereqs: [job-001]
 description: |
   `solution.yaml` in your workspace holds Job `backup` for `kc-job-007`, copied from a Deployment's Pod template.

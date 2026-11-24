@@ -5,6 +5,7 @@ resource: apps
 resources: [deployments, services, serviceaccounts, poddisruptionbudgets, horizontalpodautoscalers, networkpolicies]
 type: build
 difficulty: 9
+tags: [cka, ckad]
 prereqs: [deploy-006, pods-011, pdb-001, hpa-001, netpol-002, sa-001]
 description: |
   Ship **`storefront`** to `kc-capstone-001` the way you'd ship it to production. Everything below is required.

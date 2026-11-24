@@ -4,6 +4,7 @@ category: workloads
 resource: cronjobs
 type: imperative
 difficulty: 2
+tags: [ckad]
 description: |
   CronJob `invoices` in `kc-cj-002` only runs on the 1st of each month, but finance needs a run **now**.
 

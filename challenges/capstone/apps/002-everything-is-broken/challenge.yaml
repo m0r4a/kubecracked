@@ -5,6 +5,7 @@ resource: apps
 resources: [deployments, configmaps, services, networkpolicies]
 type: troubleshoot
 difficulty: 10
+tags: [cka, ckad]
 prereqs: [pods-006, cm-005, svc-005, netpol-005]
 description: |
   It's 3 a.m. and the pager says **shop is down**. In `kc-capstone-002`, `client` should get the page

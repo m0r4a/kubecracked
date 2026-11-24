@@ -5,6 +5,7 @@ resource: resourcequotas
 resources: [persistentvolumeclaims, storageclasses]
 type: build
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [quota-001]
 description: |
   Team `analytics` (`kc-quota-005`) keeps claiming storage nobody budgeted for, including expensive volumes from

@@ -4,6 +4,7 @@ category: workloads
 resource: jobs
 type: troubleshoot
 difficulty: 3
+tags: [ckad]
 prereqs: [job-001]
 description: |
   Job `importer` in `kc-job-003` failed for good.

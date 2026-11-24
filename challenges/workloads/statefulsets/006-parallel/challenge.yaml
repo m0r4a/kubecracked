@@ -4,6 +4,7 @@ category: workloads
 resource: statefulsets
 type: fix
 difficulty: 5
+tags: [cka, ckad]
 prereqs: [sts-001]
 description: |
   StatefulSet `workers` in `kc-sts-006` runs 2 replicas behind headless Service `workers`. Each replica takes

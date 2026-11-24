@@ -5,6 +5,7 @@ resource: nodes
 resources: [poddisruptionbudgets, deployments]
 type: imperative
 difficulty: 4
+tags: [cka]
 requires: [node-access]
 prereqs: [ops-002]
 description: |

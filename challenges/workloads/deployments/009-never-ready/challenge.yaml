@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: troubleshoot
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [deploy-002]
 description: |
   Deployment `checkout` in `kc-deploy-009` shows `0/2` ready. The containers are *Running*, there are no crashes,

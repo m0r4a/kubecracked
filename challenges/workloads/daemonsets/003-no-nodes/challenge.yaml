@@ -4,6 +4,7 @@ category: workloads
 resource: daemonsets
 type: troubleshoot
 difficulty: 3
+tags: [cka, ckad]
 description: |
   DaemonSet `monitor` in `kc-ds-003` reports `DESIRED 0`. There are no errors and no Pods.
 

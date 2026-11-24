@@ -5,6 +5,7 @@ resource: pods
 resources: [nodes]
 type: build
 difficulty: 3
+tags: [cka]
 requires: [node-access]
 description: |
   Some Pods have to run even when the API server doesn't: that's how the control plane itself starts. Run one of

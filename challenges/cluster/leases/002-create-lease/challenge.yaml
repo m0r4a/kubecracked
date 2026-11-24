@@ -4,6 +4,7 @@ category: cluster
 resource: leases
 type: build
 difficulty: 2
+tags: [cka]
 prereqs: [lease-001]
 description: |
   Create a Lease `kc-lock` in `kc-lease-002` as a leader-election lock would:

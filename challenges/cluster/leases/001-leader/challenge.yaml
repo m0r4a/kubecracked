@@ -4,6 +4,7 @@ category: cluster
 resource: leases
 type: troubleshoot
 difficulty: 3
+tags: [cka]
 namespace: ""
 description: |
   Control-plane components with several replicas use **Leases** (`coordination.k8s.io`) for leader election, and

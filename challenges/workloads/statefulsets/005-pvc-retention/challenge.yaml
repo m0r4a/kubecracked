@@ -5,6 +5,7 @@ resource: statefulsets
 resources: [persistentvolumeclaims]
 type: build
 difficulty: 4
+tags: [cka, ckad]
 requires: [default-storage]
 description: |
   By default, the PersistentVolumeClaims of a StatefulSet stay around forever, even after you scale it down or

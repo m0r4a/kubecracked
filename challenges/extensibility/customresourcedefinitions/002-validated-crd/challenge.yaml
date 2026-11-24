@@ -4,6 +4,7 @@ category: extensibility
 resource: customresourcedefinitions
 type: build
 difficulty: 7
+tags: [cka, ckad]
 prereqs: [crd-001]
 description: |
   Create CRD **`widgets.kubecracked.dev`** (kind `Widget`, namespaced, version `v1`) with:

@@ -5,6 +5,7 @@ resource: persistentvolumes
 resources: [persistentvolumeclaims]
 type: troubleshoot
 difficulty: 5
+tags: [cka]
 prereqs: [pv-002]
 description: |
   In `kc-pv-005`, someone deleted PVC `orders-data` by mistake. Its volume, PersistentVolume `kc-pv-005`, had

@@ -5,6 +5,7 @@ resource: persistentvolumeclaims
 resources: [pods]
 type: troubleshoot
 difficulty: 3
+tags: [cka, ckad]
 requires: [default-storage]
 prereqs: [pvc-001]
 description: |

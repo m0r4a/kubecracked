@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: imperative
 difficulty: 2
+tags: [cka, ckad]
 description: |
   Deployment `shop` in `kc-deploy-003` runs `nginx:1.27-alpine`.
 

@@ -5,6 +5,7 @@ resource: validatingwebhookconfigurations
 resources: [services, pods]
 type: troubleshoot
 difficulty: 5
+tags: [cka, cks]
 description: |
   Since this morning, every attempt to create a Pod in `kc-vwh-001` fails, whether from a Deployment, a Job or
   `kubectl run`. Nothing changed in the Pods themselves.

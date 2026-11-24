@@ -4,6 +4,7 @@ category: security
 resource: serviceaccounts
 type: build
 difficulty: 2
+tags: [cka, ckad, cks]
 description: |
   Most workloads never talk to the Kubernetes API, so they shouldn't carry an API token.
 

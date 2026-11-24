@@ -4,6 +4,7 @@ category: networking
 resource: services
 type: build
 difficulty: 2
+tags: [cka, ckad]
 description: |
   Deployment `web` (Pods labeled `app=web`, nginx on port 80) and a Pod `client` are running in `kc-svc-001`.
 

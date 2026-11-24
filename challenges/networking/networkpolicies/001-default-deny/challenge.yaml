@@ -4,6 +4,7 @@ category: networking
 resource: networkpolicies
 type: network
 difficulty: 3
+tags: [cka, ckad, cks]
 description: |
   By default every Pod accepts traffic from anywhere. In `kc-netpol-001`, `client` can currently reach `http://web`.
 

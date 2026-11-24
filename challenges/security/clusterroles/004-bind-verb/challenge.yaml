@@ -5,6 +5,7 @@ resource: clusterroles
 resources: [rolebindings, roles]
 type: rbac
 difficulty: 7
+tags: [cka, cks]
 prereqs: [role-006]
 description: |
   ServiceAccount `team-lead` in `kc-crole-004` onboards interns: it creates RoleBindings that give them the

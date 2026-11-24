@@ -4,6 +4,7 @@ category: helm
 resource: charts
 type: helm
 difficulty: 6
+tags: [cka, ckad]
 requires: [helm]
 prereqs: [helm-007]
 description: |

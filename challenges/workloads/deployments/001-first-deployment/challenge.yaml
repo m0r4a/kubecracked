@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: build
 difficulty: 2
+tags: [cka, ckad]
 description: |
   Create Deployment `web` in `kc-deploy-001`:
 

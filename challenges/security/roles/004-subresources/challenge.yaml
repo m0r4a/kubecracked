@@ -4,6 +4,7 @@ category: security
 resource: roles
 type: rbac
 difficulty: 5
+tags: [cka, cks]
 prereqs: [role-001]
 description: |
   ServiceAccount `debugger` in `kc-role-004` is for on-call engineers. Create Role `debug` and RoleBinding

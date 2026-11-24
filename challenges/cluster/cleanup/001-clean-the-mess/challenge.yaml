@@ -4,6 +4,7 @@ category: cluster
 resource: namespaces
 type: cleanup
 difficulty: 3
+tags: [cka, ckad]
 description: |
   A previous experiment left a lot behind:
 

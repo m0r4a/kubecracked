@@ -5,6 +5,7 @@ resource: pods
 resources: [configmaps, services]
 type: troubleshoot
 difficulty: 5
+tags: [cka]
 requires: [node-access]
 description: |
   Since a "small DNS tweak" this morning, no Pod in the cluster can resolve a Service name. Pod `probe` in

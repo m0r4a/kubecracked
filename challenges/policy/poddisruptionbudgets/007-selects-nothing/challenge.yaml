@@ -5,6 +5,7 @@ resource: poddisruptionbudgets
 resources: [deployments]
 type: troubleshoot
 difficulty: 3
+tags: [cka]
 prereqs: [pdb-001]
 description: |
   `kc-pdb-007` has budget `api-pdb`, meant to keep **at least 2** of the 3 `api` Pods up during node

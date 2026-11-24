@@ -4,6 +4,7 @@ category: policy
 resource: resourcequotas
 type: build
 difficulty: 3
+tags: [cka, ckad]
 description: |
   Create ResourceQuota `compute` in `kc-quota-001` limiting the namespace to:
 

@@ -5,6 +5,7 @@ resource: apps
 resources: [validatingwebhookconfigurations, validatingadmissionpolicies, limitranges, resourcequotas, deployments]
 type: troubleshoot
 difficulty: 9
+tags: [cka, ckad]
 prereqs: [vwh-001, vap-001, limits-002, quota-002]
 description: |
   Deployment `api` in `kc-capstone-008` should run **2 available replicas**, but it has none, and no Pod for it

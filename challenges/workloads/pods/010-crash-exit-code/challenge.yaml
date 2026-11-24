@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: troubleshoot
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [pods-001]
 description: |
   Pod `cruncher` in `kc-pods-010` is in **CrashLoopBackOff**.

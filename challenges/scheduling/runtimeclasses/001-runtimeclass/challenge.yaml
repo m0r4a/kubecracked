@@ -4,6 +4,7 @@ category: scheduling
 resource: runtimeclasses
 type: build
 difficulty: 4
+tags: [cks]
 description: |
   RuntimeClasses map a name to a container runtime **handler** configured on the nodes (runc, gVisor, Kata…).
 

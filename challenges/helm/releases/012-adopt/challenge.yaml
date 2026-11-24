@@ -5,6 +5,7 @@ resource: releases
 resources: [services]
 type: troubleshoot
 difficulty: 6
+tags: [cka, ckad]
 requires: [helm]
 prereqs: [helm-001]
 description: |

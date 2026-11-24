@@ -4,6 +4,7 @@ category: policy
 resource: validatingadmissionpolicies
 type: build
 difficulty: 8
+tags: [cka, cks]
 prereqs: [vap-001]
 description: |
   Images without a tag or with `:latest` make rollouts unreproducible. In namespaces labeled

@@ -5,6 +5,7 @@ resource: subjectaccessreviews
 resources: [roles, rolebindings]
 type: rbac
 difficulty: 4
+tags: [cka, cks]
 prereqs: [role-001]
 description: |
   `kubectl auth can-i --as` is a shortcut for an API any program can call: a **SubjectAccessReview**. Write one

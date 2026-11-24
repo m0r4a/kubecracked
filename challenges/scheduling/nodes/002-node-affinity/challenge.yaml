@@ -4,6 +4,7 @@ category: scheduling
 resource: nodes
 type: build
 difficulty: 4
+tags: [cka]
 prereqs: [node-001]
 description: |
   Create Pod `picky` in `kc-node-002` (`nginx:1.27-alpine`) with node affinity that:

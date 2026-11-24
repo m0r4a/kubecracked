@@ -4,6 +4,7 @@ category: networking
 resource: endpointslices
 type: build
 difficulty: 6
+tags: [cka]
 prereqs: [svc-001]
 description: |
   Services without a selector don't get endpoints automatically, so you have to provide them.

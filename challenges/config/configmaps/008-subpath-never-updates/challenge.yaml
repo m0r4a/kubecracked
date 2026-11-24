@@ -5,6 +5,7 @@ resource: configmaps
 resources: [deployments]
 type: troubleshoot
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [cm-003]
 description: |
   Deployment `web` in `kc-cm-008` serves the file `/usr/share/nginx/html/motd.txt`, which comes from ConfigMap

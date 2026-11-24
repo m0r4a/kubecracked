@@ -5,6 +5,7 @@ resource: priorityclasses
 resources: [pods, nodes]
 type: troubleshoot
 difficulty: 6
+tags: [cka]
 requires: [node-changes]
 prereqs: [pc-001]
 description: |

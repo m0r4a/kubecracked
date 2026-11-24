@@ -4,6 +4,7 @@ category: operations
 resource: nodes
 type: troubleshoot
 difficulty: 5
+tags: [cka]
 requires: [node-access]
 prereqs: [ops-002]
 description: |

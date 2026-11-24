@@ -5,6 +5,7 @@ resource: pods
 resources: [deployments]
 type: troubleshoot
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [pods-001]
 description: |
   Deployment `hog` in `kc-pods-013` keeps restarting and never becomes Ready. Its logs stop after

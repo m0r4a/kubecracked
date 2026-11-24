@@ -4,6 +4,7 @@ category: networking
 resource: services
 type: build
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [svc-002]
 description: |
   Deployment `shop` in `kc-svc-009` runs 3 replicas that keep each user's cart **in memory** (each Pod answers

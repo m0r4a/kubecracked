@@ -4,6 +4,7 @@ category: workloads
 resource: statefulsets
 type: imperative
 difficulty: 6
+tags: [cka, ckad]
 prereqs: [sts-001]
 description: |
   StatefulSet `ledger` in `kc-sts-003` runs 3 replicas of `nginx:1.27-alpine`.

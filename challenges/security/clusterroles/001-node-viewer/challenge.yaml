@@ -4,6 +4,7 @@ category: security
 resource: clusterroles
 type: rbac
 difficulty: 4
+tags: [cka, cks]
 prereqs: [role-001]
 description: |
   Nodes are cluster-scoped, so a Role can't grant access to them.

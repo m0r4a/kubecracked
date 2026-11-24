@@ -4,6 +4,7 @@ category: config
 resource: configmaps
 type: build
 difficulty: 2
+tags: [cka, ckad]
 prereqs: [cm-001]
 description: |
   ConfigMap `settings` already exists in `kc-cm-002`.

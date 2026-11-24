@@ -4,6 +4,7 @@ category: security
 resource: selfsubjectreviews
 type: imperative
 difficulty: 1
+tags: [cka]
 namespace: ""
 description: |
   Behind `kubectl auth whoami` there's a `SelfSubjectReview` sent to the API server.

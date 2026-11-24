@@ -5,6 +5,7 @@ resource: pods
 resources: [nodes, certificatesigningrequests]
 type: troubleshoot
 difficulty: 7
+tags: [cka, cks]
 requires: [node-access]
 prereqs: [ops-013]
 description: |

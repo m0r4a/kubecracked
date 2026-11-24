@@ -4,6 +4,7 @@ category: networking
 resource: services
 type: build
 difficulty: 2
+tags: [cka, ckad]
 description: |
   Apps in `kc-svc-007` talk to a database at `db.legacy.example.com`. You want them to use the in-cluster
   name `database` instead, so the target can change later without touching the apps.

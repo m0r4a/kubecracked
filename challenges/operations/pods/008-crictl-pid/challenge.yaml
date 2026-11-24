@@ -5,6 +5,7 @@ resource: pods
 resources: [nodes]
 type: imperative
 difficulty: 3
+tags: [cka]
 requires: [node-access]
 description: |
   The node's monitoring flagged a busy process, and you need to map Pods to host processes. kubectl only knows

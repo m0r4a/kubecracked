@@ -4,6 +4,7 @@ category: networking
 resource: networkpolicies
 type: network
 difficulty: 3
+tags: [cka, ckad, cks]
 prereqs: [netpol-002]
 description: |
   Pod `backend` in `kc-netpol-007` (label `app=backend`) runs a service on a range of ports: **8000 to 8010**

@@ -4,6 +4,7 @@ category: policy
 resource: priorityclasses
 type: build
 difficulty: 4
+tags: [cka]
 prereqs: [pc-001]
 description: |
   Batch jobs should jump ahead in the scheduling queue but **never kill** other Pods to make room.

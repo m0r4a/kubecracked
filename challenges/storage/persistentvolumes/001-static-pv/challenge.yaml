@@ -4,6 +4,7 @@ category: storage
 resource: persistentvolumes
 type: build
 difficulty: 4
+tags: [cka]
 prereqs: [pvc-001]
 description: |
   No dynamic provisioner this time: an admin creates volumes by hand.

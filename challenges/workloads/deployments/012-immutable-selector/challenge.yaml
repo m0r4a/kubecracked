@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: fix
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [deploy-002]
 description: |
   Deployment `orders` is running in `kc-deploy-012`. `solution.yaml` in your workspace holds its next version,

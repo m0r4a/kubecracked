@@ -4,6 +4,7 @@ category: cluster
 resource: pods
 type: cleanup
 difficulty: 3
+tags: [cka]
 prereqs: [cleanup-002]
 description: |
   `kc-cleanup-004` is full of Pods that already **completed or failed**, mixed with Pods that are still running.

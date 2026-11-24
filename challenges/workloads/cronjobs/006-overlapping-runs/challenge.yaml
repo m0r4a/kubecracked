@@ -5,6 +5,7 @@ resource: cronjobs
 resources: [jobs]
 type: troubleshoot
 difficulty: 4
+tags: [ckad]
 prereqs: [cj-003]
 description: |
   CronJob `report` in `kc-cj-006` starts every minute, but each run takes several minutes, so runs keep piling

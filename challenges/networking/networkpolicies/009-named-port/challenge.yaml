@@ -5,6 +5,7 @@ resource: networkpolicies
 resources: [pods]
 type: troubleshoot
 difficulty: 3
+tags: [cka, ckad, cks]
 prereqs: [netpol-002]
 description: |
   In `kc-netpol-009`, NetworkPolicy `web-ingress` is supposed to let Pods labelled `role=frontend` reach the

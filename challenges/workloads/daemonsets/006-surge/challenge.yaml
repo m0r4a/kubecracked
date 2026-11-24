@@ -5,6 +5,7 @@ resource: daemonsets
 resources: [nodes]
 type: build
 difficulty: 5
+tags: [cka, ckad]
 prereqs: [ds-004]
 description: |
   DaemonSet `agent` in `kc-ds-006` runs one Pod per worker node. It's a node security agent, so a node must

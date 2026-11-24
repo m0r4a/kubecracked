@@ -4,6 +4,7 @@ category: workloads
 resource: cronjobs
 type: fix
 difficulty: 2
+tags: [ckad]
 prereqs: [cj-001]
 description: |
   `solution.yaml` in your workspace holds CronJob `report` for `kc-cj-005`, and the API server rejects it.

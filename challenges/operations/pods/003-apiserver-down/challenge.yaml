@@ -5,6 +5,7 @@ resource: pods
 resources: [nodes]
 type: troubleshoot
 difficulty: 7
+tags: [cka]
 requires: [node-access]
 prereqs: [ops-005]
 description: |

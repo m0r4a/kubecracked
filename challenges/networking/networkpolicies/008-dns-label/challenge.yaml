@@ -4,6 +4,7 @@ category: networking
 resource: networkpolicies
 type: troubleshoot
 difficulty: 4
+tags: [cka, ckad, cks]
 prereqs: [netpol-004]
 description: |
   Pod `worker` in `kc-netpol-008` (label `app=worker`) is locked down by NetworkPolicy `worker-egress`: it may

@@ -4,6 +4,7 @@ category: helm
 resource: releases
 type: helm
 difficulty: 3
+tags: [cka, ckad]
 requires: [helm]
 prereqs: [helm-001]
 description: |

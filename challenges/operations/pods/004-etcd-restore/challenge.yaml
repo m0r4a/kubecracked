@@ -5,6 +5,7 @@ resource: pods
 resources: [nodes, configmaps]
 type: troubleshoot
 difficulty: 8
+tags: [cka]
 requires: [node-access]
 prereqs: [ops-008]
 description: |

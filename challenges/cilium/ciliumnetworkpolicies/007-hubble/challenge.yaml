@@ -5,6 +5,7 @@ resource: ciliumnetworkpolicies
 resources: [pods]
 type: troubleshoot
 difficulty: 4
+tags: [cks]
 requires: [cilium]
 prereqs: [cnp-001]
 description: |

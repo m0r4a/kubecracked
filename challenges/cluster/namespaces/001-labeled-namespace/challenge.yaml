@@ -4,6 +4,7 @@ category: cluster
 resource: namespaces
 type: imperative
 difficulty: 1
+tags: [cka, ckad]
 namespace: ""
 description: |
   Create namespace **`kc-sandbox`** with the labels `env=dev` and `team=platform`, and the annotation

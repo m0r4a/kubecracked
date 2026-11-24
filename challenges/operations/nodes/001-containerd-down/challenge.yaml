@@ -4,6 +4,7 @@ category: operations
 resource: nodes
 type: troubleshoot
 difficulty: 4
+tags: [cka]
 requires: [node-access]
 description: |
   One of your **worker nodes** went `NotReady`, and Pods scheduled on it never start. Nobody touched Kubernetes.

@@ -5,6 +5,7 @@ resource: resourcequotas
 resources: [pods]
 type: build
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [quota-001]
 description: |
   Pods without any requests or limits (QoS class **BestEffort**) are the first to be evicted and make capacity

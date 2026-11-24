@@ -4,6 +4,7 @@ category: scheduling
 resource: nodes
 type: build
 difficulty: 5
+tags: [cka]
 prereqs: [node-002]
 description: |
   Create Deployment `spread` in `kc-node-004` (4 replicas, `nginx:1.27-alpine`, label `app=spread`) whose Pods are

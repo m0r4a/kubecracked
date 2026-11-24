@@ -5,6 +5,7 @@ resource: pods
 resources: [namespaces]
 type: build
 difficulty: 3
+tags: [cka, ckad, cks]
 prereqs: [pods-023]
 description: |
   The platform team wants namespace `kc-pods-024` on the **restricted** Pod Security Standard eventually, but

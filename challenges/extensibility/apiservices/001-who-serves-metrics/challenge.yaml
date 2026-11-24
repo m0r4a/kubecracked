@@ -4,6 +4,7 @@ category: extensibility
 resource: apiservices
 type: troubleshoot
 difficulty: 2
+tags: [cka]
 requires: [metrics]
 namespace: ""
 description: |

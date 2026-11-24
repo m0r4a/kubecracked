@@ -5,6 +5,7 @@ resource: poddisruptionbudgets
 resources: [pods]
 type: troubleshoot
 difficulty: 5
+tags: [cka]
 prereqs: [pdb-002]
 description: |
   In `kc-pdb-005`, budget `web-pdb` keeps **at least 3** `app=web` Pods up. Three Pods match: two from Deployment

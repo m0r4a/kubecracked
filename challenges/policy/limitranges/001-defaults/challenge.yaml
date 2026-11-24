@@ -4,6 +4,7 @@ category: policy
 resource: limitranges
 type: build
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [quota-001]
 description: |
   In `kc-limits-001`, create LimitRange `container-defaults` so that containers **without** resources get:

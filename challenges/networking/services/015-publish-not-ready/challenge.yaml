@@ -5,6 +5,7 @@ resource: services
 resources: [statefulsets, endpointslices]
 type: troubleshoot
 difficulty: 5
+tags: [cka, ckad]
 prereqs: [svc-006, sts-001]
 description: |
   StatefulSet `peers` in `kc-svc-015` runs a 3-member cluster behind the headless Service `peers`. Like many

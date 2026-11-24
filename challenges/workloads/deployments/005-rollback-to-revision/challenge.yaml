@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: rollback
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [deploy-004]
 description: |
   Deployment `catalog` in `kc-deploy-005` went through several releases. The latest one works, but product wants the

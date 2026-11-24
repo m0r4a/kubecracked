@@ -4,6 +4,7 @@ category: security
 resource: roles
 type: troubleshoot
 difficulty: 4
+tags: [cka, cks]
 prereqs: [role-001]
 description: |
   The CI pipeline uses ServiceAccount `ci` in `kc-role-003` to roll out new images, but every deploy fails with:

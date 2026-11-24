@@ -4,6 +4,7 @@ category: policy
 resource: priorityclasses
 type: build
 difficulty: 3
+tags: [cka]
 description: |
   1. Create PriorityClass `kc-critical` (cluster-scoped) with value `100000` and the description
      `kubecracked critical workloads`. It must not be the global default.

@@ -4,6 +4,7 @@ category: storage
 resource: persistentvolumes
 type: imperative
 difficulty: 2
+tags: [cka]
 namespace: ""
 description: |
   PersistentVolume `kc-pv-precious` has reclaim policy `Delete`: if its claim goes away, so does the data.

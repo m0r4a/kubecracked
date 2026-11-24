@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: fix
 difficulty: 2
+tags: [cka, ckad]
 description: |
   `solution.yaml` in your workspace holds a Deployment called `inventory`, but `kubectl apply` rejects it.
 

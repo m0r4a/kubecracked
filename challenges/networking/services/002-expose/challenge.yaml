@@ -4,6 +4,7 @@ category: networking
 resource: services
 type: imperative
 difficulty: 1
+tags: [cka, ckad]
 description: |
   Expose Deployment `api` in `kc-svc-002` with **`kubectl expose`**:
 

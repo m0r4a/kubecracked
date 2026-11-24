@@ -5,6 +5,7 @@ resource: deployments
 resources: [services]
 type: build
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [deploy-001]
 description: |
   `app/base/` in your workspace holds a plain Deployment and Service called `web`, shared by every environment.

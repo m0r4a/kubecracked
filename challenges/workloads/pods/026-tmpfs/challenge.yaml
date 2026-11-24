@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 3
+tags: [cka, ckad, cks]
 prereqs: [pods-001]
 description: |
   An image-processing job needs fast scratch space that disappears with the Pod, and a bug once made it fill

@@ -4,6 +4,7 @@ category: workloads
 resource: replicationcontrollers
 type: fix
 difficulty: 3
+tags: [cka]
 description: |
   `legacy-web` in `kc-rc-001` is still a **ReplicationController**, the ancestor of ReplicaSets.
 

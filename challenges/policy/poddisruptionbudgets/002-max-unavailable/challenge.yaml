@@ -4,6 +4,7 @@ category: policy
 resource: poddisruptionbudgets
 type: build
 difficulty: 4
+tags: [cka]
 prereqs: [pdb-001]
 description: |
   For StatefulSet-like workloads you often reason in "how many can be down" instead of "how many must be up".

@@ -5,6 +5,7 @@ resource: rolebindings
 resources: [roles, serviceaccounts]
 type: troubleshoot
 difficulty: 3
+tags: [cka, cks]
 description: |
   The release pipeline runs as ServiceAccount `deployer` in `kc-role-006`. Role `deploy-manager` and
   RoleBinding `deployer-binding` were created for it, and the Role looks right, yet every deploy fails with

@@ -4,6 +4,7 @@ category: workloads
 resource: jobs
 type: build
 difficulty: 5
+tags: [ckad]
 prereqs: [job-005]
 description: |
   A distributed training run is an Indexed Job with **4** indexes: index **0** is the leader, which finishes when

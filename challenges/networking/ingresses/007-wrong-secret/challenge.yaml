@@ -5,6 +5,7 @@ resource: ingresses
 resources: [secrets]
 type: troubleshoot
 difficulty: 5
+tags: [cka, ckad]
 requires: [ingress, cilium]
 prereqs: [ing-003]
 description: |

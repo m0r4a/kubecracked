@@ -4,6 +4,7 @@ category: networking
 resource: endpointslices
 type: troubleshoot
 difficulty: 3
+tags: [cka]
 description: |
   Service `frontend` in `kc-eps-002` selects Pods from two Deployments. Some of those Pods are not Ready.
 

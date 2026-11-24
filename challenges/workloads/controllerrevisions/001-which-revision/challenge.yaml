@@ -4,6 +4,7 @@ category: workloads
 resource: controllerrevisions
 type: troubleshoot
 difficulty: 3
+tags: [cka]
 prereqs: [ds-001]
 description: |
   DaemonSets and StatefulSets keep their rollout history in **ControllerRevision** objects.

@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [pods-001]
 description: |
   Create Pod `healthy` in `kc-pods-007` running `nginx:1.27-alpine` with:

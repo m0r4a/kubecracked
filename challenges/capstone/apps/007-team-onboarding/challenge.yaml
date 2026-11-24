@@ -5,6 +5,7 @@ resource: apps
 resources: [resourcequotas, limitranges, roles, rolebindings, serviceaccounts, namespaces]
 type: build
 difficulty: 8
+tags: [cka, ckad]
 prereqs: [quota-001, limits-001, role-001, sa-001, pods-023]
 description: |
   The payments team gets its own namespace, `kc-capstone-007` (it already exists and is empty). Set it up so the

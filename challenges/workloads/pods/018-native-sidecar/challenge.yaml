@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: build
 difficulty: 4
+tags: [cka, ckad]
 prereqs: [pods-001]
 description: |
   Since Kubernetes 1.29, a sidecar can be declared as an **init container that keeps running**: it starts

@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: imperative
 difficulty: 1
+tags: [cka, ckad]
 description: |
   Using only `kubectl create` and `kubectl scale` in `kc-deploy-002`:
 

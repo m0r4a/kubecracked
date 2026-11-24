@@ -4,6 +4,7 @@ category: networking
 resource: networkpolicies
 type: network
 difficulty: 6
+tags: [cka, ckad, cks]
 prereqs: [netpol-002]
 description: |
   Pod `worker` (`app=worker`) in `kc-netpol-004` should only talk to Service `api`. Lock down its egress

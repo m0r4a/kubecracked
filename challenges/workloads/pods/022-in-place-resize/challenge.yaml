@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: imperative
 difficulty: 5
+tags: [cka, ckad]
 prereqs: [pods-001]
 description: |
   Pod `elastic` in `kc-pods-022` needs more CPU right now, and it must not restart: no new Pod, and the

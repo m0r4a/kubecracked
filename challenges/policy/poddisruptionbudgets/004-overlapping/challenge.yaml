@@ -5,6 +5,7 @@ resource: poddisruptionbudgets
 resources: [deployments]
 type: troubleshoot
 difficulty: 5
+tags: [cka]
 prereqs: [pdb-001]
 description: |
   Node drains in the cluster get stuck on the `web` Pods of `kc-pdb-004`, with an error that doesn't mention the

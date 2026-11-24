@@ -4,6 +4,7 @@ category: workloads
 resource: deployments
 type: fix
 difficulty: 3
+tags: [cka, ckad]
 prereqs: [deploy-008]
 description: |
   `solution.yaml` in your workspace comes from an old blog post: it deploys `legacy-web` with an API version that

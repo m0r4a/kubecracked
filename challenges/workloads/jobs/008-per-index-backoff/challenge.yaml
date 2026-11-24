@@ -4,6 +4,7 @@ category: workloads
 resource: jobs
 type: fix
 difficulty: 6
+tags: [ckad]
 prereqs: [job-005]
 description: |
   Indexed Job `render` in `kc-job-008` renders 6 frames, one per index. Frame **4** is corrupt and always fails.

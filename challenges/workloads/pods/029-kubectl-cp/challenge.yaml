@@ -4,6 +4,7 @@ category: workloads
 resource: pods
 type: imperative
 difficulty: 2
+tags: [cka, ckad]
 prereqs: [pods-002]
 description: |
   Pod `exporter` in `kc-pods-029` generated a report at `/data/report.csv` inside its container. Nobody mounted a
