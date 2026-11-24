@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS state (
 );
 `
 
+// migrations change the schema after the tables above. Each runs once, in
+// order, and PRAGMA user_version stores how many already ran. Append new ones
+// at the end and never edit or remove one that was released: databases out
+// there already ran it.
+var migrations = []string{}
+
 // Store is the progress database.
 type Store struct{ db *sql.DB }
 
@@ -83,9 +89,41 @@ func Open(path string) (*Store, error) {
 	}
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
+		return nil, fmt.Errorf("creating tables in %s: %w", path, err)
+	}
+	if err := migrate(db); err != nil {
+		db.Close()
 		return nil, fmt.Errorf("migrating %s: %w", path, err)
 	}
 	return &Store{db: db}, nil
+}
+
+// migrate runs the migrations the database hasn't run yet, each in its own
+// transaction together with the version bump.
+func migrate(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	for ; v < len(migrations); v++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[v]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d: %w", v+1, err)
+		}
+		// PRAGMA takes no placeholders.
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, v+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close closes the database.

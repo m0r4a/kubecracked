@@ -3,6 +3,7 @@ package store
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestActiveChallenge(t *testing.T) {
@@ -74,5 +75,66 @@ func TestCompletionAndCleanupBonusOnce(t *testing.T) {
 	}
 	if p, err := s.Get("never-started"); err != nil || p.Started() || p.ChallengeID != "never-started" {
 		t.Errorf("Get(never-started) = %+v, %v; want empty progress", p, err)
+	}
+}
+
+func TestStreaks(t *testing.T) {
+	today := time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name      string
+		days      []string
+		cur, best int
+	}{
+		{"nothing", nil, 0, 0},
+		{"today only", []string{"2026-03-30"}, 1, 1},
+		{"yesterday keeps the streak", []string{"2026-03-28", "2026-03-29"}, 2, 2},
+		{"a gap breaks it", []string{"2026-03-20", "2026-03-21", "2026-03-22", "2026-03-28"}, 0, 3},
+		{"best is older", []string{"2026-03-01", "2026-03-02", "2026-03-03", "2026-03-29", "2026-03-30"}, 2, 3},
+		// Europe's DST change was on 2026-03-29: days still follow each other.
+		{"across DST", []string{"2026-03-28", "2026-03-29", "2026-03-30"}, 3, 3},
+	}
+	for _, c := range cases {
+		perDay := map[string]int{}
+		for _, d := range c.days {
+			perDay[d] = 1
+		}
+		for _, loc := range []string{"UTC", "Europe/Madrid", "America/Mexico_City"} {
+			tz, err := time.LoadLocation(loc)
+			if err != nil {
+				t.Skip(err)
+			}
+			if cur, best := streaks(perDay, today.In(tz)); cur != c.cur || best != c.best {
+				t.Errorf("%s (%s): streaks() = %d, %d; want %d, %d", c.name, loc, cur, best, c.cur, c.best)
+			}
+		}
+	}
+}
+
+func TestMigrations(t *testing.T) {
+	orig := migrations
+	t.Cleanup(func() { migrations = orig })
+	path := filepath.Join(t.TempDir(), "p.db")
+
+	migrations = []string{`ALTER TABLE progress ADD COLUMN note TEXT`}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	// Reopening doesn't run it again (a second ADD COLUMN would fail), and a
+	// new migration runs on top.
+	migrations = append(migrations, `CREATE TABLE notes (id INTEGER)`)
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var v int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 2 {
+		t.Fatalf("user_version = %d, %v; want 2", v, err)
+	}
+	if _, err := s.db.Exec(`UPDATE progress SET note = 'x'`); err != nil {
+		t.Errorf("column from migration 1 missing: %v", err)
 	}
 }
