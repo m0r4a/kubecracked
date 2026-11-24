@@ -17,47 +17,33 @@ kubectl errors, non-atomic completion and the missing API timeout.
 
 ## P2: robustness and UX
 
-### ✨ `kc hint` doesn't warn about the cost
-The TUI asks before revealing a hint on an unfinished challenge; the CLI reveals it straight away. Consider `--yes`
-like `kc solution`.
-
----
-
 ### ✨ Embedded terminal (`t`): rough edges
 `internal/tui/term.go`.
-- Nerd Font glyphs (zsh prompts) make the pane's right border shift: `x/vt` and the outer terminal disagree on their
-  width. Possible fix: draw the cells with `emu.Draw` into a fixed-size `uv` buffer instead of padding `Render()` lines.
-- `kc-shell-*` temp dirs leak if kc is killed by a signal (e.g. closing the window) instead of exiting normally.
-- `compact()` drops every blank line, which can glue long paragraphs together in long descriptions.
+- Nerd Font glyphs (zsh prompts) make the pane's right border shift in kitty. Not reproduced in tmux on 2026-11-24:
+  `x/vt` gives the prompt's glyphs (U+F303, U+E0B0, U+E0B4, U+E0B6, all East Asian Width "ambiguous") one cell, like
+  lipgloss, and every row of the pane is exactly the screen width. So kitty probably draws them wider than one cell.
+  Next step: in kitty, `printf` those glyphs followed by `|` outside kc and see whether the bar moves, before changing
+  the renderer.
 - Keybindings are provisional (the owner uses a Corne with a Spanish layout); `alt+h`/`alt+q`/`alt+l` shadow zsh
   run-help/push-line/down-case-word (`alt+c` was avoided: fzf's cd widget).
-- Writing a key to the emulator blocks `Update` if the shell stops reading its input and the PTY buffer fills.
 
 ## P3: refactors
 
-| item | where | suggestion |
-|---|---|---|
-| 🧹 Migrations | `store.Open` | `PRAGMA user_version` + an ordered list of migrations (sketch in docs/maintenance.md) |
-| 🧹 Package globals in `kube` | `kube.Kubeconfig`, `kube.Context` | a `kube.Settings` struct passed to `New` and stored on the client; exec helpers become client methods |
-| 🧹 Check struct is flat | `challenge.Check` | fine for YAML. If it grows, add a `Validate()` per check type to keep `Challenge.Validate` short |
+None pending. Done on 2026-11-24: versioned migrations (`store.migrations`, `PRAGMA user_version`), `kube.Settings`
+instead of package globals, and per-check validation (`Check.problems`).
 
 ---
 
 ## Tests and CI
 
-- 🧪 **`store` tests**: completion once and the cleanup bonus are covered (`store_test.go`); still missing `streaks()`
-  (gaps, today vs yesterday, DST boundary).
-- 🧪 **`config` tests**: `Set` is covered (`set_test.go`); still missing `Filters.Allows/Visible` combinations, `Expand`,
-  strict decoding errors in `Load`.
-- 🧪 **`challenge` tests** with `fstest.MapFS`: duplicate ids, sort order from `categories.yaml`, `Validate` messages.
-- 🧪 **`runner.Points`** table test.
-- 🧪 **TUI**: `teatest` (v2) golden snapshot of the initial screen with a fake runner. Needs an interface between the
-  TUI and `runner` (worth doing as part of the split).
-- 🧪 **`kc dev test --sabotage`** for cleanup challenges: apply the solution, then delete and recreate the
-  namespace, and expect verification to **fail**. Today nothing proves that the UID guards (`$KC_WORKSPACE/.keep`)
-  reject the "delete the namespace" shortcut; a mistake there makes a cleanup challenge trivially solvable.
-- 🧪 **Full regression** (recipe in `docs/testing.md`): last run 2026-11-24, all green after fixing pc-003 and
-  ops-014. Timing-sensitive ones to watch: `hpa-004` (metrics-server + HPA sync), `cnp-007` (Hubble ring buffer),
+- 🧪 Unit tests now cover every package with logic (table in docs/testing.md), including a TUI golden snapshot
+  (`internal/tui/testdata/initial.golden`, no cluster). Still thin: `verify/engine.go` check types (they need a
+  cluster or a fake `kube.Client`) and TUI key handling beyond the first screen.
+- 🧪 **`kc dev test --sabotage`** (done 2026-11-24): deletes a cleanup challenge's namespaces and cleanup
+  resources and expects verification to fail. All 8 cleanup challenges pass it. It doesn't cover subtler shortcuts
+  (recreating a protected object with the same name), which the UID guards handle per challenge.
+- 🧪 **Full regression** (recipe in `docs/testing.md`): last run 2026-11-24 on 297 challenges, all green after
+  fixing ops-012 (its setup waited for one CoreDNS replica to break, not both). Timing-sensitive ones to watch: `hpa-004` (metrics-server + HPA sync), `cnp-007` (Hubble ring buffer),
   `pods-027` (preStop timing), `cleanup-007` (long setup), `ops-018` (flapping node), `deploy-018`, `ds-006`,
   `deploy-006` and `deploy-007` (rollouts sampled inside the 30s check cap), `ing-005` (failed once in a parallel
   run, passed on every rerun), `cm-008` and `secret-007` (kubelet volume refresh, up to ~2 minutes).
@@ -79,22 +65,21 @@ like `kc solution`.
 kc trusts its catalog completely:
 
 - Setup, solution, cleanup and `script` checks run **arbitrary bash** with the user's kubeconfig.
-- `files:` keys are joined to the workspace path without sanitising, so `../../.bashrc` would write outside it
-  (`runner.writeWorkspace`).
 
-That's fine for the embedded catalog. If you ever load third-party challenge packs (`--challenges`, a future "community
-challenges" feature), at least reject `files:` paths that escape the workspace (`filepath.IsLocal`), and show a
-warning before running scripts from catalogs you didn't build.
+That's fine for the embedded catalog. `files:` paths that escape the workspace are rejected by `Validate`
+(`filepath.IsLocal`, since 2026-11-24). If you ever load third-party challenge packs (`--challenges`, a future
+"community challenges" feature), also show a warning before running scripts from catalogs you didn't build.
 
 ---
 
 ## Content
 
-- 📚 **Docs links rot**: every challenge has `docs:` (checked on 2026-11-23: HTTP 200, anchors present,
-  canonical kubernetes.io URLs from the sitemap, no redirect stubs; docs.cilium.io serves JavaScript redirects
-  with HTTP 200, so a plain status check isn't enough). It already happened once: a day later every
-  gateway-api.sigs.k8s.io guide had moved under `guides/user-guides/` (fixed on 2026-11-24). Nothing re-checks
-  them yet. A `kc dev docs` command (or a CI job) that does the same checks would catch moved pages.
+- 📚 **Docs links rot** (gateway-api.sigs.k8s.io moved every guide a day after they were added). `just docs-check`
+  (`kc dev docs`) checks them all in seconds: 316 links OK on 2026-11-24. Run it now and then, or in CI.
+- 📚 **Field-only challenges**: 27 challenges check no behaviour (no exec, script, can-i or status). Most are quizzes
+  (`answer.txt`) or objects with nothing observable within the 30s cap (cj-003, pv-002, vac-001, lease-002,
+  podtemplate-001, ns-001). ingclass-001 and sc-001 now dry-run an object without a class, and cj-001/cj-004 run a
+  Job from the CronJob.
 
 - 🖥️ **More node challenges**: kubeadm upgrade of a node, joining a node with a new token, a full `/var`
   (without filling the host disk: a small tmpfs), kubelet client certificate rotation. (Expired API server
