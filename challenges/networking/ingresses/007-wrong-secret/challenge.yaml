@@ -1,0 +1,141 @@
+id: ing-007
+title: The wrong certificate
+category: networking
+resource: ingresses
+resources: [secrets]
+type: troubleshoot
+difficulty: 5
+requires: [ingress, cilium]
+prereqs: [ing-003]
+description: |
+  Ingress `shop` in `kc-ing-007` serves `https://shop.kubecracked.local` with Secret `shop-tls`, but browsers
+  complain: the certificate they get isn't the shop's. The shop's real certificate and key are in Secret
+  `shop-tls` (keys `certificate` and `private-key`), as the security team delivered them.
+
+  Make `https://shop.kubecracked.local` serve Service `web` with **that** certificate. Keep the Ingress using a
+  Secret called `shop-tls`.
+
+  > Traffic goes through Cilium's Ingress controller, `cilium-ingress` in `kube-system`. From a Pod:
+  > `curl -H 'Host: <host>' http://cilium-ingress.kube-system/`.
+hints:
+  - "`kubectl get secret shop-tls -o yaml`: compare its `type` and keys with what the Ingress TLS docs expect."
+  - "A Secret's type can't be changed. Recreate `shop-tls` as type `kubernetes.io/tls` from the same certificate and key: `kubectl create secret tls`."
+docs:
+  - title: Ingress
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/
+    summary: Rules, hosts, paths, TLS and IngressClasses
+    explain: ingresses.spec.tls.secretName
+  - title: "Secrets: TLS Secrets"
+    url: https://kubernetes.io/docs/concepts/configuration/secret/#tls-secrets
+    summary: The kubernetes.io/tls type and its tls.crt and tls.key keys
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: shop
+    spec:
+      ingressClassName: cilium
+      tls:
+        - hosts: [shop.kubecracked.local]
+          secretName: shop-tls
+      rules:
+        - host: shop.kubecracked.local
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service: {name: web, port: {number: 80}}
+  waitFor: [deployment/web, pod/client]
+  script: |
+    if ! kubectl get secret shop-tls -n "$KC_NS" > /dev/null 2>&1; then
+      d=$(mktemp -d)
+      openssl req -x509 -nodes -newkey rsa:2048 -days 30 -subj "/CN=shop.kubecracked.local" \
+        -addext "subjectAltName=DNS:shop.kubecracked.local" -keyout "$d/tls.key" -out "$d/tls.crt" > /dev/null 2>&1
+      kubectl create secret generic shop-tls -n "$KC_NS" --from-file=certificate="$d/tls.crt" --from-file=private-key="$d/tls.key"
+      rm -rf "$d"
+    fi
+    # Keep the original certificate for the check, whatever happens to the Secret.
+    [ -f "$KC_WORKSPACE/.shop.crt" ] || kubectl get secret shop-tls -n "$KC_NS" -o jsonpath='{.data.certificate}' | base64 -d > "$KC_WORKSPACE/.shop.crt"
+solution:
+  notes: |
+    Ingress controllers only read Secrets of type `kubernetes.io/tls`, with the keys `tls.crt` and `tls.key`.
+    An `Opaque` Secret with other key names is ignored, and the controller falls back to a default (self-signed)
+    certificate, so clients see the wrong one. Secret types are immutable, so the Secret is recreated from the
+    same files; the controller picks up the new Secret without touching the Ingress.
+  script: |
+    d=$(mktemp -d)
+    kubectl get secret shop-tls -n "$KC_NS" -o jsonpath='{.data.certificate}' | base64 -d > "$d/tls.crt"
+    kubectl get secret shop-tls -n "$KC_NS" -o jsonpath='{.data.private-key}' | base64 -d > "$d/tls.key"
+    kubectl delete secret shop-tls -n "$KC_NS"
+    kubectl create secret tls shop-tls -n "$KC_NS" --cert="$d/tls.crt" --key="$d/tls.key"
+    rm -rf "$d"
+checks:
+  - name: shop still uses Secret shop-tls
+    resource: ingresses
+    objName: shop
+    assert:
+      - path: .spec.tls[*].secretName
+        equals: shop-tls
+  - name: https://shop.kubecracked.local serves web with the shop's certificate
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get service cilium-ingress -n kube-system -o jsonpath='{.spec.clusterIP}')
+      kubectl exec -i client -n "$KC_NS" -- sh -c 'cat > /tmp/shop.crt' < "$KC_WORKSPACE/.shop.crt"
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --cacert /tmp/shop.crt \
+        --resolve shop.kubecracked.local:443:"$ip" https://shop.kubecracked.local/ 2>&1 || true)
+      case "$out" in web-*) ;; *) echo "https://shop.kubecracked.local answered: ${out:-nothing (TLS failed: wrong certificate?)}"; exit 1;; esac

@@ -1,0 +1,190 @@
+id: ing-006
+title: Two hosts, two certificates
+category: networking
+resource: ingresses
+resources: [secrets]
+type: build
+difficulty: 5
+requires: [ingress, cilium]
+prereqs: [ing-003]
+description: |
+  `kc-ing-006` runs two sites, Services `blog` and `shop` (port 80). Their certificates are already in TLS
+  Secrets `blog-tls` (for `blog.kubecracked.local`) and `shop-tls` (for `shop.kubecracked.local`).
+
+  Create **one** Ingress, `sites`, with the IngressClass `cilium`, so that:
+
+  - `https://blog.kubecracked.local` is answered by `blog`, with the `blog-tls` certificate;
+  - `https://shop.kubecracked.local` is answered by `shop`, with the `shop-tls` certificate.
+
+  > Traffic goes through Cilium's Ingress controller, `cilium-ingress` in `kube-system`. From a Pod:
+  > `curl -H 'Host: <host>' http://cilium-ingress.kube-system/`.
+hints:
+  - "`spec.tls` is a list: each entry names its `hosts` and the `secretName` to use for them."
+  - "The controller picks the certificate by the name the client asks for (SNI), so each host needs its own `tls` entry and its own rule."
+docs:
+  - title: Ingress
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/
+    summary: Rules, hosts, paths, TLS and IngressClasses
+    explain: ingresses.spec.tls
+  - title: "Ingress: TLS"
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/#tls
+    summary: Terminate TLS for one or more hosts with certificates from Secrets
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: blog
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: blog}
+      template:
+        metadata:
+          labels: {app: blog}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: blog
+    spec:
+      selector: {app: blog}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/blog, deployment/shop, pod/client]
+  script: |
+    if ! kubectl get secret blog-tls -n "$KC_NS" > /dev/null 2>&1; then
+      d=$(mktemp -d)
+      openssl req -x509 -nodes -newkey rsa:2048 -days 30 -subj "/CN=blog.kubecracked.local" \
+        -addext "subjectAltName=DNS:blog.kubecracked.local" -keyout "$d/tls.key" -out "$d/tls.crt" > /dev/null 2>&1
+      kubectl create secret tls blog-tls -n "$KC_NS" --cert="$d/tls.crt" --key="$d/tls.key"
+      rm -rf "$d"
+    fi
+    if ! kubectl get secret shop-tls -n "$KC_NS" > /dev/null 2>&1; then
+      d=$(mktemp -d)
+      openssl req -x509 -nodes -newkey rsa:2048 -days 30 -subj "/CN=shop.kubecracked.local" \
+        -addext "subjectAltName=DNS:shop.kubecracked.local" -keyout "$d/tls.key" -out "$d/tls.crt" > /dev/null 2>&1
+      kubectl create secret tls shop-tls -n "$KC_NS" --cert="$d/tls.crt" --key="$d/tls.key"
+      rm -rf "$d"
+    fi
+solution:
+  notes: |
+    One Ingress can terminate TLS for several hosts with different certificates: each `spec.tls` entry pairs a
+    list of hosts with a Secret. The client sends the host name it wants in the TLS handshake (SNI), and the
+    controller answers with the matching certificate before any HTTP is exchanged. Each host still needs a
+    rule, which decides the backend once the request is decrypted.
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: sites
+    spec:
+      ingressClassName: cilium
+      tls:
+        - hosts: [blog.kubecracked.local]
+          secretName: blog-tls
+        - hosts: [shop.kubecracked.local]
+          secretName: shop-tls
+      rules:
+        - host: blog.kubecracked.local
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service: {name: blog, port: {number: 80}}
+        - host: shop.kubecracked.local
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service: {name: shop, port: {number: 80}}
+checks:
+  - name: sites uses the cilium IngressClass
+    resource: ingresses
+    objName: sites
+    assert:
+      - path: .spec.ingressClassName
+        equals: cilium
+  - name: https://blog.kubecracked.local serves blog with blog-tls
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get service cilium-ingress -n kube-system -o jsonpath='{.spec.clusterIP}')
+      # Trust only the expected certificate: the request fails if the Ingress serves another one.
+      kubectl get secret blog-tls -n "$KC_NS" -o jsonpath='{.data.tls\.crt}' | base64 -d |
+        kubectl exec -i client -n "$KC_NS" -- sh -c 'cat > /tmp/blog.kubecracked.local.crt'
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --cacert /tmp/blog.kubecracked.local.crt \
+        --resolve blog.kubecracked.local:443:"$ip" https://blog.kubecracked.local/ 2>&1 || true)
+      case "$out" in blog-*) ;; *) echo "https://blog.kubecracked.local answered: ${out:-nothing (TLS failed?)}"; exit 1;; esac
+  - name: https://shop.kubecracked.local serves shop with shop-tls
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get service cilium-ingress -n kube-system -o jsonpath='{.spec.clusterIP}')
+      # Trust only the expected certificate: the request fails if the Ingress serves another one.
+      kubectl get secret shop-tls -n "$KC_NS" -o jsonpath='{.data.tls\.crt}' | base64 -d |
+        kubectl exec -i client -n "$KC_NS" -- sh -c 'cat > /tmp/shop.kubecracked.local.crt'
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --cacert /tmp/shop.kubecracked.local.crt \
+        --resolve shop.kubecracked.local:443:"$ip" https://shop.kubecracked.local/ 2>&1 || true)
+      case "$out" in shop-*) ;; *) echo "https://shop.kubecracked.local answered: ${out:-nothing (TLS failed?)}"; exit 1;; esac

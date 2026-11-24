@@ -1,0 +1,176 @@
+id: ing-008
+title: A site per tenant
+category: networking
+resource: ingresses
+type: build
+difficulty: 4
+requires: [ingress, cilium]
+prereqs: [ing-001]
+description: |
+  `kc-ing-008` hosts a multi-tenant app: every customer gets a subdomain, `<customer>.app.kubecracked.local`,
+  served by Service `tenant` (port 80). The admin console, `admin.app.kubecracked.local`, is Service `admin`
+  (port 80).
+
+  Create Ingress `tenants` with the IngressClass `cilium` so that:
+
+  - **any** `<name>.app.kubecracked.local` (for example `acme.app.kubecracked.local`) reaches `tenant`, without
+    listing customers one by one;
+  - `admin.app.kubecracked.local` reaches `admin`;
+  - `app.kubecracked.local` itself reaches neither.
+
+  > Traffic goes through Cilium's Ingress controller, `cilium-ingress` in `kube-system`. From a Pod:
+  > `curl -H 'Host: <host>' http://cilium-ingress.kube-system/`.
+hints:
+  - "`host` accepts a wildcard as its first label: `*.app.kubecracked.local`."
+  - "A wildcard matches exactly one label, and an exact host wins over a wildcard. Add a rule for `admin.app.kubecracked.local` too."
+docs:
+  - title: Ingress
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/
+    summary: Rules, hosts, paths, TLS and IngressClasses
+    explain: ingresses.spec.rules.host
+  - title: "Ingress: hostname wildcards"
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/#hostname-wildcards
+    summary: How a wildcard host matches, and what it doesn't match
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: tenant
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: tenant}
+      template:
+        metadata:
+          labels: {app: tenant}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: tenant
+    spec:
+      selector: {app: tenant}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: admin
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: admin}
+      template:
+        metadata:
+          labels: {app: admin}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: admin
+    spec:
+      selector: {app: admin}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/tenant, deployment/admin, pod/client]
+solution:
+  notes: |
+    `*.app.kubecracked.local` matches any host with exactly one more label (`acme.app...`), but not
+    `app.kubecracked.local` itself nor `a.b.app.kubecracked.local`. When an exact host and a wildcard both match,
+    the exact one wins, so the admin console needs its own rule but no special ordering.
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: tenants
+    spec:
+      ingressClassName: cilium
+      rules:
+        - host: "*.app.kubecracked.local"
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service: {name: tenant, port: {number: 80}}
+        - host: admin.app.kubecracked.local
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service: {name: admin, port: {number: 80}}
+checks:
+  - name: tenants uses the cilium IngressClass
+    resource: ingresses
+    objName: tenants
+    assert:
+      - path: .spec.ingressClassName
+        equals: cilium
+  - name: acme.app.kubecracked.local reaches tenant
+    type: exec
+    pod: client
+    timeout: 90s
+    command: [curl, -s, -m, "3", -H, "Host: acme.app.kubecracked.local", http://cilium-ingress.kube-system/]
+    output:
+      matches: '^tenant-'
+  - name: globex.app.kubecracked.local reaches tenant
+    type: exec
+    pod: client
+    timeout: 90s
+    command: [curl, -s, -m, "3", -H, "Host: globex.app.kubecracked.local", http://cilium-ingress.kube-system/orders]
+    output:
+      matches: '^tenant-'
+  - name: admin.app.kubecracked.local reaches admin
+    type: exec
+    pod: client
+    timeout: 90s
+    command: [curl, -s, -m, "3", -H, "Host: admin.app.kubecracked.local", http://cilium-ingress.kube-system/]
+    output:
+      matches: '^admin-'
+  - name: app.kubecracked.local reaches neither
+    type: script
+    timeout: 60s
+    run: |
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 -H 'Host: app.kubecracked.local' http://cilium-ingress.kube-system/ 2>&1 || true)
+      case "$out" in tenant-*|admin-*) echo "app.kubecracked.local was answered by $out"; exit 1;; esac

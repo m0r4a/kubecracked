@@ -1,0 +1,128 @@
+id: ing-005
+title: The Ingress nobody serves
+category: networking
+resource: ingresses
+resources: [services, ingressclasses]
+type: troubleshoot
+difficulty: 4
+requires: [ingress, cilium]
+prereqs: [ing-001]
+description: |
+  Ingress `shop` in `kc-ing-005` should route every request for host `shop.kubecracked.local` to Service `web`
+  (port 80), but requests through the cluster's Ingress controller never reach `web`.
+
+  Fix it so that `http://shop.kubecracked.local/` and any other path on that host are answered by `web`, through
+  the `cilium` IngressClass. Don't change Service `web`.
+
+  > Traffic goes through Cilium's Ingress controller, `cilium-ingress` in `kube-system`. From a Pod:
+  > `curl -H 'Host: <host>' http://cilium-ingress.kube-system/`.
+hints:
+  - "`kubectl get ingress shop`: is any controller handling it? Compare with `kubectl get ingressclass`."
+  - "There's a second problem once the class is set: which ports does Service `web` expose (`kubectl get svc web`)?"
+docs:
+  - title: Ingress
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/
+    summary: Rules, hosts, paths, TLS and IngressClasses
+    explain: ingresses.spec.ingressClassName
+  - title: Ingress controllers
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/
+    summary: Controllers only handle Ingresses of their own class
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: shop
+    spec:
+      rules:
+        - host: shop.kubecracked.local
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service: {name: web, port: {number: 8080}}
+  waitFor: [deployment/web, pod/client]
+solution:
+  notes: |
+    An Ingress without `ingressClassName` is only picked up if some IngressClass is marked as the default, and
+    the `cilium` class isn't, so no controller served `shop` at all. Once that was set, the backend pointed at
+    port 8080, which Service `web` doesn't expose: the controller has no endpoint for it and answers 503. The
+    backend port is the **Service** port (80), not the container's.
+  script: |
+    kubectl patch ingress shop -n "$KC_NS" --type merge -p '{"spec":{"ingressClassName":"cilium"}}'
+    kubectl patch ingress shop -n "$KC_NS" --type json \
+      -p '[{"op":"replace","path":"/spec/rules/0/http/paths/0/backend/service/port","value":{"number":80}}]'
+checks:
+  - name: Service web is unchanged
+    resource: services
+    objName: web
+    assert:
+      - path: .spec.ports[*].port
+        equals: 80
+  - name: shop.kubecracked.local/ reaches web
+    type: exec
+    pod: client
+    timeout: 90s
+    command: [curl, -s, -m, "3", -H, "Host: shop.kubecracked.local", http://cilium-ingress.kube-system/]
+    output:
+      matches: '^web-'
+  - name: shop.kubecracked.local/cart/42 reaches web
+    type: exec
+    pod: client
+    timeout: 90s
+    command: [curl, -s, -m, "3", -H, "Host: shop.kubecracked.local", http://cilium-ingress.kube-system/cart/42]
+    output:
+      matches: '^web-'
