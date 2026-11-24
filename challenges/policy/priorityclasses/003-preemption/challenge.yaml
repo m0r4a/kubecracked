@@ -33,7 +33,7 @@ setup:
     kubectl label node "$node" kubecracked.dev/pool=pc-003 --overwrite
     millis() { case "$1" in *m) echo "${1%m}";; *) echo $(( $1 * 1000 ));; esac; }
     alloc=$(millis "$(kubectl get node "$node" -o jsonpath='{.status.allocatable.cpu}')")
-    used=$(kubectl describe node "$node" | awk '/Allocated resources/,0' | awk '$1 == "cpu" {print $2; exit}')
+    used=$(kubectl describe node "$node" | awk '/Allocated resources/,0' | awk '$1 == "cpu" && !n {print $2; n = 1}')
     free=$(( alloc - $(millis "$used") ))
     each=$(( free * 45 / 100 ))
     want=$(( free * 30 / 100 ))

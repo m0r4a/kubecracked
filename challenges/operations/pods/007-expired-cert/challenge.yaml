@@ -70,7 +70,9 @@ setup:
       openssl ca -batch -config $t/ca.cnf -cert $p/ca.crt -keyfile $p/ca.key -in $t/req.csr -out $p/apiserver.crt \
         -startdate 20250101000000Z -enddate 20251101000000Z -notext 2> /dev/null
       rm -rf $t
-      crictl stop $(crictl ps --name "^kube-apiserver$" -q) > /dev/null'
+      crictl stop $(crictl ps --name "^kube-apiserver$" -q) > /dev/null
+      # The kubelet restarts it after a back-off that grows with every stop: wait for it.
+      for i in $(seq 1 150); do [ -n "$(crictl ps --name "^kube-apiserver$" -q)" ] && break; sleep 2; done'
     for _ in $(seq 1 90); do
       kubectl get --raw=/readyz > /dev/null 2>&1 || break
       sleep 2
@@ -86,7 +88,7 @@ solution:
     `kubeadm certs renew all` (and restarts of the control plane) at least once a year.
   script: |
     cp=$(cat "$KC_WORKSPACE/.control-plane")
-    kc_node "$cp" 'kubeadm certs renew apiserver > /dev/null 2>&1 && crictl stop $(crictl ps --name "^kube-apiserver$" -q) > /dev/null'
+    kc_node "$cp" 'kubeadm certs renew apiserver > /dev/null 2>&1 && id=$(crictl ps --name "^kube-apiserver$" -q); [ -z "$id" ] || crictl stop $id > /dev/null'
 checks:
   - name: the API server answers with a certificate clients trust
     type: script
