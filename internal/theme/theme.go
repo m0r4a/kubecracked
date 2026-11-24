@@ -39,20 +39,17 @@ var (
 
 // Difficulty renders a 10-step bar, shading from indigo to purple.
 func Difficulty(d int) string {
-	var b strings.Builder
-	for i := 1; i <= 10; i++ {
-		switch {
-		case i > d:
-			b.WriteString(lipgloss.NewStyle().Foreground(Faint).Render("▱"))
-		case d <= 3:
-			b.WriteString(lipgloss.NewStyle().Foreground(Indigo).Render("▰"))
-		case d <= 6:
-			b.WriteString(lipgloss.NewStyle().Foreground(Violet).Render("▰"))
-		default:
-			b.WriteString(lipgloss.NewStyle().Foreground(Purple).Render("▰"))
-		}
+	d = min(max(d, 0), 10)
+	color := Purple
+	switch {
+	case d <= 3:
+		color = Indigo
+	case d <= 6:
+		color = Violet
 	}
-	return b.String()
+	on := lipgloss.NewStyle().Foreground(color).Render(strings.Repeat("▰", d))
+	off := lipgloss.NewStyle().Foreground(Faint).Render(strings.Repeat("▱", 10-d))
+	return on + off
 }
 
 // Bar renders a progress bar of the given width.
