@@ -172,6 +172,11 @@ Glues catalog + kube + store + engine. Read this right after the engine.
   `TestNegative` does nothing, and `TestSabotage` deletes the challenge's namespaces and cleanup resources (`deleteAll`,
   the part of `Reset` without the cleanup script) and recreates the empty namespace. The last two verify once with
   `NoWait` and expect a failure.
+- **Tasks**: `Start` and each unlock run a task's setup through `startTask` (the same `runSetup` as the challenge's
+  setup) and store the current task (`store.SetTask`). `Verify` checks only the current task
+  (`ChecksFor`); when it passes and isn't the last, it records a non-completing attempt, unlocks the next one and
+  returns `VerifyResult.Unlocked`. `solveAndVerify` (dev test) walks every task with its solution, and the report
+  names each result "task N: ...". `Reset` goes back to the first task.
 
 ---
 
@@ -236,7 +241,7 @@ precedence "flag → env → config → default" in one line per setting.
 
 - `withChallenge(fn)` wraps commands taking `<id>`: it looks up the challenge and passes it in.
 - `signalCtx(timeout)` gives a context cancelled by Ctrl+C (and optionally by a timeout).
-- `verify --watch` loops every 5s until it passes. `verify --wait D` sets `MinTimeout`, otherwise `NoWait`.
+- `verify --wait D` sets `MinTimeout` (each check retried for up to D), otherwise `NoWait`.
 - `solution` requires `--yes` before completion, because it costs points.
 - `doctor` prints `Probe()` results and how many challenges need each requirement.
 - `lint` prints problems plus a count per type.

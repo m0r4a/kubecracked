@@ -27,7 +27,6 @@ getting metrics). It's only honoured when someone is waiting:
 | caller | options | behaviour |
 |---|---|---|
 | TUI `v`, `kc verify` | `NoWait: true` | every check runs once, so feedback is instant |
-| TUI watch mode `w`, `kc verify --watch` | `NoWait: true`, repeated every 5s | the loop provides the waiting |
 | `kc verify --wait 60s` | `MinTimeout: 60s` | retry each check up to 60s |
 | `kc dev test` | `MinTimeout: 120s, StopOnFail` | the solution was just applied, so give it time |
 

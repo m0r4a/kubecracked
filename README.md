@@ -36,9 +36,9 @@ kc                 # open the TUI
 kc doctor          # what your cluster supports (cilium, helm, metrics, ingress, default storage)
 kc list --min 3 --max 6
 kc start pods-001  # creates kc-pods-001 and ~/kubecracked/workspace/pods-001
-kc verify pods-001 --watch
+kc verify pods-001
 kc hint pods-001 --yes  # each new hint costs points, without --yes it only says how many
-kc reset pods-001  # delete everything the challenge created
+kc reset pods-001  # the challenge in progress: start it over; another one: delete what it left
 kc cleaned pods-001  # did you clean up yourself? (bonus)
 kc stats           # --json for scripts
 kc next            # what to do now (--start to start it)
@@ -51,7 +51,7 @@ After starting a challenge, the **How to solve** box in the detail pane tells yo
 (`t`) and create what the challenge asks with kubectl/helm (only the live cluster is checked, so writing a manifest is
 up to you), then verify (`v`). When there's a file to fill in (`answer.txt` or a starter file), `e` opens it.
 
-TUI keys: `s` start - `e` open the challenge's file (when it has one) - `t` shell in workspace (under the description; `alt+v` verify, `alt+q` back) - `v` verify - `w` watch - `h` hint - `S` solution -
+TUI keys: `s` start - `e` open the challenge's file (when it has one) - `t` shell in workspace (under the description; `alt+v` verify, `alt+q` back) - `v` verify - `h` hint - `S` solution -
 `r` reset - `c` cleanup check - `/` search - `f` filters (space checks options) - `F` toggle config filters - `tab` views.
 
 ## Configure

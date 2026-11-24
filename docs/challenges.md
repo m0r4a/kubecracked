@@ -73,6 +73,33 @@ cleanup:
 
 Check types and assertions are documented in [verification.md](verification.md).
 
+### Tasks (challenges in stages)
+
+Instead of `checks`, a challenge can have `tasks`: stages that unlock one after the other, like an incident where
+you first restore service and then fix the cause (`deploy-019` is the example). Each task has a title, a
+description, its own `setup` (applied when it unlocks), its own `solution` and its `checks`, which the TUI shows
+as a checklist of **subtasks**, ticked by the last verify. Every task's title is visible from the start (in the
+list, under the selected challenge, and in the detail pane), but a task's description only when it unlocks: write
+titles that say what to achieve without giving the solution away ("Stop the outage", not "Roll back to v1").
+
+```yaml
+description: |                     # the scenario, shown above the tasks
+tasks:
+  - title: Stop the outage
+    description: |
+    setup: {manifests: ..., script: ...}   # optional, runs when the task unlocks (task 1's after the challenge's)
+    solution: {notes: ..., script: ...}    # used by kc dev test, shown by kc solution
+    checks: [...]                          # the subtasks
+  - title: Ship v2 safely
+    ...
+solution:
+  notes: |                         # optional: the lesson of the whole challenge
+```
+
+A verify checks the current task only. When it passes, the next task unlocks (its setup runs) and the challenge
+is completed, with its points, when the last task passes. A reset goes back to the first task. `kc dev test`
+walks the tasks with their solutions; `--negative` expects the first task to fail.
+
 ### Docs
 
 The detail pane lists the doc titles as terminal hyperlinks, and `d` (`alt+d` in the shell) opens a window to open
@@ -176,6 +203,7 @@ Points are difficulty × 10, so the rubric also sets the reward.
 - [ ] `solution` present and correct
 - [ ] Checks accept every reasonable solution and test behaviour where possible
 - [ ] Anything outside the namespace is in `cleanup`
+- [ ] With `tasks`: each one says what to do, its subtask names read as a checklist, and its setup is idempotent
 - [ ] `just lint` passes
 - [ ] `just dev-test <id>` is green, and `just dev-test-negative <id>` is green too (it reports `N/M checks fail unsolved`)
 - [ ] For `type: cleanup`, `just dev-test-sabotage <id>` is green too (deleting everything must not pass)

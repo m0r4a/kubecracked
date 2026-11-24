@@ -94,7 +94,7 @@ whichever challenge was active or abandoned. It does nothing on clusters where n
 ## Lifecycle of a challenge
 
 ```
-           kc start / TUI "s"                         kc verify / TUI "v" / watch "w"
+           kc start / TUI "s"                         kc verify / TUI "v"
  ┌──────────────────────────────────┐        ┌──────────────────────────────────────┐
  │ runner.Start                      │        │ runner.Verify                         │
  │  1. create namespace kc-<id>      │        │  engine.Verify → run each Check       │

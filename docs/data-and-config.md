@@ -39,7 +39,8 @@ CREATE TABLE progress (
   hints_used      INTEGER NOT NULL DEFAULT 0,   -- highest hint index revealed
   solution_viewed INTEGER NOT NULL DEFAULT 0,
   points          INTEGER NOT NULL DEFAULT 0,   -- frozen at completion
-  cleanup_points  INTEGER NOT NULL DEFAULT 0
+  cleanup_points  INTEGER NOT NULL DEFAULT 0,
+  task            INTEGER NOT NULL DEFAULT 0     -- migration 2: current task (0-based) of a challenge with tasks
 );
 
 CREATE TABLE state (                   -- small key/value store

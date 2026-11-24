@@ -54,9 +54,6 @@ type model struct {
     busy, busyID string     // label + challenge of the running operation (one at a time)
     confirm      string     // pending confirmation, e.g. "r<id>" after the first "r"
 
-    watching     string     // challenge id in watch mode
-    watchGen     int        // bumped on every start/stop; ticks from an older chain are dropped
-    watchRunning bool       // a watch verification is in flight
 
     reports  map[string]verify.Report   // last verification per challenge (session only)
     tips     map[string]string          // runner.VerifyResult.Tip of that verification ("did you apply it?")
@@ -86,13 +83,12 @@ value-receiver style with this much state.
 | `spinner.TickMsg` | spinner | advance the animation while busy; stop ticking when idle |
 | `envMsg` | `probe()` at startup | store the cluster env, rebuild the list (availability may hide or flag rows) |
 | `opMsg{op, id, err, logs}` | `start()` / `reset()` | clear busy, store logs, status line, `reload()` |
-| `verifyMsg{id, res, err, silent}` | `verify()` | store the report, celebrate completion, stop watching on pass |
+| `verifyMsg{id, res, err}` | `verify()` | store the report, celebrate completion or a task unlock |
 | `cleanMsg` | `cleanCheck()` | store the cleanup report, announce the bonus |
 | `execDoneMsg` | returning from `$EDITOR` | show errors if any |
 | `termOutputMsg{id}` | `term.wait()`: the shell printed something | re-issue `wait()` (the next `View` draws the new screen) |
 | `termExitMsg{id, err}` | `term.wait()`: the shell exited | drop the terminal, back to the list |
 | `tea.PasteMsg` | terminal paste | forwarded to the shell when it has focus |
-| `watchTick{gen}` | `tea.Tick` every 5s while watching | drop it if `gen` is stale; silent verify unless busy or one is in flight; schedule the next tick |
 | `tea.KeyPressMsg` | keyboard | `termKey` while the shell is shown, `updateFilter` while searching, else `handleKey` |
 | `tea.MouseWheelMsg` | mouse | scroll the list (left pane) or the viewport; in terminal mode the description or the shell (`term.wheel`) |
 
@@ -114,11 +110,13 @@ func (m *model) reset(ch *challenge.Challenge) tea.Cmd {
 }
 ```
 
-Only one operation runs at a time: keys that start operations do nothing while `m.busy != ""`. Watch mode
-verifications are silent: they don't set `busy`, they set `watchRunning`, and a tick is skipped while either is set.
+Only one operation runs at a time: keys that start operations do nothing while `m.busy != ""`.
 
-Pressing `s` on the active challenge asks for a second `s` and then resets it before running the setup again.
-Running the setup over the user's work would silently undo their fixes. `kc start` does the same with `--give-up`.
+Pressing `s` on the active challenge only says it's already in progress: running the setup over the user's work
+would silently undo their fixes. `s` on another challenge asks for a second `s`, then gives up on the active one
+(resets it) and starts the new one; `kc start --give-up` does the same. `r` on the active challenge starts it over
+(`startOver`: reset, then setup again, it stays active); on any other one it only deletes what it left (`reset`).
+`kc reset` follows the same rule.
 
 The returned closure captures `m` but only reads `m.r` (the runner), which is safe to use from another goroutine.
 **Don't touch other model fields inside commands**; return them in the message instead.
@@ -203,6 +201,16 @@ filters, search, cluster env):
 3. Search (`matchesQuery`): every word typed must appear in id/title/category/resource/type/`lvN`/tags.
 4. A header row is inserted whenever the category changes, with done/total counters.
 5. The cursor goes back to the same challenge ID if it's still visible.
+6. `showTasks` puts the task rows of the selected challenge under it (`row.task`, drawn as a `├`/`╰` branch
+   with done, current or locked icons) and removes the previous ones. Every cursor change goes through
+   `selectRow`, and `clampScroll` keeps the task rows in view. `model.selectable` decides where the cursor stops:
+   on a challenge in progress, its current and locked tasks can be selected and the detail pane shows that task
+   (`Challenge.TaskMarkdown`: description and subtasks, or only the title while locked); done tasks, and every
+   task of a challenge not in progress, are dimmed and skipped. Actions keys still act on the challenge. A
+   challenge with tasks also shows "done/total" tasks next to its level.
+
+The detail pane's first line (`titleLine`: title, id, task progress; in the shell also the namespace and the
+status) is drawn outside the viewport, so it stays on top while the description scrolls.
 
 `move()` skips header rows; `clampScroll()` keeps the cursor visible and shows the category header when scrolling up
 to the first item. When the list starts in the middle of a category, `viewList` pins that category's header on the
@@ -216,7 +224,7 @@ clears it. The docs window uses the same helper.
 
 Row icons (Nerd Font glyphs from `theme/icons.go`): `IconPass` done, `IconStarted` in progress (only the active challenge), `IconAttempted` started before
 and given up, `IconNew` new,
-`IconLocked` locked (prereqs), `IconMissing` unavailable on this cluster, the spinner while busy, `IconWatching` watching.
+`IconLocked` locked (prereqs), `IconMissing` unavailable on this cluster, the spinner while busy.
 
 ## Layout and rendering
 
