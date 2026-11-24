@@ -18,5 +18,7 @@ const (
 	IconStreak    = "\uf06d"     // nf-fa-fire: daily streak
 	IconTip       = "\uf0eb"     // nf-fa-lightbulb_o: advice after a failure
 	IconItem      = "\uf105"     // nf-fa-angle_right: bullets and log lines
+	IconChecked   = "\uf046"     // nf-fa-check_square_o: a checked option (filters window)
+	IconUnchecked = "\uf096"     // nf-fa-square_o: an unchecked option
 	IconLogo      = "\U000f10fe" // nf-md-kubernetes
 )

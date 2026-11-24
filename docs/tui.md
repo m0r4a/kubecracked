@@ -45,8 +45,8 @@ type model struct {
 
     filter       textinput.Model  // "/" search
     filtering    bool
-    status       statusFilter     // f: all / todo / in progress (the active one) / attempted / done
-    ignoreConfig bool             // F: ignore config filters
+    picks        map[string]bool  // f: options checked in the filters window, "group:value"
+    ignoreConfig bool             // F (or the window's config option): ignore config filters
 
     detail, progress, help viewport.Model
     spin                   spinner.Model
@@ -191,8 +191,16 @@ step ("alternate scroll", like real terminals), so less and man scroll too. `x/v
 filters, search, cluster env):
 
 1. Config filters (`Filters.Visible`) unless `F` disabled them.
-2. Status filter (`f`, `matchesStatus`).
-3. Search (`matchesQuery`): every word typed must appear in id/title/category/resource/type/`lvN`.
+2. The filters window (`f`, `filters.go`, `matchesPicks`): options grouped by status, level band, type, tag and
+   category; space checks one and the list updates at once. Inside a group any checked option matches (none
+   checked means all), and every group must match. "todo" is any challenge not done, including the one in
+   progress. `filterColumns` lays the groups out in as many columns about 30 cells wide as fit, never splitting a
+   group: it tries every way to put the 6 groups in the columns and keeps the one with the shortest tallest
+   column. `j/k` walk the options column by column, `h/l` jump to the nearest option in the next column, and on
+   a short terminal the window scrolls with the cursor. The checked options are
+   saved in the progress DB (`store.Setting`, key `tui.filters`) on every change and loaded at start, and the
+   window reopens where its cursor was.
+3. Search (`matchesQuery`): every word typed must appear in id/title/category/resource/type/`lvN`/tags.
 4. A header row is inserted whenever the category changes, with done/total counters.
 5. The cursor goes back to the same challenge ID if it's still visible.
 

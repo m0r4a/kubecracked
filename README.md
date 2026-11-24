@@ -52,7 +52,7 @@ After starting a challenge, the **How to solve** box in the detail pane tells yo
 up to you), then verify (`v`). When there's a file to fill in (`answer.txt` or a starter file), `e` opens it.
 
 TUI keys: `s` start - `e` open the challenge's file (when it has one) - `t` shell in workspace (under the description; `alt+v` verify, `alt+q` back) - `v` verify - `w` watch - `h` hint - `S` solution -
-`r` reset - `c` cleanup check - `/` search - `f` status filter - `F` toggle config filters - `tab` views.
+`r` reset - `c` cleanup check - `/` search - `f` filters (space checks options) - `F` toggle config filters - `tab` views.
 
 ## Configure
 

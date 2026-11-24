@@ -435,3 +435,20 @@ func (s *Store) EndExam(id int64, passed []string, score, maxScore int) error {
 		now(), strings.Join(passed, " "), score, maxScore, id)
 	return err
 }
+
+// Setting returns a value kc keeps between runs (like the TUI's filters), or
+// "" when it was never set.
+func (s *Store) Setting(key string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM state WHERE key = ?`, "setting:"+key).Scan(&v)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return v, err
+}
+
+// SetSetting stores a value kc keeps between runs.
+func (s *Store) SetSetting(key, value string) error {
+	_, err := s.db.Exec(`INSERT INTO state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, "setting:"+key, value)
+	return err
+}

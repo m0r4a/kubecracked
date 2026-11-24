@@ -285,8 +285,8 @@ func (m *model) viewTabs() string {
 	extra := ""
 	if m.tab == tabChallenges {
 		var tags []string
-		if m.status != showAll {
-			tags = append(tags, "status: "+statusNames[m.status])
+		if picks := m.describePicks(); picks != "" {
+			tags = append(tags, picks)
 		}
 		f := m.cfg.Filters
 		if f.Active() && !m.ignoreConfig {
@@ -484,7 +484,7 @@ func (m *model) viewKeys() string {
 		if ch := m.selected(); ch != nil && runner.HasMainFile(ch) {
 			keys = append(keys, kb{"e", filepath.Base(m.r.MainFile(ch))})
 		}
-		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"d", "docs"}, {"n", "nodes"}, {"a", "random"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f/F", "filter"}, {"tab", "view"}, {"q", "quit"}}...)
+		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"d", "docs"}, {"n", "nodes"}, {"a", "random"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f", "filters"}, {"tab", "view"}, {"q", "quit"}}...)
 	default:
 		keys = []kb{{"↑↓", "scroll"}, {"tab", "view"}, {"q", "quit"}}
 	}

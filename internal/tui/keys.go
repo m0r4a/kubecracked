@@ -98,9 +98,7 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.setWatching("")
 		}
 	case "f":
-		m.status = (m.status + 1) % statusFilter(len(statusNames))
-		m.rebuild()
-		m.setMsg(msgInfo, "showing %s", statusNames[m.status])
+		m.openFilters()
 	case "F":
 		m.ignoreConfig = !m.ignoreConfig
 		m.rebuild()

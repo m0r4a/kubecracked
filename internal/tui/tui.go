@@ -33,18 +33,6 @@ const (
 
 var tabNames = []string{"Challenges", "Progress", "Help"}
 
-type statusFilter int
-
-const (
-	showAll statusFilter = iota
-	showTodo
-	showStarted
-	showAttempted
-	showDone
-)
-
-var statusNames = []string{"all", "todo", "in progress", "attempted", "done"}
-
 type row struct {
 	header string // category title when this is a header row
 	done   int
@@ -81,7 +69,7 @@ type model struct {
 
 	filter       textinput.Model
 	filtering    bool
-	status       statusFilter
+	picks        map[string]bool // options checked in the filters window, "group:value"
 	ignoreConfig bool
 
 	detail   viewport.Model
@@ -110,8 +98,11 @@ type model struct {
 
 	mdCache map[string]string
 
-	docs  *docsPanel  // docs window (d), nil when closed
-	nodes *nodesPanel // nodes window (n), nil when closed
+	docs    *docsPanel   // docs window (d), nil when closed
+	nodes   *nodesPanel  // nodes window (n), nil when closed
+	filters *filterPanel // filters window (f), nil when closed
+	// filterCursor is where the filters window was left, to reopen it there.
+	filterCursor int
 
 	term      *term // embedded shell (t), kept alive while hidden
 	termShown bool
@@ -176,7 +167,9 @@ func newModel(r *runner.Runner, cfg config.Config) *model {
 		solution: map[string]bool{},
 		logs:     map[string][]string{},
 		mdCache:  map[string]string{},
+		picks:    map[string]bool{},
 	}
+	m.loadFilters()
 	m.reload()
 	return m
 }
@@ -248,7 +241,7 @@ func (m *model) rebuild() {
 	headerIdx := -1
 	for _, ch := range m.r.Catalog.Challenges {
 		p := m.prog[ch.ID]
-		if !f.Visible(ch, p.Done(), m.missing(ch)) || !m.matchesStatus(ch, p) || !matchesQuery(ch, q) {
+		if !f.Visible(ch, p.Done(), m.missing(ch)) || !m.matchesPicks(ch, p) || !matchesQuery(ch, q) {
 			continue
 		}
 		title := m.r.Catalog.CategoryTitle(ch.Category)
@@ -276,21 +269,6 @@ func (m *model) rebuild() {
 	// Keep the scroll position unless the selection changed, so a verify
 	// report stays in view.
 	m.refreshDetail(newID != prevID)
-}
-
-// matchesStatus applies the status filter (f).
-func (m *model) matchesStatus(ch *challenge.Challenge, p store.Progress) bool {
-	switch m.status {
-	case showTodo:
-		return !p.Done()
-	case showStarted:
-		return ch.ID == m.active
-	case showAttempted:
-		return p.Started() && !p.Done() && ch.ID != m.active
-	case showDone:
-		return p.Done()
-	}
-	return true
 }
 
 // matchesQuery reports whether every word of the search query q appears in
@@ -578,6 +556,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.nodes != nil {
 			return m.nodesKey(msg)
+		}
+		if m.filters != nil {
+			return m.filtersKey(msg)
 		}
 		if m.termOpen() && !m.filtering {
 			return m.termKey(msg)

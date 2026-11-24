@@ -50,6 +50,8 @@ CREATE TABLE state (                   -- small key/value store
 -- verify and by `kc forget`. Only one at a time: starting another one asks to give up
 -- on it (TUI: press s twice; CLI: `kc start <id> --give-up`), which resets it.
 -- key 'daily:YYYY-MM-DD': the challenge `kc daily` picked that day, so it stays the same all day.
+-- key 'setting:<name>': values kept between runs (store.Setting), e.g. 'setting:tui.filters', the options
+-- checked in the TUI filters window ("status:todo tag:cka config:off").
 
 CREATE TABLE exams (                   -- migration 1: kc exam
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
