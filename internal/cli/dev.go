@@ -104,7 +104,7 @@ func devCmd(app **App) *cobra.Command {
 					start := time.Now()
 					rep, err := r.SelfTest(cctx, ch, keep, negative, log)
 					if err == nil {
-						err = checkExplains(cctx, ch)
+						err = checkExplains(cctx, k.Settings, ch)
 					}
 					mu.Lock()
 					defer mu.Unlock()
@@ -151,12 +151,12 @@ func devCmd(app **App) *cobra.Command {
 
 // checkExplains runs the kubectl explain path of every doc, so a typo or a
 // field the cluster doesn't have fails the test.
-func checkExplains(ctx context.Context, ch *challenge.Challenge) error {
+func checkExplains(ctx context.Context, ks kube.Settings, ch *challenge.Challenge) error {
 	for _, d := range ch.Docs {
 		if d.Explain == "" {
 			continue
 		}
-		if res := kube.Kubectl(ctx, "", "explain", d.Explain); res.ExitCode != 0 {
+		if res := ks.Kubectl(ctx, "", "explain", d.Explain); res.ExitCode != 0 {
 			return fmt.Errorf("doc %q: kubectl explain %s: %s", d.Title, d.Explain, res.Output())
 		}
 	}

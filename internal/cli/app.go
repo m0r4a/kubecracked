@@ -28,8 +28,10 @@ type App struct {
 	Catalog  *challenge.Catalog
 	Store    *store.Store
 	WSRoot   string
-	kube     *kube.Client
-	runner   *runner.Runner
+	// Kube says which kubeconfig and context kc, kubectl, helm and scripts use.
+	KubeSettings kube.Settings
+	kube         *kube.Client
+	runner       *runner.Runner
 }
 
 type options struct {
@@ -60,23 +62,22 @@ func newApp(o options) (*App, error) {
 	// --kubeconfig / --context on the command line always mean "use this
 	// existing cluster", whatever the config says.
 	kindName := ""
+	var ks kube.Settings
 	if cfg.KindMode() && o.kubeconfig == "" && o.context == "" {
 		kindName = first(cfg.Cluster.Name, cluster.DefaultName)
-		kube.Kubeconfig = cluster.KubeconfigPath(kindName)
-		kube.Context = cluster.Context(kindName)
+		ks = kube.Settings{Kubeconfig: cluster.KubeconfigPath(kindName), Context: cluster.Context(kindName)}
 	} else if o.kubeconfig != "" {
 		// The config's context belongs to the config's kubeconfig, not to
 		// the file given on the command line.
-		kube.Kubeconfig, kube.Context = o.kubeconfig, o.context
+		ks = kube.Settings{Kubeconfig: o.kubeconfig, Context: o.context}
 	} else {
-		kube.Kubeconfig = cfg.Kubeconfig
-		kube.Context = first(o.context, cfg.Context)
+		ks = kube.Settings{Kubeconfig: cfg.Kubeconfig, Context: first(o.context, cfg.Context)}
 	}
 	// Scripts and the TUI shell run in the workspace, where a relative path
 	// (--kubeconfig ./x) would point somewhere else.
-	if kube.Kubeconfig != "" {
-		if abs, err := filepath.Abs(kube.Kubeconfig); err == nil {
-			kube.Kubeconfig = abs
+	if ks.Kubeconfig != "" {
+		if abs, err := filepath.Abs(ks.Kubeconfig); err == nil {
+			ks.Kubeconfig = abs
 		}
 	}
 
@@ -93,7 +94,7 @@ func newApp(o options) (*App, error) {
 		return nil, err
 	}
 	ws := first(o.wsRoot, os.Getenv("KC_WORKSPACE"), cfg.Workspace, runner.DefaultWorkspaceRoot())
-	return &App{Config: cfg, KindName: kindName, Catalog: cat, Store: st, WSRoot: ws}, nil
+	return &App{Config: cfg, KindName: kindName, Catalog: cat, Store: st, WSRoot: ws, KubeSettings: ks}, nil
 }
 
 // ErrNoCluster means kc is in kind mode but the managed cluster doesn't exist.
@@ -107,7 +108,7 @@ func (a *App) Kube() (*kube.Client, error) {
 				return nil, err
 			}
 		}
-		k, err := kube.New()
+		k, err := kube.New(a.KubeSettings)
 		if err != nil {
 			return nil, err
 		}
@@ -126,7 +127,7 @@ func (a *App) checkKind() error {
 	if err != nil {
 		return err
 	}
-	if _, statErr := os.Stat(kube.Kubeconfig); !ok || statErr != nil {
+	if _, statErr := os.Stat(a.KubeSettings.Kubeconfig); !ok || statErr != nil {
 		return fmt.Errorf("%w: %s", ErrNoCluster, hint)
 	}
 	return nil

@@ -81,7 +81,7 @@ func (m *model) docsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.setMsg(msgInfo, "running kubectl explain %s", doc.Explain)
-		return m, runExplain(doc.Explain)
+		return m, runExplain(m.r.Kube.Settings, doc.Explain)
 	case "J", "pgdown", "ctrl+d":
 		d.explain.HalfPageDown()
 	case "K", "pgup", "ctrl+u":
@@ -92,11 +92,11 @@ func (m *model) docsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // runExplain runs kubectl explain in the background. It talks to kc's
 // cluster, so the output matches its Kubernetes version.
-func runExplain(path string) tea.Cmd {
+func runExplain(ks kube.Settings, path string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return explainMsg{path: path, out: kube.Kubectl(ctx, "", "explain", path).Output()}
+		return explainMsg{path: path, out: ks.Kubectl(ctx, "", "explain", path).Output()}
 	}
 }
 

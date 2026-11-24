@@ -69,7 +69,7 @@ func (r *Runner) Start(ctx context.Context, ch *challenge.Challenge, log Log) er
 	if ns != "" && ch.Setup.ShouldCreateNamespace() {
 		log("creating namespace %s", ns)
 		manifest := fmt.Sprintf("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n  labels:\n    %s: %s\n", ns, ChallengeLabel, ch.ID)
-		if res := kube.Kubectl(ctx, manifest, "apply", "-f", "-"); res.ExitCode != 0 {
+		if res := r.Kube.Settings.Kubectl(ctx, manifest, "apply", "-f", "-"); res.ExitCode != 0 {
 			return fmt.Errorf("creating namespace: %s", res.Output())
 		}
 	}
@@ -86,9 +86,9 @@ func (r *Runner) Start(ctx context.Context, ch *challenge.Challenge, log Log) er
 		log("waiting for %s", w)
 		var res kube.Result
 		if strings.HasPrefix(w, "pod/") || strings.HasPrefix(w, "pods/") {
-			res = kube.Kubectl(ctx, "", "wait", "-n", ns, "--for=condition=Ready", w, "--timeout=180s")
+			res = r.Kube.Settings.Kubectl(ctx, "", "wait", "-n", ns, "--for=condition=Ready", w, "--timeout=180s")
 		} else {
-			res = kube.Kubectl(ctx, "", "rollout", "status", "-n", ns, w, "--timeout=180s")
+			res = r.Kube.Settings.Kubectl(ctx, "", "rollout", "status", "-n", ns, w, "--timeout=180s")
 		}
 		if res.ExitCode != 0 {
 			return fmt.Errorf("waiting for %s: %s", w, res.Output())
@@ -96,7 +96,7 @@ func (r *Runner) Start(ctx context.Context, ch *challenge.Challenge, log Log) er
 	}
 	if s := strings.TrimSpace(ch.Setup.Script); s != "" {
 		log("running setup script")
-		if res := kube.Bash(ctx, s, r.Env(ch), r.Workspace(ch)); res.ExitCode != 0 {
+		if res := r.Kube.Settings.Bash(ctx, s, r.Env(ch), r.Workspace(ch)); res.ExitCode != 0 {
 			return fmt.Errorf("setup script: %s", res.Output())
 		}
 	}
@@ -111,7 +111,7 @@ func (r *Runner) apply(ctx context.Context, ns, manifests string) error {
 	if ns != "" {
 		args = append(args, "-n", ns)
 	}
-	if res := kube.Kubectl(ctx, manifests, args...); res.ExitCode != 0 {
+	if res := r.Kube.Settings.Kubectl(ctx, manifests, args...); res.ExitCode != 0 {
 		return errors.New(res.Output())
 	}
 	return nil
@@ -302,7 +302,7 @@ func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspa
 	var errs []error
 	if s := strings.TrimSpace(ch.Cleanup.Script); s != "" {
 		log("running cleanup script")
-		if res := kube.Bash(ctx, s, r.Env(ch), ""); res.ExitCode != 0 {
+		if res := r.Kube.Settings.Bash(ctx, s, r.Env(ch), ""); res.ExitCode != 0 {
 			errs = append(errs, fmt.Errorf("cleanup script: %s", res.Output()))
 		}
 	}
@@ -312,7 +312,7 @@ func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspa
 			ns = ch.NS()
 		}
 		log("helm uninstall %s -n %s", h.Release, ns)
-		kube.Helm(ctx, "uninstall", h.Release, "-n", ns, "--ignore-not-found", "--wait")
+		r.Kube.Settings.Helm(ctx, "uninstall", h.Release, "-n", ns, "--ignore-not-found", "--wait")
 	}
 	// Cluster-scoped objects may be held by finalizers until the namespaced
 	// objects using them are gone (a PV bound to a PVC), so request their
@@ -326,7 +326,7 @@ func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspa
 	for _, o := range ch.Cleanup.Resources {
 		log("deleting %s/%s", o.Resource, o.Name)
 		args := append([]string{"delete", o.Resource, o.Name, "--ignore-not-found", "--wait=false"}, nsArgs(o)...)
-		if res := kube.Kubectl(ctx, "", args...); res.ExitCode != 0 {
+		if res := r.Kube.Settings.Kubectl(ctx, "", args...); res.ExitCode != 0 {
 			errs = append(errs, errors.New(res.Output()))
 		}
 	}
@@ -337,13 +337,13 @@ func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspa
 	}
 	for _, ns := range nss {
 		log("deleting namespace %s", ns)
-		if res := kube.Kubectl(ctx, "", "delete", "namespace", ns, "--ignore-not-found", "--wait=true", "--timeout=120s"); res.ExitCode != 0 {
+		if res := r.Kube.Settings.Kubectl(ctx, "", "delete", "namespace", ns, "--ignore-not-found", "--wait=true", "--timeout=120s"); res.ExitCode != 0 {
 			errs = append(errs, errors.New(res.Output()))
 		}
 	}
 	for _, o := range ch.Cleanup.Resources {
 		args := append([]string{"wait", "--for=delete", o.Resource + "/" + o.Name, "--timeout=60s"}, nsArgs(o)...)
-		if res := kube.Kubectl(ctx, "", args...); res.ExitCode != 0 && !strings.Contains(res.Stderr, "not found") {
+		if res := r.Kube.Settings.Kubectl(ctx, "", args...); res.ExitCode != 0 && !strings.Contains(res.Stderr, "not found") {
 			errs = append(errs, errors.New(res.Output()))
 		}
 	}
@@ -367,7 +367,7 @@ func (r *Runner) ApplySolution(ctx context.Context, ch *challenge.Challenge) err
 		}
 	}
 	if s := strings.TrimSpace(ch.Solution.Script); s != "" {
-		if res := kube.Bash(ctx, s, r.Env(ch), r.Workspace(ch)); res.ExitCode != 0 {
+		if res := r.Kube.Settings.Bash(ctx, s, r.Env(ch), r.Workspace(ch)); res.ExitCode != 0 {
 			return fmt.Errorf("solution script: %s", res.Output())
 		}
 	}

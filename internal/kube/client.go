@@ -28,6 +28,9 @@ import (
 
 // Client talks to the cluster kc is configured for.
 type Client struct {
+	// Settings are what kc was told to use; Context below is the context
+	// it resolved to.
+	Settings  Settings
 	Config    *rest.Config
 	Context   string
 	Server    string
@@ -45,28 +48,30 @@ type Client struct {
 	lastInvalidate time.Time
 }
 
-// Kubeconfig and Context, when set, are also exported as KUBECONFIG and
-// passed to kubectl/helm so every tool talks to the same cluster.
-var (
+// Settings say which kubeconfig and context kc talks to. Empty fields mean
+// kubectl's defaults ($KUBECONFIG or ~/.kube/config, and its current-context).
+// When set, they are also passed to kubectl, helm and scripts, so every tool
+// talks to the same cluster.
+type Settings struct {
 	Kubeconfig string
 	Context    string
-)
+}
 
 // New builds a client from the default kubeconfig loading rules (the same
-// cluster kubectl talks to), honouring Kubeconfig/Context overrides.
-func New() (*Client, error) {
+// cluster kubectl talks to), honouring the overrides in s.
+func New(s Settings) (*Client, error) {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
-	if Kubeconfig != "" {
-		rules.ExplicitPath = Kubeconfig
+	if s.Kubeconfig != "" {
+		rules.ExplicitPath = s.Kubeconfig
 	}
-	cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{CurrentContext: Context})
+	cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{CurrentContext: s.Context})
 	raw, err := cc.RawConfig()
 	if err != nil {
 		return nil, fmt.Errorf("loading kubeconfig: %w", err)
 	}
 	current := raw.CurrentContext
-	if Context != "" {
-		current = Context
+	if s.Context != "" {
+		current = s.Context
 	}
 	if err := checkContext(raw.Contexts, current, rules); err != nil {
 		return nil, err
@@ -90,6 +95,7 @@ func New() (*Client, error) {
 	disc := memory.NewMemCacheClient(typed.Discovery())
 	mapper := restmapper.NewDeferredDiscoveryRESTMapper(disc)
 	return &Client{
+		Settings:  s,
 		Config:    cfg,
 		Context:   current,
 		Server:    cfg.Host,

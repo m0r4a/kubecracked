@@ -24,8 +24,8 @@ type shellKube struct {
 }
 
 // currentShellKube resolves the kubeconfig and context kc itself uses.
-func currentShellKube(resolvedContext, namespace string) shellKube {
-	sk := shellKube{kubeconfig: kube.Kubeconfig, context: kube.Context, namespace: namespace}
+func currentShellKube(ks kube.Settings, resolvedContext, namespace string) shellKube {
+	sk := shellKube{kubeconfig: ks.Kubeconfig, context: ks.Context, namespace: namespace}
 	if sk.kubeconfig == "" {
 		sk.kubeconfig = os.Getenv("KUBECONFIG")
 	}

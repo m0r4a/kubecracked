@@ -354,7 +354,7 @@ func (e *Engine) checkExec(ctx context.Context, ch *challenge.Challenge, ck chal
 	}
 	args = append(args, "--")
 	args = append(args, ck.Command...)
-	r := kube.Kubectl(ctx, "", args...)
+	r := e.K.Settings.Kubectl(ctx, "", args...)
 	if ck.Fail {
 		// A "must fail" check only means something if the command ran. If
 		// kubectl itself failed (missing binary, wrong container, API error),
@@ -407,7 +407,7 @@ func (e *Engine) checkHelm(ctx context.Context, ch *challenge.Challenge, ck chal
 	default:
 		return "unknown helm query " + ck.Query
 	}
-	r := kube.Helm(ctx, append(args, "-n", ns, "-o", "json")...)
+	r := e.K.Settings.Helm(ctx, append(args, "-n", ns, "-o", "json")...)
 	notFound := r.ExitCode != 0 && strings.Contains(strings.ToLower(r.Stderr), "not found")
 	if ck.Absent {
 		if notFound {
@@ -438,7 +438,7 @@ func (e *Engine) checkHelm(ctx context.Context, ch *challenge.Challenge, ck chal
 }
 
 func (e *Engine) checkScript(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
-	r := kube.Bash(ctx, ck.Run, ch.Env(e.Workspace(ch)), e.Workspace(ch))
+	r := e.K.Settings.Bash(ctx, ck.Run, ch.Env(e.Workspace(ch)), e.Workspace(ch))
 	if r.ExitCode != 0 {
 		out := lastLine(r.Output())
 		if out == "" {

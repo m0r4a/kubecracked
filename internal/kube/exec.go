@@ -35,7 +35,7 @@ func Run(ctx context.Context, stdin string, env []string, dir string, name strin
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
-	cmd.Env = append(append(os.Environ(), ToolEnv()...), env...)
+	cmd.Env = append(os.Environ(), env...)
 	if dir != "" {
 		if _, err := os.Stat(dir); err == nil {
 			cmd.Dir = dir
@@ -52,34 +52,40 @@ func Run(ctx context.Context, stdin string, env []string, dir string, name strin
 	return res
 }
 
-// ToolEnv is the environment that points kubectl/helm (also inside scripts)
-// at the configured kubeconfig and context.
-func ToolEnv() []string {
+// Env is the environment that points kubectl/helm (also inside scripts) at
+// the configured kubeconfig and context.
+func (s Settings) Env() []string {
 	var env []string
-	if Kubeconfig != "" {
-		env = append(env, "KUBECONFIG="+Kubeconfig)
+	if s.Kubeconfig != "" {
+		env = append(env, "KUBECONFIG="+s.Kubeconfig)
 	}
-	if Context != "" {
-		env = append(env, "KC_CONTEXT="+Context)
+	if s.Context != "" {
+		env = append(env, "KC_CONTEXT="+s.Context)
 	}
 	return env
 }
 
-func ctxArgs(flag string, args []string) []string {
-	if Context == "" {
+func (s Settings) ctxArgs(flag string, args []string) []string {
+	if s.Context == "" {
 		return args
 	}
-	return append([]string{flag, Context}, args...)
+	return append([]string{flag, s.Context}, args...)
 }
 
-// Kubectl runs kubectl against the configured context, feeding stdin.
-func Kubectl(ctx context.Context, stdin string, args ...string) Result {
-	return Run(ctx, stdin, nil, "", "kubectl", ctxArgs("--context", args)...)
+// Kubectl runs kubectl against the configured cluster, feeding stdin.
+func (s Settings) Kubectl(ctx context.Context, stdin string, args ...string) Result {
+	return Run(ctx, stdin, s.Env(), "", "kubectl", s.ctxArgs("--context", args)...)
 }
 
-// Helm runs helm against the configured context.
-func Helm(ctx context.Context, args ...string) Result {
-	return Run(ctx, "", nil, "", "helm", ctxArgs("--kube-context", args)...)
+// Helm runs helm against the configured cluster.
+func (s Settings) Helm(ctx context.Context, args ...string) Result {
+	return Run(ctx, "", s.Env(), "", "helm", s.ctxArgs("--kube-context", args)...)
+}
+
+// Bash runs a script (see Bash) whose kubectl and helm talk to the
+// configured cluster. env is added to the environment.
+func (s Settings) Bash(ctx context.Context, script string, env []string, dir string) Result {
+	return Bash(ctx, script, append(s.Env(), env...), dir)
 }
 
 const bashPrelude = `set -euo pipefail
@@ -124,7 +130,8 @@ kc_node_pod() {
 }
 `
 
-// Bash runs a script with `set -euo pipefail` semantics. The script is an
+// Bash runs a script with `set -euo pipefail` semantics and the kc_node
+// helper. Its kubectl uses the environment as given: see Settings.Bash. The script is an
 // argument, not stdin: with "bash -s", any command in it that reads stdin
 // (docker exec -i, kubectl exec -i, read) would swallow the rest of the script.
 func Bash(ctx context.Context, script string, env []string, dir string) Result {

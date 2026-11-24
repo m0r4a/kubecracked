@@ -20,7 +20,6 @@ import (
 	"github.com/charmbracelet/x/xpty"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
-	"github.com/m0r4a/kubecracked/internal/kube"
 	"github.com/m0r4a/kubecracked/internal/store"
 	"github.com/m0r4a/kubecracked/internal/theme"
 )
@@ -322,8 +321,9 @@ func (m *model) openTerm(ch *challenge.Challenge) tea.Cmd {
 	}
 	w, h := m.termSize()
 	resolved := m.env.Context // what kc is connected to, when no context was configured
-	sk := currentShellKube(resolved, ch.NS())
-	t, err := startTerm(ch, m.r.Workspace(ch), append(kube.ToolEnv(), m.r.Env(ch)...), sk, w, h)
+	ks := m.r.Kube.Settings
+	sk := currentShellKube(ks, resolved, ch.NS())
+	t, err := startTerm(ch, m.r.Workspace(ch), append(ks.Env(), m.r.Env(ch)...), sk, w, h)
 	if err != nil {
 		m.setMsg(msgError, "terminal: %v", err)
 		return nil
