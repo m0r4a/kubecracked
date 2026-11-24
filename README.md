@@ -37,7 +37,7 @@ kc doctor          # what your cluster supports (cilium, helm, metrics, ingress,
 kc list --min 3 --max 6
 kc start pods-001  # creates kc-pods-001 and ~/kubecracked/workspace/pods-001
 kc verify pods-001 --watch
-kc hint pods-001
+kc hint pods-001 --yes  # each new hint costs points, without --yes it only says how many
 kc reset pods-001  # delete everything the challenge created
 kc cleaned pods-001  # did you clean up yourself? (bonus)
 kc stats

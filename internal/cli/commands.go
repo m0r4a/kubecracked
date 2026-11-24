@@ -252,6 +252,7 @@ func Execute() error {
 	verifyCmd.Flags().DurationVarP(&wait, "wait", "w", 0, "retry each check for up to this long")
 	verifyCmd.Flags().BoolVar(&watch, "watch", false, "re-verify every 5s until it passes")
 
+	var hintYes bool
 	hint := &cobra.Command{
 		Use:   "hint <id>",
 		Short: "Reveal the next hint (costs points)",
@@ -266,15 +267,26 @@ func Execute() error {
 				return nil
 			}
 			n := min(p.HintsUsed+1, len(ch.Hints))
+			var costErr error
+			if n > p.HintsUsed && !p.Done() && !hintYes {
+				// Show the hints already paid for, and what the next one costs.
+				next := p
+				next.HintsUsed = n
+				costErr = fmt.Errorf("hint %d lowers the points for this challenge to %d of %d; re-run with --yes",
+					n, runner.Points(ch, next), ch.Points())
+				n = p.HintsUsed
+			}
 			if err := app.Store.UseHint(ch.ID, n); err != nil {
 				return err
 			}
 			for i := range n {
 				lipgloss.Println(theme.Accent.Render(fmt.Sprintf("hint %d/%d ", i+1, len(ch.Hints))) + ch.Hints[i])
 			}
-			return nil
+			return costErr
 		}),
 	}
+
+	hint.Flags().BoolVarP(&hintYes, "yes", "y", false, "I know it costs points")
 
 	var yes bool
 	solution := &cobra.Command{
