@@ -4,6 +4,7 @@ package challenge
 import (
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -180,9 +181,6 @@ const (
 	CheckAnswer   = "answer"
 )
 
-// KnownChecks lists every valid check type.
-var KnownChecks = []string{CheckResource, CheckCanI, CheckExec, CheckHelm, CheckScript, CheckFile, CheckAnswer}
-
 // Check is a single verification step. Which fields apply depends on Type.
 type Check struct {
 	Name    string `json:"name"`
@@ -325,6 +323,13 @@ func (c *Challenge) Validate() []error {
 			add("doc %q: url must be https on %s", d.Title, strings.Join(docHosts, ", "))
 		}
 	}
+	// Starter files are written into the workspace: a path like ../.bashrc
+	// would escape it.
+	for name := range c.Files {
+		if !filepath.IsLocal(name) {
+			add("file %q must be a relative path inside the workspace", name)
+		}
+	}
 	if len(c.Checks) == 0 {
 		add("no checks")
 	}
@@ -335,40 +340,42 @@ func (c *Challenge) Validate() []error {
 		if ck.Name == "" {
 			add("check %d has no name", i)
 		}
-		if !slices.Contains(KnownChecks, ck.Kind()) {
-			add("check %q: unknown type %q", ck.Name, ck.Type)
-		}
-		switch ck.Kind() {
-		case CheckResource:
-			if ck.Resource == "" {
-				add("check %q: missing resource", ck.Name)
-			}
-		case CheckCanI:
-			if ck.As == "" || ck.Verb == "" || ck.Resource == "" || ck.Expect == nil {
-				add("check %q: can-i needs as, verb, resource, expect", ck.Name)
-			}
-		case CheckExec:
-			if (ck.Pod == "" && ck.Selector == "") || len(ck.Command) == 0 {
-				add("check %q: exec needs pod/selector and command", ck.Name)
-			}
-		case CheckHelm:
-			if ck.Release == "" {
-				add("check %q: missing release", ck.Name)
-			}
-		case CheckScript:
-			if ck.Run == "" {
-				add("check %q: missing run", ck.Name)
-			}
-		case CheckFile, CheckAnswer:
-			if ck.Path == "" {
-				add("check %q: missing path", ck.Name)
-			}
-		}
-		if ck.Timeout != "" {
-			if _, err := time.ParseDuration(ck.Timeout); err != nil {
-				add("check %q: bad timeout %q", ck.Name, ck.Timeout)
-			}
+		for _, p := range ck.problems() {
+			add("check %q: %s", ck.Name, p)
 		}
 	}
 	return errs
+}
+
+// problems lists what's wrong with a check of its type: an unknown type,
+// missing fields, a bad timeout.
+func (ck Check) problems() []string {
+	var out []string
+	missing := func(cond bool, msg string) {
+		if cond {
+			out = append(out, msg)
+		}
+	}
+	switch ck.Kind() {
+	case CheckResource:
+		missing(ck.Resource == "", "missing resource")
+	case CheckCanI:
+		missing(ck.As == "" || ck.Verb == "" || ck.Resource == "" || ck.Expect == nil, "can-i needs as, verb, resource, expect")
+	case CheckExec:
+		missing((ck.Pod == "" && ck.Selector == "") || len(ck.Command) == 0, "exec needs pod/selector and command")
+	case CheckHelm:
+		missing(ck.Release == "", "missing release")
+	case CheckScript:
+		missing(ck.Run == "", "missing run")
+	case CheckFile, CheckAnswer:
+		missing(ck.Path == "", "missing path")
+	default:
+		out = append(out, fmt.Sprintf("unknown type %q", ck.Type))
+	}
+	if ck.Timeout != "" {
+		if _, err := time.ParseDuration(ck.Timeout); err != nil {
+			out = append(out, fmt.Sprintf("bad timeout %q", ck.Timeout))
+		}
+	}
+	return out
 }

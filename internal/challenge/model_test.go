@@ -41,3 +41,40 @@ func TestValidateDocs(t *testing.T) {
 		t.Errorf("Validate() doc errors = %q; want 3 (http, elsewhere, no url)", docErrs)
 	}
 }
+
+func TestValidateFiles(t *testing.T) {
+	ch := &Challenge{Files: map[string]string{
+		"solution.yaml":     "",
+		"chart/values.yaml": "",
+		"../.bashrc":        "",
+		"/etc/passwd":       "",
+	}}
+	var fileErrs []string
+	for _, err := range ch.Validate() {
+		if strings.Contains(err.Error(), "file ") {
+			fileErrs = append(fileErrs, err.Error())
+		}
+	}
+	if len(fileErrs) != 2 {
+		t.Errorf("Validate() file errors = %q; want 2 (../.bashrc, /etc/passwd)", fileErrs)
+	}
+}
+
+func TestCheckProblems(t *testing.T) {
+	cases := []struct {
+		ck   Check
+		want int
+	}{
+		{Check{Resource: "pods"}, 0},
+		{Check{}, 1}, // resource is the default type
+		{Check{Type: CheckScript, Run: "true", Timeout: "30s"}, 0},
+		{Check{Type: CheckScript, Timeout: "soon"}, 2},
+		{Check{Type: CheckCanI, As: "x", Verb: "get"}, 1},
+		{Check{Type: "magic"}, 1},
+	}
+	for _, c := range cases {
+		if got := c.ck.problems(); len(got) != c.want {
+			t.Errorf("%+v: problems() = %q; want %d", c.ck, got, c.want)
+		}
+	}
+}
