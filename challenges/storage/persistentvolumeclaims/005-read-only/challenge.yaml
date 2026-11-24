@@ -1,0 +1,93 @@
+id: pvc-005
+title: Look, don't touch
+category: storage
+resource: persistentvolumeclaims
+resources: [pods]
+type: build
+difficulty: 2
+requires: [default-storage]
+prereqs: [pvc-001]
+description: |
+  PVC `reports` in `kc-pvc-005` holds finished reports, written by Pod `writer`. The auditors need to read them,
+  and nothing they run may change them.
+
+  Create Pod **`viewer`** (image `busybox:1.37`, command `sleep 86400`) with `reports` mounted at **`/reports`**
+  **read-only**: reading works, any write fails.
+hints:
+  - "Read-only can be set where the volume is mounted, or on the claim reference itself."
+  - "`volumeMounts: [{name: reports, mountPath: /reports, readOnly: true}]`."
+docs:
+  - title: Volumes
+    url: https://kubernetes.io/docs/concepts/storage/volumes/
+    summary: How Pods mount volumes, read-only mounts included
+    explain: pods.spec.containers.volumeMounts.readOnly
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: reports
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: writer
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sh, -c, "echo 'Q3: all good' > /reports/q3.txt && sleep 86400"]
+          volumeMounts:
+            - name: reports
+              mountPath: /reports
+      volumes:
+        - name: reports
+          persistentVolumeClaim:
+            claimName: reports
+  waitFor: [pod/writer]
+solution:
+  notes: |
+    `readOnly: true` on the volumeMount makes the kernel mount it read-only inside that container: reads work,
+    writes fail with "Read-only file system", whatever user the process runs as. Other Pods can still write to the
+    same claim.
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: viewer
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - name: reports
+              mountPath: /reports
+              readOnly: true
+      volumes:
+        - name: reports
+          persistentVolumeClaim:
+            claimName: reports
+checks:
+  - name: viewer reads the reports
+    type: exec
+    pod: viewer
+    timeout: 90s
+    command: [cat, /reports/q3.txt]
+    output:
+      equals: "Q3: all good"
+  - name: viewer can't write to /reports
+    type: exec
+    pod: viewer
+    fail: true
+    command: [sh, -c, "echo x > /reports/new.txt"]
+  - name: viewer can't delete reports
+    type: exec
+    pod: viewer
+    fail: true
+    command: [rm, /reports/q3.txt]

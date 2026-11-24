@@ -1,0 +1,115 @@
+id: sts-006
+title: Start them all at once
+category: workloads
+resource: statefulsets
+type: fix
+difficulty: 5
+prereqs: [sts-001]
+description: |
+  StatefulSet `workers` in `kc-sts-006` runs 2 replicas behind headless Service `workers`. Each replica takes
+  about 15 seconds to become ready, and the workers don't depend on each other. Scaling it up during a traffic
+  spike takes ages, because the replicas are started **one by one**, each waiting for the previous one.
+
+  Change `workers` so new replicas are created and deleted **all at once**, then scale it to **4 ready
+  replicas**. Keep the name, the Service and the Pods' template.
+hints:
+  - "`kubectl explain statefulset.spec.podManagementPolicy`."
+  - "That field can't be changed on an existing StatefulSet. You can delete just the StatefulSet object and keep its Pods running (`--cascade=orphan`), then create it again: the new one adopts them."
+docs:
+  - title: Pod management policies
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#pod-management-policies
+    summary: OrderedReady vs Parallel, and what they change
+    explain: statefulsets.spec.podManagementPolicy
+  - title: Deleting a StatefulSet
+    url: https://kubernetes.io/docs/tasks/run-application/delete-stateful-set/
+    summary: Delete the StatefulSet object without deleting its Pods
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: workers
+    spec:
+      clusterIP: None
+      selector: {app: workers}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: workers
+    spec:
+      serviceName: workers
+      replicas: 2
+      selector:
+        matchLabels: {app: workers}
+      template:
+        metadata:
+          labels: {app: workers}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              readinessProbe:
+                httpGet: {path: /, port: 80}
+                initialDelaySeconds: 15
+                periodSeconds: 2
+  waitFor: [statefulset/workers]
+solution:
+  notes: |
+    `podManagementPolicy: Parallel` creates and deletes Pods without waiting for each other (rolling updates still
+    go one at a time). The field is immutable: `kubectl delete statefulset workers --cascade=orphan` removes the
+    object but leaves its Pods, and the new StatefulSet with the same selector adopts them, so nothing restarts.
+  script: |
+    kubectl delete statefulset workers -n "$KC_NS" --cascade=orphan
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: workers
+    spec:
+      serviceName: workers
+      replicas: 4
+      podManagementPolicy: Parallel
+      selector:
+        matchLabels: {app: workers}
+      template:
+        metadata:
+          labels: {app: workers}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              readinessProbe:
+                httpGet: {path: /, port: 80}
+                initialDelaySeconds: 15
+                periodSeconds: 2
+    YAML
+    kubectl rollout status statefulset workers -n "$KC_NS" --timeout=120s
+checks:
+  - name: workers manages its Pods in parallel
+    resource: statefulsets
+    objName: workers
+    assert:
+      - path: .spec.podManagementPolicy
+        equals: Parallel
+  - name: workers has 4 ready replicas
+    resource: statefulsets
+    objName: workers
+    timeout: 120s
+    assert:
+      - path: .status.readyReplicas
+        equals: 4
+  - name: the original Pods were kept
+    type: script
+    run: |
+      for p in workers-0 workers-1; do
+        owner=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.metadata.ownerReferences[0].name}' 2>/dev/null)
+        [ "$owner" = "workers" ] || { echo "$p isn't owned by StatefulSet workers"; exit 1; }
+      done
+      new=$(kubectl get pod workers-2 workers-3 -n "$KC_NS" -o jsonpath='{.items[*].metadata.creationTimestamp}')
+      old=$(kubectl get pod workers-0 -n "$KC_NS" -o jsonpath='{.metadata.creationTimestamp}')
+      for t in $new; do
+        [ "$(date -d "$t" +%s)" -gt "$(date -d "$old" +%s)" ] || { echo "workers-0 was recreated: keep the running Pods"; exit 1; }
+      done

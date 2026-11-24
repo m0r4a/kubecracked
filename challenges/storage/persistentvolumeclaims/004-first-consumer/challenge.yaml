@@ -1,0 +1,82 @@
+id: pvc-004
+title: Pending on purpose
+category: storage
+resource: persistentvolumeclaims
+resources: [storageclasses, pods]
+type: troubleshoot
+difficulty: 2
+requires: [default-storage]
+description: |
+  PVC `logs` in `kc-pvc-004` has been `Pending` for an hour. A colleague already deleted and recreated it twice
+  "to unstick it", with no luck.
+
+  Get `logs` **Bound**, without recreating it or touching any StorageClass, by running what it was created for:
+  Pod **`logger`** (image `busybox:1.37`, command `sleep 86400`) with `logs` mounted at **`/logs`**, writable.
+hints:
+  - "`kubectl describe pvc logs` explains why it's waiting. Is it an error?"
+  - "`kubectl get storageclass`: look at the VOLUMEBINDINGMODE column. With `WaitForFirstConsumer`, nothing is provisioned until a Pod uses the claim."
+docs:
+  - title: Volume binding mode
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode
+    summary: Immediate vs WaitForFirstConsumer, and why the second waits for a Pod
+    explain: storageclasses.volumeBindingMode
+  - title: Persistent Volumes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+    summary: The life of a claim, from Pending to Bound
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: logs
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Mi
+  script: |
+    kubectl get pvc logs -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.logs-uid"
+solution:
+  notes: |
+    The default StorageClass uses `volumeBindingMode: WaitForFirstConsumer`: the volume is only provisioned once a
+    Pod using the claim is scheduled, so it's created on a node where that Pod can run. `Pending` with the event
+    `waiting for first consumer to be created before binding` is normal, not an error.
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: logger
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - name: logs
+              mountPath: /logs
+      volumes:
+        - name: logs
+          persistentVolumeClaim:
+            claimName: logs
+checks:
+  - name: logs is Bound and is the original claim
+    type: script
+    timeout: 90s
+    run: |
+      phase=$(kubectl get pvc logs -n "$KC_NS" -o jsonpath='{.status.phase}' 2>/dev/null)
+      [ "$phase" = "Bound" ] || { echo "PVC logs is ${phase:-missing}"; exit 1; }
+      [ "$(kubectl get pvc logs -n "$KC_NS" -o jsonpath='{.metadata.uid}')" = "$(cat "$KC_WORKSPACE/.logs-uid")" ] \
+        || { echo "logs was recreated: the original claim would have bound too"; exit 1; }
+  - name: logger can write to /logs
+    type: exec
+    pod: logger
+    timeout: 90s
+    command: [sh, -c, "echo ok > /logs/check && cat /logs/check"]
+    output:
+      equals: ok
+  - name: /logs in logger is the logs claim
+    resource: pods
+    objName: logger
+    assert:
+      - path: .spec.volumes[*].persistentVolumeClaim.claimName
+        contains: logs

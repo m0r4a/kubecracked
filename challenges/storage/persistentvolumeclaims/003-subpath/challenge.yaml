@@ -1,0 +1,126 @@
+id: pvc-003
+title: One volume, two sites
+category: storage
+resource: persistentvolumeclaims
+resources: [pods]
+type: build
+difficulty: 3
+requires: [default-storage]
+prereqs: [pvc-001]
+description: |
+  PVC `shared` in `kc-pvc-003` holds the content of two small sites, each in its own top-level directory:
+  `blog/` and `wiki/` (Pod `inspector` has the whole volume at `/data`, have a look).
+
+  Run both sites from that **one** claim, each seeing **only its own directory** as nginx's document root:
+
+  - Pod **`blog`**: image `nginx:1.27-alpine`, `shared`'s `blog` directory mounted at `/usr/share/nginx/html`
+  - Pod **`wiki`**: same image, `shared`'s `wiki` directory mounted at `/usr/share/nginx/html`
+hints:
+  - "A volume mount can expose a single directory of the volume instead of its root."
+  - "`volumeMounts: [{name: content, mountPath: /usr/share/nginx/html, subPath: blog}]`, with a `persistentVolumeClaim` volume for `shared`."
+docs:
+  - title: Using subPath
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#using-subpath
+    summary: Mount one path of a volume, so several containers or Pods share it
+    explain: pods.spec.containers.volumeMounts.subPath
+  - title: Persistent Volumes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+    summary: Claims, access modes and how Pods use them
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: shared
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: inspector
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - mkdir -p /data/blog /data/wiki && echo blog > /data/blog/index.html && echo wiki > /data/wiki/index.html && sleep 86400
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: shared
+  waitFor: [pod/inspector]
+solution:
+  notes: |
+    `subPath` mounts one directory of the volume instead of its root, so several Pods (or containers) can share a
+    claim without seeing each other's files. A `ReadWriteOnce` claim can be used by many Pods as long as they run
+    on the same node; with a local volume, the scheduler puts them there by itself.
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: blog
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          volumeMounts:
+            - name: content
+              mountPath: /usr/share/nginx/html
+              subPath: blog
+      volumes:
+        - name: content
+          persistentVolumeClaim:
+            claimName: shared
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: wiki
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          volumeMounts:
+            - name: content
+              mountPath: /usr/share/nginx/html
+              subPath: wiki
+      volumes:
+        - name: content
+          persistentVolumeClaim:
+            claimName: shared
+checks:
+  - name: blog serves the blog directory
+    type: exec
+    pod: blog
+    timeout: 90s
+    command: [wget, -qO-, -T, "3", "http://127.0.0.1/"]
+    output:
+      equals: blog
+  - name: wiki serves the wiki directory
+    type: exec
+    pod: wiki
+    timeout: 90s
+    command: [wget, -qO-, -T, "3", "http://127.0.0.1/"]
+    output:
+      equals: wiki
+  - name: both use claim shared
+    type: script
+    run: |
+      for p in blog wiki; do
+        kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.spec.volumes[*].persistentVolumeClaim.claimName}' | grep -qw shared \
+          || { echo "$p doesn't use PVC shared"; exit 1; }
+      done
+  - name: blog can't see wiki's files
+    type: exec
+    pod: blog
+    fail: true
+    command: [ls, /usr/share/nginx/html/wiki]

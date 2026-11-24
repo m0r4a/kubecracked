@@ -1,0 +1,150 @@
+id: pv-003
+title: Get the data back from a Released volume
+category: storage
+resource: persistentvolumes
+resources: [persistentvolumeclaims, pods]
+type: troubleshoot
+difficulty: 5
+prereqs: [pv-001, pv-002]
+description: |
+  Someone deleted PVC `archive` in `kc-pv-003` by mistake. Luckily its PersistentVolume **`kc-pv-archive`** has
+  reclaim policy `Retain`, so the data is still there, but the volume is now `Released` and a new claim with the
+  same name won't bind to it.
+
+  Bring the data back into use:
+
+  - a PVC **`archive`** in `kc-pv-003`, **Bound to `kc-pv-archive`** (keep the PV and its data; don't create a
+    new volume)
+  - Pod **`reader`** (image `busybox:1.37`, command `sleep 86400`) with `archive` mounted at **`/data`**, where
+    `report.txt` still says `Q3 numbers`
+hints:
+  - "`kubectl get pv kc-pv-archive -o yaml`: what still links it to the old claim?"
+  - "A Released PV keeps its `spec.claimRef` (with the old claim's UID), so no new claim can bind. Remove it: `kubectl patch pv kc-pv-archive --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/claimRef\"}]'`."
+  - "The new PVC must match the PV: `storageClassName: kc-archive`, access mode, a size up to the PV's, and `volumeName: kc-pv-archive` to pick it."
+docs:
+  - title: Reclaiming
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming
+    summary: Retain, Delete and what happens to a volume when its claim goes away
+    explain: persistentvolumes.spec.claimRef
+  - title: Reserving a PersistentVolume
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reserving-a-persistentvolume
+    summary: Bind a claim to a specific volume with volumeName and claimRef
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl apply -f - <<YAML
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-pv-archive
+    spec:
+      capacity:
+        storage: 100Mi
+      accessModes: [ReadWriteOnce]
+      persistentVolumeReclaimPolicy: Retain
+      storageClassName: kc-archive
+      hostPath:
+        path: /tmp/kc-pv-archive
+        type: DirectoryOrCreate
+      nodeAffinity:
+        required:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - {key: kubernetes.io/hostname, operator: In, values: ["$node"]}
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: archive
+    spec:
+      storageClassName: kc-archive
+      volumeName: kc-pv-archive
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: archiver
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sh, -c, "echo 'Q3 numbers' > /data/report.txt"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: archive
+    YAML
+    kubectl wait pod/archiver -n "$KC_NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s
+    kubectl delete pod archiver -n "$KC_NS"
+    kubectl delete pvc archive -n "$KC_NS"
+    for _ in $(seq 1 30); do
+      [ "$(kubectl get pv kc-pv-archive -o jsonpath='{.status.phase}')" = "Released" ] && break
+      sleep 1
+    done
+solution:
+  notes: |
+    With `Retain`, deleting the claim leaves the volume and its data, in phase `Released`. Its `spec.claimRef`
+    still points at the deleted claim (by UID), so Kubernetes won't hand it to anyone else: an admin has to
+    decide. Removing `claimRef` makes it `Available`; a claim with `volumeName: kc-pv-archive` (and a matching
+    class, mode and size) then binds to it, data included.
+  script: |
+    kubectl patch pv kc-pv-archive --type=json -p '[{"op":"remove","path":"/spec/claimRef"}]'
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: archive
+    spec:
+      storageClassName: kc-archive
+      volumeName: kc-pv-archive
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reader
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: archive
+    YAML
+checks:
+  - name: archive is Bound to kc-pv-archive
+    resource: persistentvolumeclaims
+    objName: archive
+    timeout: 60s
+    assert:
+      - path: .status.phase
+        equals: Bound
+      - path: .spec.volumeName
+        equals: kc-pv-archive
+  - name: reader finds the old report
+    type: exec
+    pod: reader
+    timeout: 90s
+    command: [cat, /data/report.txt]
+    output:
+      equals: Q3 numbers
+cleanup:
+  resources:
+    - {resource: persistentvolumes, name: kc-pv-archive}

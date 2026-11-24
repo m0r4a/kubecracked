@@ -1,0 +1,72 @@
+id: ds-005
+title: The update that never rolled out
+category: workloads
+resource: daemonsets
+type: troubleshoot
+difficulty: 3
+prereqs: [ds-001]
+description: |
+  DaemonSet `agent` in `kc-ds-005` was updated to image `nginx:1.27-alpine` an hour ago. `kubectl get ds` shows
+  the new template, yet every agent Pod still runs `nginx:1.26-alpine`, and nothing is rolling.
+
+  Get **every** `agent` Pod running `nginx:1.27-alpine`, and make sure the **next** template change rolls out
+  by itself.
+hints:
+  - "`kubectl get ds agent -o yaml`: how is this DaemonSet told to update its Pods?"
+  - "With `updateStrategy: OnDelete`, Pods only get the new template when you delete them. Switch to `RollingUpdate` (the switch itself rolls out the pending change)."
+docs:
+  - title: Perform a rolling update on a DaemonSet
+    url: https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/
+    summary: OnDelete vs RollingUpdate and how to watch a DaemonSet rollout
+    explain: daemonsets.spec.updateStrategy
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: agent
+    spec:
+      selector:
+        matchLabels: {app: agent}
+      updateStrategy:
+        type: OnDelete
+      template:
+        metadata:
+          labels: {app: agent}
+        spec:
+          containers:
+            - name: agent
+              image: nginx:1.26-alpine
+  script: |
+    # rollout status doesn't work with OnDelete: wait for the Pods instead.
+    for _ in $(seq 1 60); do
+      want=$(kubectl get daemonset agent -n "$KC_NS" -o jsonpath='{.status.desiredNumberScheduled}')
+      ready=$(kubectl get daemonset agent -n "$KC_NS" -o jsonpath='{.status.numberReady}')
+      [ -n "$want" ] && [ "$want" != "0" ] && [ "$ready" = "$want" ] && break
+      sleep 2
+    done
+    kubectl set image daemonset/agent agent=nginx:1.27-alpine -n "$KC_NS"
+solution:
+  notes: |
+    `updateStrategy: OnDelete` means the controller only uses the new template for Pods it creates, so the update
+    waits until someone deletes the old Pods. `RollingUpdate` (the default) replaces them, `maxUnavailable` at a
+    time, whenever the template changes.
+  script: |
+    kubectl patch daemonset agent -n "$KC_NS" -p '{"spec":{"updateStrategy":{"type":"RollingUpdate"}}}'
+    kubectl rollout status daemonset agent -n "$KC_NS" --timeout=180s
+checks:
+  - name: agent rolls out by itself
+    resource: daemonsets
+    objName: agent
+    assert:
+      - path: .spec.updateStrategy.type
+        equals: RollingUpdate
+  - name: every agent Pod runs nginx:1.27-alpine and is ready
+    type: script
+    timeout: 180s
+    run: |
+      want=$(kubectl get daemonset agent -n "$KC_NS" -o jsonpath='{.status.desiredNumberScheduled}')
+      ready=$(kubectl get daemonset agent -n "$KC_NS" -o jsonpath='{.status.numberReady}')
+      [ "$ready" = "$want" ] || { echo "$ready of $want agent Pods are ready"; exit 1; }
+      old=$(kubectl get pods -n "$KC_NS" -l app=agent -o jsonpath='{range .items[*]}{.spec.containers[0].image}{"\n"}{end}' | grep -vc '^nginx:1.27-alpine$' || true)
+      [ "$old" = "0" ] || { echo "$old agent Pods still run another image"; exit 1; }

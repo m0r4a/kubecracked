@@ -1,0 +1,115 @@
+id: pv-004
+title: Volume node affinity conflict
+category: storage
+resource: persistentvolumes
+resources: [persistentvolumeclaims, deployments]
+type: troubleshoot
+difficulty: 4
+prereqs: [pv-001]
+description: |
+  Deployment `db` in `kc-pv-004` uses PVC `db-data`, bound to local PersistentVolume **`kc-pv-db`**. After a
+  "small scheduling tweak" its Pod is stuck in `Pending`.
+
+  Get `db` back to **1 available replica**, still using `db-data` on `kc-pv-db`. Don't change the PV or the PVC:
+  the data lives on one specific node's disk.
+hints:
+  - "`kubectl describe pod -l app=db`: the scheduler's message names two different reasons nodes were rejected."
+  - "A local volume can only be used on its node (`kubectl get pv kc-pv-db -o yaml`, `nodeAffinity`). Compare with what the Deployment's Pod template now requires."
+docs:
+  - title: Local volumes
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#local
+    summary: Volumes tied to one node through nodeAffinity, and how scheduling follows them
+    explain: persistentvolumes.spec.nodeAffinity
+  - title: Assigning Pods to nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: nodeSelector and affinity, and how they combine with a volume's own constraints
+setup:
+  script: |
+    data=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    other=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[1].metadata.name}')
+    kubectl apply -f - <<YAML
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-pv-db
+    spec:
+      capacity:
+        storage: 100Mi
+      accessModes: [ReadWriteOnce]
+      persistentVolumeReclaimPolicy: Retain
+      storageClassName: kc-local-db
+      hostPath:
+        path: /tmp/kc-pv-db
+        type: DirectoryOrCreate
+      nodeAffinity:
+        required:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - {key: kubernetes.io/hostname, operator: In, values: ["$data"]}
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: db-data
+    spec:
+      storageClassName: kc-local-db
+      volumeName: kc-pv-db
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: db
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          nodeSelector:
+            kubernetes.io/hostname: "$other"
+          containers:
+            - name: db
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: db-data
+    YAML
+solution:
+  notes: |
+    The PV can only be mounted on the node in its `nodeAffinity`, but the Deployment's new `nodeSelector` pins the
+    Pod to another node, so no node satisfies both: the scheduler reports `volume node affinity conflict`. The
+    volume can't move; drop the nodeSelector (the scheduler follows the volume by itself) or point it at the
+    volume's node.
+  script: |
+    kubectl patch deployment db -n "$KC_NS" --type=json -p '[{"op":"remove","path":"/spec/template/spec/nodeSelector"}]'
+    kubectl rollout status deployment db -n "$KC_NS" --timeout=120s
+checks:
+  - name: db has 1 available replica
+    resource: deployments
+    objName: db
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+  - name: db still uses db-data on kc-pv-db
+    type: script
+    run: |
+      claim=$(kubectl get deployment db -n "$KC_NS" -o jsonpath='{.spec.template.spec.volumes[*].persistentVolumeClaim.claimName}')
+      [ "$claim" = "db-data" ] || { echo "db uses claim '$claim', not db-data"; exit 1; }
+      pv=$(kubectl get pvc db-data -n "$KC_NS" -o jsonpath='{.spec.volumeName}')
+      [ "$pv" = "kc-pv-db" ] || { echo "db-data is bound to '$pv', not kc-pv-db"; exit 1; }
+cleanup:
+  resources:
+    - {resource: persistentvolumes, name: kc-pv-db}

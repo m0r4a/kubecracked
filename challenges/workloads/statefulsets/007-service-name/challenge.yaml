@@ -1,0 +1,151 @@
+id: sts-007
+title: Stable names that don't resolve
+category: workloads
+resource: statefulsets
+resources: [services, persistentvolumeclaims]
+type: troubleshoot
+difficulty: 6
+requires: [default-storage]
+prereqs: [sts-001, sts-002]
+description: |
+  StatefulSet `db` in `kc-sts-007` (2 replicas, one PVC each) and its headless Service `db` look fine, but the
+  replicas can't find each other: from Pod `client`, `db-0.db.kc-sts-007.svc.cluster.local` doesn't resolve.
+
+  Make **`db-0.db.kc-sts-007.svc.cluster.local`** and **`db-1.db.kc-sts-007.svc.cluster.local`** resolve to the
+  replicas, without losing their data: each replica must keep **its current PVC** (`data-db-0`, `data-db-1`).
+  Keep the Service as it is.
+hints:
+  - "A replica's DNS name is `<pod>.<governing service>.<namespace>`. Which Service does the StatefulSet say governs it? Compare `kubectl get statefulset db -o yaml` with `kubectl get service`."
+  - "`serviceName` is immutable. Delete only the StatefulSet object (`--cascade=orphan`), recreate it with the right `serviceName`: PVCs aren't touched."
+  - "The orphaned Pods were created with the old subdomain and get adopted as they are. Delete them one at a time; the StatefulSet recreates each one with the right name, on the same PVC."
+docs:
+  - title: Stable network ID
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-network-id
+    summary: How the governing Service gives each replica a DNS name
+    explain: statefulsets.spec.serviceName
+  - title: Deleting a StatefulSet
+    url: https://kubernetes.io/docs/tasks/run-application/delete-stateful-set/
+    summary: Delete the StatefulSet object without deleting its Pods or volumes
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      clusterIP: None
+      selector: {app: db}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: db
+    spec:
+      serviceName: dbs
+      replicas: 2
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          containers:
+            - name: db
+              image: busybox:1.37
+              command: [sh, -c, "[ -f /data/id ] || hostname > /data/id; sleep 86400"]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 50Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [statefulset/db, pod/client]
+  script: |
+    for i in 0 1; do
+      kubectl get pvc "data-db-$i" -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.pvc-$i"
+    done
+solution:
+  notes: |
+    The StatefulSet says its governing Service is `dbs`, which doesn't exist, so its Pods get the subdomain `dbs`
+    and no DNS records. `serviceName` is immutable: delete the StatefulSet with `--cascade=orphan` (Pods and PVCs
+    stay), create it again with `serviceName: db`, then delete the Pods one by one so they're recreated with the
+    new subdomain. Each replica reattaches its own PVC by name.
+  script: |
+    kubectl delete statefulset db -n "$KC_NS" --cascade=orphan
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: db
+    spec:
+      serviceName: db
+      replicas: 2
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          containers:
+            - name: db
+              image: busybox:1.37
+              command: [sh, -c, "[ -f /data/id ] || hostname > /data/id; sleep 86400"]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 50Mi
+    YAML
+    for i in 1 0; do
+      kubectl delete pod "db-$i" -n "$KC_NS"
+      kubectl wait pod "db-$i" -n "$KC_NS" --for=condition=Ready --timeout=120s
+    done
+checks:
+  - name: db-0 resolves
+    type: exec
+    pod: client
+    timeout: 90s
+    command: [nslookup, db-0.db.kc-sts-007.svc.cluster.local]
+  - name: db-1 resolves
+    type: exec
+    pod: client
+    timeout: 90s
+    command: [nslookup, db-1.db.kc-sts-007.svc.cluster.local]
+  - name: each replica kept its PVC and data
+    type: script
+    run: |
+      for i in 0 1; do
+        uid=$(kubectl get pvc "data-db-$i" -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null)
+        [ "$uid" = "$(cat "$KC_WORKSPACE/.pvc-$i")" ] || { echo "data-db-$i is not the original claim"; exit 1; }
+        id=$(kubectl exec "db-$i" -n "$KC_NS" -- cat /data/id 2>/dev/null)
+        [ "$id" = "db-$i" ] || { echo "db-$i doesn't see its own data"; exit 1; }
+      done
+  - name: Service db is unchanged
+    resource: services
+    objName: db
+    assert:
+      - path: .spec.clusterIP
+        equals: None

@@ -1,0 +1,66 @@
+id: pods-026
+title: Scratch space in RAM, with a cap
+category: workloads
+resource: pods
+type: build
+difficulty: 3
+prereqs: [pods-001]
+description: |
+  An image-processing job needs fast scratch space that disappears with the Pod, and a bug once made it fill
+  the node's disk. Give it scratch space **in memory**, **capped at 64Mi**.
+
+  Create Pod **`scratch`** in `kc-pods-026` (one container `main`, image `busybox:1.37`, command `sleep 86400`)
+  with a volume mounted at **`/scratch`** that:
+
+  - lives in **RAM** (tmpfs), not on the node's disk
+  - holds at most **64Mi**: writing more fails
+hints:
+  - "An `emptyDir` lives as long as the Pod. It has two fields that matter here."
+  - "`emptyDir: {medium: Memory, sizeLimit: 64Mi}`. Memory-backed emptyDirs are tmpfs mounts sized by `sizeLimit` (and count against the container's memory)."
+docs:
+  - title: emptyDir
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
+    summary: Scratch volumes on disk or in memory, and their size limits
+    explain: pods.spec.volumes.emptyDir
+solution:
+  notes: |
+    `medium: Memory` makes the emptyDir a tmpfs; `sizeLimit` sets the tmpfs size, so writes beyond it fail with
+    "No space left on device" instead of eating the node's disk (or memory). The data counts toward the
+    container's memory usage, so set a memory limit that leaves room for it in real workloads.
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: scratch
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - name: scratch
+              mountPath: /scratch
+      volumes:
+        - name: scratch
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+checks:
+  - name: /scratch is a tmpfs
+    type: exec
+    pod: scratch
+    timeout: 60s
+    command: [sh, -c, "grep ' /scratch ' /proc/mounts | cut -d' ' -f3"]
+    output:
+      equals: tmpfs
+  - name: /scratch holds 32Mi
+    type: exec
+    pod: scratch
+    command: [sh, -c, "dd if=/dev/zero of=/scratch/a bs=1M count=32 2>/dev/null && rm /scratch/a && echo ok"]
+    output:
+      equals: ok
+  - name: /scratch refuses 80Mi
+    type: exec
+    pod: scratch
+    fail: true
+    command: [sh, -c, "dd if=/dev/zero of=/scratch/b bs=1M count=80 2>/dev/null; s=$?; rm -f /scratch/b; exit $s"]
