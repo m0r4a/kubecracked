@@ -1,0 +1,105 @@
+id: sts-009
+title: Stuck at the first replica
+category: workloads
+resource: statefulsets
+type: troubleshoot
+difficulty: 5
+tags:
+- cka
+- ckad
+prereqs:
+- sts-001
+description: |
+  StatefulSet `db` in `kc-sts-009` should run 3 replicas, but there is only `db-0`, and it never becomes Ready. The
+  server answers health checks on `/healthz`.
+
+  Get all 3 replicas Ready. Keep the ordered startup: don't switch the StatefulSet to parallel Pod management.
+hints:
+- '`kubectl describe pod db-0`: why isn''t it Ready? With ordered startup, `db-1` waits for `db-0`.'
+- 'Fix the readiness probe in the StatefulSet. Then look at `db-0` again: is it replaced by itself?'
+- 'A StatefulSet doesn''t replace a Pod that never became Ready after a template fix ("forced rollback"): delete `db-0` once the template is right.'
+docs:
+- title: StatefulSets
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+  summary: Stable identities, ordered startup and per-replica storage
+  explain: statefulsets.spec.podManagementPolicy
+- title: 'StatefulSets: forced rollback'
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#forced-rollback
+  summary: Why a broken Pod must sometimes be deleted by hand after fixing the template
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: db-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; location = /healthz { return 200 "ok\n"; } location / { return 200 "db\n"; } }
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      clusterIP: None
+      selector: {app: db}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: db
+    spec:
+      serviceName: db
+      replicas: 3
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: db
+              image: nginx:1.27-alpine
+              readinessProbe:
+                httpGet: {path: /ready, port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: db-conf
+  script: |
+    for _ in $(seq 1 60); do
+      [ "$(kubectl get pod db-0 -n "$KC_NS" -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] && break
+      sleep 2
+    done
+    [ "$(kubectl get pod db-0 -n "$KC_NS" -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] || { echo "db-0 isn't running"; exit 1; }
+solution:
+  notes: |
+    The readiness probe asked for `/ready`, which answers 404, so `db-0` never became Ready, and with `OrderedReady`
+    the StatefulSet never created `db-1`. After fixing the template, a StatefulSet waits for the broken Pod to become
+    Ready before replacing it, which it never will: the docs call it forced rollback. Deleting `db-0` makes the
+    controller recreate it from the fixed template.
+  script: |
+    kubectl patch statefulset db -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/healthz"}]'
+    kubectl delete pod db-0 -n "$KC_NS" --wait=false
+    kubectl rollout status statefulset/db -n "$KC_NS" --timeout=180s
+checks:
+- name: db has 3 Ready replicas
+  resource: statefulsets
+  objName: db
+  timeout: 120s
+  assert:
+  - path: .status.readyReplicas
+    equals: 3
+- name: the startup is still ordered
+  resource: statefulsets
+  objName: db
+  assert:
+  - path: .spec.podManagementPolicy
+    equals: OrderedReady

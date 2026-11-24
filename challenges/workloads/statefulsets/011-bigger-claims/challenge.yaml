@@ -1,0 +1,144 @@
+id: sts-011
+title: Bigger disks, no restarts
+category: workloads
+resource: statefulsets
+resources:
+- persistentvolumeclaims
+type: fix
+difficulty: 6
+tags:
+- cka
+requires:
+- default-storage
+description: |
+  StatefulSet `data` in `kc-sts-011` runs 2 replicas with 64Mi volumes. New replicas need more room: from now on the
+  StatefulSet must create **128Mi** claims, and it must run **3** replicas.
+
+  `data-0` and `data-1` hold data: they must keep running the whole time (no restart, no new Pod) with their current
+  claims.
+hints:
+- 'Try editing `volumeClaimTemplates`: the API server says which StatefulSet fields can change.'
+- A StatefulSet can be deleted without deleting its Pods (`--cascade=orphan`). A new one with the same selector adopts them.
+- 'Delete it with `--cascade=orphan`, then apply it again with 128Mi and 3 replicas: the template is unchanged, so `data-0` and `data-1` aren''t restarted.'
+docs:
+- title: StatefulSets
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+  summary: Stable identities, ordered startup and per-replica storage
+  explain: statefulsets.spec.podManagementPolicy
+- title: Delete a StatefulSet
+  url: https://kubernetes.io/docs/tasks/run-application/delete-stateful-set/
+  summary: Deleting a StatefulSet without deleting its Pods
+  explain: statefulsets.spec.volumeClaimTemplates
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: data
+    spec:
+      clusterIP: None
+      selector: {app: data}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: data
+    spec:
+      serviceName: data
+      replicas: 2
+      selector:
+        matchLabels: {app: data}
+      template:
+        metadata:
+          labels: {app: data}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: main
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 64Mi
+  waitFor:
+  - statefulset/data
+  script: |
+    for i in 0 1; do kubectl get pod "data-$i" -n "$KC_NS" -o jsonpath='{.metadata.uid}'; echo; done > "$KC_WORKSPACE/.pods"
+solution:
+  notes: |
+    Most of a StatefulSet's spec is immutable, `volumeClaimTemplates` included. The way around it: delete the StatefulSet
+    with `--cascade=orphan`, so its Pods and claims stay, and create it again with the new template. The new StatefulSet
+    adopts the Pods by its selector, and since the Pod template didn't change, it doesn't restart them. Existing claims
+    keep their size (growing them is a separate, StorageClass-dependent operation); new replicas get the new size.
+  script: |
+    kubectl delete statefulset data -n "$KC_NS" --cascade=orphan
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: data
+    spec:
+      serviceName: data
+      replicas: 3
+      selector:
+        matchLabels: {app: data}
+      template:
+        metadata:
+          labels: {app: data}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: main
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 128Mi
+    YAML
+    kubectl rollout status statefulset/data -n "$KC_NS" --timeout=180s
+checks:
+- name: data creates 128Mi claims and runs 3 replicas
+  resource: statefulsets
+  objName: data
+  timeout: 150s
+  assert:
+  - path: .spec.volumeClaimTemplates[0].spec.resources.requests.storage
+    equals: 128Mi
+  - path: .status.readyReplicas
+    equals: 3
+- name: data-2 got a 128Mi claim
+  resource: persistentvolumeclaims
+  objName: data-data-2
+  timeout: 60s
+  assert:
+  - path: .spec.resources.requests.storage
+    equals: 128Mi
+  - path: .status.phase
+    equals: Bound
+- name: data-0 and data-1 were never replaced
+  type: script
+  run: |
+    now=$(for i in 0 1; do kubectl get pod "data-$i" -n "$KC_NS" -o jsonpath='{.metadata.uid}'; echo; done)
+    [ "$now" = "$(cat "$KC_WORKSPACE/.pods")" ] || { echo "data-0 or data-1 was deleted or recreated"; exit 1; }
+    for i in 0 1; do
+      r=$(kubectl get pod "data-$i" -n "$KC_NS" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+      [ "$r" = 0 ] || { echo "data-$i restarted"; exit 1; }
+    done

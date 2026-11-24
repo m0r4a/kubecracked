@@ -1,0 +1,63 @@
+id: job-012
+title: A Job that never starts
+category: workloads
+resource: jobs
+type: troubleshoot
+difficulty: 4
+tags:
+- ckad
+prereqs:
+- job-001
+description: |
+  Job `batch` in `kc-job-012` was created an hour ago to run 3 tasks. It has no Pods, no failures and no events
+  worth reading.
+
+  Make it complete its 3 tasks, without deleting or recreating it.
+hints:
+- '`kubectl get job batch -o yaml`: how many Pods may it run at the same time?'
+- '`parallelism` can change on a running Job.'
+docs:
+- title: Jobs
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+  summary: Completions, parallelism, retries, deadlines and suspension
+  explain: jobs.spec.activeDeadlineSeconds
+- title: 'Jobs: parallel execution'
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#parallel-jobs
+  summary: completions and parallelism, and what 0 means
+  explain: jobs.spec.parallelism
+setup:
+  manifests: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: batch
+    spec:
+      completions: 3
+      parallelism: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: work
+              image: busybox:1.37
+              command: [echo, done]
+  script: |
+    kubectl get job batch -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.batch-uid"
+solution:
+  notes: '`parallelism: 0` is a legal way to pause a Job: it never starts a Pod. Unlike most of a Job''s spec, parallelism is mutable, so raising it resumes the Job.'
+  script: |
+    kubectl patch job batch -n "$KC_NS" -p '{"spec":{"parallelism":3}}'
+    kubectl wait job/batch -n "$KC_NS" --for=condition=Complete --timeout=90s
+checks:
+- name: batch completed 3 tasks
+  resource: jobs
+  objName: batch
+  timeout: 90s
+  assert:
+  - path: .status.succeeded
+    equals: 3
+- name: Job batch is the original one
+  type: script
+  run: |
+    uid=$(kubectl get job batch -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Job batch is gone"; exit 1; }
+    [ "$uid" = "$(cat "$KC_WORKSPACE/.batch-uid")" ] || { echo "Job batch was deleted and recreated"; exit 1; }

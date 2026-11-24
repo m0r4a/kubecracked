@@ -1,0 +1,59 @@
+id: job-010
+title: Give up after fifteen seconds
+category: workloads
+resource: jobs
+type: build
+difficulty: 3
+tags:
+- ckad
+prereqs:
+- job-001
+description: |
+  The nightly report sometimes hangs forever. Create Job `report` in `kc-job-010` (`busybox:1.37`, command
+  `sleep 120`, which plays a hung run) that gives up after **15 seconds** in total, however many times its Pods are
+  retried.
+
+  `kc verify` waits for the Job to fail because of that deadline.
+hints:
+- '`backoffLimit` counts retries, not time. A Job also has a field for its total running time.'
+docs:
+- title: Jobs
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+  summary: Completions, parallelism, retries, deadlines and suspension
+  explain: jobs.spec.activeDeadlineSeconds
+- title: 'Jobs: termination and cleanup'
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#job-termination-and-cleanup
+  summary: activeDeadlineSeconds and how it ends a Job
+solution:
+  notes: |
+    `activeDeadlineSeconds` bounds a Job's whole run, retries included: once it passes, the Job's Pods are terminated and
+    the Job fails with reason `DeadlineExceeded`. It takes precedence over `backoffLimit`.
+  manifests: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: report
+    spec:
+      activeDeadlineSeconds: 15
+      template:
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: report
+              image: busybox:1.37
+              command: [sleep, "120"]
+checks:
+- name: report runs at most 15 seconds
+  resource: jobs
+  objName: report
+  assert:
+  - path: .spec.activeDeadlineSeconds
+    equals: 15
+- name: report failed because of the deadline
+  resource: jobs
+  objName: report
+  timeout: 60s
+  assert:
+  - path: .status.conditions[?(@.type=="Failed")].reason
+    equals: DeadlineExceeded

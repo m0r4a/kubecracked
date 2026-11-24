@@ -1,0 +1,77 @@
+id: job-011
+title: Not yet, later
+category: workloads
+resource: jobs
+type: imperative
+difficulty: 3
+tags:
+- ckad
+prereqs:
+- job-001
+description: |
+  The data team wants Job `import` ready in `kc-job-011` before the source database is, and to start it when they
+  say so. It runs `busybox:1.37` with the command `echo imported`.
+tasks:
+- title: Create it without running it
+  description: Create Job `import` so that it exists but **no Pod runs** yet.
+  solution:
+    notes: '`suspend: true` creates the Job without starting any Pod.'
+    manifests: |
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: import
+      spec:
+        suspend: true
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+              - name: import
+                image: busybox:1.37
+                command: [echo, imported]
+  checks:
+  - name: import is suspended
+    resource: jobs
+    objName: import
+    assert:
+    - path: .spec.suspend
+      equals: true
+  - name: no import Pod has run
+    resource: pods
+    selector: job-name=import
+    count:
+      equals: 0
+- title: Run it
+  description: 'The database is ready: start `import` (the same Job, not a new one) and let it complete.'
+  solution:
+    notes: 'Setting `suspend: false` starts the Job''s Pods; the Job''s start time counts from then.'
+    script: |
+      kubectl patch job import -n "$KC_NS" -p '{"spec":{"suspend":false}}'
+      kubectl wait job/import -n "$KC_NS" --for=condition=Complete --timeout=60s
+  checks:
+  - name: import completed
+    resource: jobs
+    objName: import
+    timeout: 60s
+    assert:
+    - path: .status.succeeded
+      equals: 1
+  - name: import printed imported
+    type: script
+    run: |
+      [ "$(kubectl logs job/import -n "$KC_NS" 2>/dev/null)" = imported ] || { echo "the import Pod didn't print imported"; exit 1; }
+hints:
+- '`spec.suspend` exists on Jobs, and it can change after creation.'
+- '`kubectl create job` can''t set it: write the manifest (or `--dry-run=client -o yaml`, edit, apply). To resume, `kubectl patch`.'
+docs:
+- title: Jobs
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+  summary: Completions, parallelism, retries, deadlines and suspension
+  explain: jobs.spec.activeDeadlineSeconds
+- title: 'Jobs: suspending a Job'
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#suspending-a-job
+  summary: Create a Job suspended, and resume it later
+  explain: jobs.spec.suspend
+solution:
+  notes: 'A suspended Job is a Job waiting for a go-ahead: creating it ahead of time keeps its spec reviewed and ready, and resuming it is one field.'

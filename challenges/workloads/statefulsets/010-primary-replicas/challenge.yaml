@@ -1,0 +1,104 @@
+id: sts-010
+title: One primary, the rest replicas
+category: workloads
+resource: statefulsets
+resources:
+- services
+type: build
+difficulty: 5
+tags:
+- cka
+- ckad
+prereqs:
+- sts-001
+description: |
+  Build a small database cluster in `kc-sts-010` where the first replica is the primary:
+
+  - headless Service `db` and StatefulSet `db`, 3 replicas, containers `busybox:1.37` running `sleep 86400`;
+  - before the main container starts, each Pod writes its role into `/data/role` (a volume shared with the main
+    container): `primary` on `db-0`, `replica` on every other one.
+hints:
+- An init container can write a file to a volume the main container mounts too (an `emptyDir` is enough).
+- 'In a StatefulSet Pod, the hostname is the Pod name: `db-0`, `db-1`… `${HOSTNAME##*-}` gives the ordinal.'
+docs:
+- title: StatefulSets
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+  summary: Stable identities, ordered startup and per-replica storage
+  explain: statefulsets.spec.podManagementPolicy
+- title: Init containers
+  url: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+  summary: Run setup steps before the app container starts
+  explain: pods.spec.initContainers
+solution:
+  notes: |
+    Every StatefulSet Pod has a stable ordinal, visible in its hostname (and in the label `apps.kubernetes.io/pod-index`),
+    so a single template can still give replicas different roles: an init container decides from the ordinal and leaves
+    the result in a shared volume. Real databases do the same in their init scripts to pick who bootstraps the cluster.
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      clusterIP: None
+      selector: {app: db}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: db
+    spec:
+      serviceName: db
+      replicas: 3
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          terminationGracePeriodSeconds: 1
+          initContainers:
+            - name: role
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - 'if [ "${HOSTNAME##*-}" = 0 ]; then echo primary; else echo replica; fi > /data/role'
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+          containers:
+            - name: db
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+          volumes:
+            - name: data
+              emptyDir: {}
+checks:
+- name: db has 3 Ready replicas
+  resource: statefulsets
+  objName: db
+  timeout: 120s
+  assert:
+  - path: .status.readyReplicas
+    equals: 3
+- name: db-0 is the primary, the others replicas
+  type: script
+  timeout: 60s
+  run: |
+    for i in 0 1 2; do
+      want=replica; [ "$i" = 0 ] && want=primary
+      got=$(kubectl exec "db-$i" -n "$KC_NS" -- cat /data/role 2>/dev/null) || { echo "can't read /data/role in db-$i"; exit 1; }
+      [ "$got" = "$want" ] || { echo "db-$i says $got, it should be $want"; exit 1; }
+    done
+- name: db is headless
+  resource: services
+  objName: db
+  assert:
+  - path: .spec.clusterIP
+    equals: None
