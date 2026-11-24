@@ -1,0 +1,192 @@
+id: hr-010
+title: Two backends, two different mistakes
+category: networking
+resource: httproutes
+resources: [gateways, services]
+type: troubleshoot
+difficulty: 4
+requires: [gateway-api]
+description: |
+  In `kc-hr-010`, HTTPRoute `store` publishes two Services through Gateway `store-gw` for host
+  **`store.kubecracked.local`**: `/inventory` should reach Service `inventory` and `/orders` Service `orders`.
+  Neither path works.
+
+  Fix the **HTTPRoute** so both paths reach their Service. Don't change the Services.
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "`kubectl describe httproute store`: the `ResolvedRefs` condition says what it couldn't resolve."
+  - "Compare each `backendRef` with `kubectl get services`: names and ports must match exactly."
+docs:
+  - title: HTTPRoute
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/
+    summary: Matches, filters and backendRefs of an HTTPRoute
+    explain: httproutes.spec.rules
+  - title: Gateway API troubleshooting
+    url: https://gateway-api.sigs.k8s.io/docs/concepts/troubleshooting/
+    summary: Read the status conditions on Gateways and routes to find what's wrong
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: inventory
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: inventory}
+      template:
+        metadata:
+          labels: {app: inventory}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: inventory
+    spec:
+      selector: {app: inventory}
+      ports:
+        - port: 80
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: orders
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: orders}
+      template:
+        metadata:
+          labels: {app: orders}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: orders
+    spec:
+      selector: {app: orders}
+      ports:
+        - port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: store-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: store
+    spec:
+      parentRefs:
+        - name: store-gw
+      hostnames: [store.kubecracked.local]
+      rules:
+        - matches:
+            - path: {type: PathPrefix, value: /inventory}
+          backendRefs:
+            - name: invetory
+              port: 80
+        - matches:
+            - path: {type: PathPrefix, value: /orders}
+          backendRefs:
+            - name: orders
+              port: 8080
+  waitFor: [deployment/inventory, deployment/orders, pod/client]
+solution:
+  notes: |
+    The first rule points at `invetory` (typo): the route's `ResolvedRefs` condition is `False` with reason
+    `BackendNotFound`, and that rule answers 500. The second points at port 8080, but Service `orders` only has
+    port 80: backendRefs name a **Service port**, not a container port.
+  script: |
+    kubectl patch httproute store -n "$KC_NS" --type=json -p '[
+      {"op":"replace","path":"/spec/rules/0/backendRefs/0/name","value":"inventory"},
+      {"op":"replace","path":"/spec/rules/1/backendRefs/0/port","value":80}]'
+checks:
+  - name: HTTPRoute store is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: store
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: store is not accepted by its Gateway (kubectl describe httproute store)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of store don't resolve (kubectl describe httproute store)
+  - name: /inventory reaches inventory
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway store-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "store-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve store.kubecracked.local:80:$ip http://store.kubecracked.local/inventory/items || true)
+      case "$out" in inventory-*) ;; *) echo "/inventory/items was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: /orders reaches orders
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway store-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "store-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve store.kubecracked.local:80:$ip http://store.kubecracked.local/orders/42 || true)
+      case "$out" in orders-*) ;; *) echo "/orders/42 was answered by: ${out:-nothing}"; exit 1;; esac
+  - name: the Services are unchanged
+    resource: services
+    objName: orders
+    assert:
+      - path: .spec.ports[0].port
+        equals: 80

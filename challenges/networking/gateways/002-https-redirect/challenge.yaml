@@ -24,11 +24,11 @@ hints:
   - "The redirect is a rule filter: `filters: [{type: RequestRedirect, requestRedirect: {scheme: https, statusCode: 301}}]`, with no backendRefs."
 docs:
   - title: TLS configuration
-    url: https://gateway-api.sigs.k8s.io/guides/tls/
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/tls/
     summary: Terminate TLS at a listener with a certificate Secret
     explain: gateways.spec.listeners.tls
   - title: HTTP redirects and rewrites
-    url: https://gateway-api.sigs.k8s.io/guides/http-redirect-rewrite/
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/http-redirect-rewrite/
     summary: Redirect HTTP to HTTPS with a RequestRedirect filter
     explain: httproutes.spec.rules.filters.requestRedirect
   - title: Gateway

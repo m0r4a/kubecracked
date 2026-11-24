@@ -1,0 +1,75 @@
+id: helm-014
+title: The --reuse-values trap
+category: helm
+resource: releases
+resources: [charts]
+type: troubleshoot
+difficulty: 5
+requires: [helm]
+prereqs: [helm-002]
+description: |
+  Release `web` in `kc-helm-014` runs chart `kc-web` 0.1.0 with two overrides someone set at install time:
+  **3 replicas** and Service port **8080**. Nobody wrote them down anywhere else.
+
+  Version **0.2.0** of the chart (`./kc-web-v2` in your workspace) adds a readiness probe. A colleague tried to
+  upgrade with `--reuse-values` to keep the overrides, and the upgrade failed.
+
+  Upgrade `web` to chart **0.2.0**, keeping **3 replicas** and port **8080**, with the probe the new version
+  defines. Don't edit the chart.
+hints:
+  - "Run the failing command and read the error. With `--reuse-values`, which values does Helm use: the old release's, the new chart's defaults, or both?"
+  - "`--reuse-values` takes the previous release's values **instead of** the new chart's defaults, so values added in 0.2.0 don't exist. You need the new defaults **plus** the old overrides."
+  - "Helm 3.14+ and Helm 4 have `--reset-then-reuse-values`. Or save `helm get values web -o yaml` to a file and pass it with `-f`."
+docs:
+  - title: helm upgrade
+    url: https://helm.sh/docs/helm/helm_upgrade/
+    summary: How --reuse-values, --reset-values and --reset-then-reuse-values pick the values
+  - title: Values files
+    url: https://helm.sh/docs/chart_template_guide/values_files/
+    summary: How chart defaults, -f files and --set are merged
+setup:
+  script: |
+    helm install web ./kc-web -n "$KC_NS" --set replicaCount=3 --set service.port=8080 --wait
+    helm upgrade web ./kc-web-v2 -n "$KC_NS" --reuse-values > /dev/null 2>&1 || true
+solution:
+  notes: |
+    `--reuse-values` reuses the last release's computed values as they are, so `probe.path`, which only exists in
+    0.2.0's defaults, is missing and the template fails. `--reset-then-reuse-values` starts from the new chart's
+    defaults and applies the previous release's overrides on top. The other way: `helm get values web -o yaml >
+    old.yaml`, then `helm upgrade web ./kc-web-v2 -f old.yaml`.
+  script: |
+    helm upgrade web ./kc-web-v2 -n "$KC_NS" --reset-then-reuse-values --wait
+checks:
+  - name: web runs chart kc-web 0.2.0 and is deployed
+    type: helm
+    release: web
+    query: history
+    assert:
+      - path: '.items[-1:].chart'
+        equals: kc-web-0.2.0
+      - path: '.items[-1:].status'
+        equals: deployed
+  - name: the overrides survived
+    resource: deployments
+    objName: web-kc-web
+    timeout: 90s
+    assert:
+      - path: .spec.replicas
+        equals: 3
+      - path: .status.readyReplicas
+        equals: 3
+  - name: the Service still listens on 8080
+    resource: services
+    objName: web-kc-web
+    assert:
+      - path: .spec.ports[0].port
+        equals: 8080
+  - name: the new readiness probe is there
+    resource: deployments
+    objName: web-kc-web
+    assert:
+      - path: .spec.template.spec.containers[0].readinessProbe.httpGet.path
+        equals: /
+cleanup:
+  helm:
+    - release: web

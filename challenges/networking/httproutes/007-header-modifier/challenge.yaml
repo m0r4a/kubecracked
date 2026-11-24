@@ -1,0 +1,153 @@
+id: hr-007
+title: Headers the backend should and shouldn't see
+category: networking
+resource: httproutes
+resources: [gateways]
+type: build
+difficulty: 4
+requires: [gateway-api]
+description: |
+  In `kc-hr-007`, Service `api` (port 80) sits behind Gateway `api-gw` (HTTP on port 80). The backend prints the
+  headers `x-request-source` and `x-debug` it receives.
+
+  Create HTTPRoute `api` attached to `api-gw` for host **`api.kubecracked.local`**, sending everything to `api`,
+  that changes every request on its way:
+
+  - **sets** `x-request-source: gateway` (overwriting whatever the client sent)
+  - **removes** `x-debug`, so clients can't turn on debug output
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "There's a filter for exactly this, with `set`, `add` and `remove` lists."
+  - "`filters: [{type: RequestHeaderModifier, requestHeaderModifier: {set: [{name: x-request-source, value: gateway}], remove: [x-debug]}}]`"
+docs:
+  - title: HTTPRoute
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/
+    summary: Matches, filters and backendRefs of an HTTPRoute
+    explain: httproutes.spec.rules
+  - title: HTTP header modifiers
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/http-header-modifier/
+    summary: Add, set and remove request and response headers at the Gateway
+    explain: httproutes.spec.rules.filters.requestHeaderModifier
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname source=$http_x_request_source debug=$http_x_debug\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports:
+        - port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: api-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/api, pod/client]
+solution:
+  notes: |
+    `RequestHeaderModifier` edits the request before it's forwarded: `set` replaces a header (or adds it if
+    missing), `add` appends another value, `remove` drops it. `ResponseHeaderModifier` does the same on the way back.
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: api
+    spec:
+      parentRefs:
+        - name: api-gw
+      hostnames: [api.kubecracked.local]
+      rules:
+        - filters:
+            - type: RequestHeaderModifier
+              requestHeaderModifier:
+                set:
+                  - name: x-request-source
+                    value: gateway
+                remove: [x-debug]
+          backendRefs:
+            - name: api
+              port: 80
+checks:
+  - name: HTTPRoute api is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: api
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: api is not accepted by its Gateway (kubectl describe httproute api)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of api don't resolve (kubectl describe httproute api)
+  - name: x-request-source is set to gateway, even when the client sends another value
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway api-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "api-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 -H 'x-request-source: laptop' --resolve api.kubecracked.local:80:$ip http://api.kubecracked.local/ || true)
+      case "$out" in *"source=gateway debug="*) ;; *) echo "the backend saw: ${out:-nothing}"; exit 1;; esac
+  - name: x-debug never reaches the backend
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway api-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "api-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 -H 'x-debug: 1' --resolve api.kubecracked.local:80:$ip http://api.kubecracked.local/ || true)
+      case "$out" in api-*" debug=") ;; *) echo "the backend saw: ${out:-nothing}"; exit 1;; esac

@@ -1,0 +1,165 @@
+id: hr-008
+title: Which namespaces may use the Gateway
+category: networking
+resource: httproutes
+resources: [gateways, namespaces]
+type: troubleshoot
+difficulty: 5
+requires: [gateway-api]
+description: |
+  The platform team runs Gateway `shared-gw` in `kc-hr-008`. Two teams publish through it from their own
+  namespaces:
+
+  - `kc-hr-008-blog`, labelled `gateway-access: shared`, with HTTPRoute `blog` for `blog.kubecracked.local`
+  - `kc-hr-008-sandbox`, **not** labelled, with HTTPRoute `sandbox` for `sandbox.kubecracked.local`
+
+  Nothing works for the blog team: their route isn't accepted. Fix the **Gateway** so that routes from
+  namespaces labelled **`gateway-access: shared`** are accepted, and routes from any other namespace (like the
+  sandbox) are **not**. Don't change the routes or the namespaces.
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "`kubectl describe httproute blog -n kc-hr-008-blog`: the parent's conditions say why it isn't accepted."
+  - "A listener only takes routes from its own namespace unless `allowedRoutes.namespaces` says otherwise."
+  - "`allowedRoutes: {namespaces: {from: Selector, selector: {matchLabels: {gateway-access: shared}}}}` on the listener. `from: All` would let the sandbox in too."
+docs:
+  - title: Cross-namespace routing
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/multiple-ns/
+    summary: Shared Gateways and how listeners choose which namespaces may attach routes
+  - title: Gateway
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/gateway/
+    summary: Listeners, allowedRoutes and the addresses of a Gateway
+    explain: gateways.spec.listeners.allowedRoutes
+setup:
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: shared-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [pod/client]
+  script: |
+    for team in blog sandbox; do
+      kubectl create namespace kc-hr-008-$team --dry-run=client -o yaml | kubectl apply -f -
+      kubectl label namespace kc-hr-008-$team kubecracked.dev/challenge=hr-008 --overwrite
+      kubectl apply -n kc-hr-008-$team -f - <<YAML
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "\$hostname \$request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: $team
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: $team}
+      template:
+        metadata:
+          labels: {app: $team}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: echo-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: $team
+    spec:
+      selector: {app: $team}
+      ports:
+        - port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: $team
+    spec:
+      parentRefs:
+        - name: shared-gw
+          namespace: kc-hr-008
+      hostnames: [$team.kubecracked.local]
+      rules:
+        - backendRefs:
+            - name: $team
+              port: 80
+    YAML
+    done
+    kubectl label namespace kc-hr-008-blog gateway-access=shared --overwrite
+    kubectl rollout status deployment blog -n kc-hr-008-blog --timeout=120s
+solution:
+  notes: |
+    By default a listener accepts routes only from the Gateway's own namespace (`from: Same`), so `blog`'s parent
+    condition says `NotAllowedByListeners`. `from: Selector` with a label selector lets in exactly the namespaces
+    the platform team labelled; `from: All` would also accept the sandbox.
+  script: |
+    kubectl patch gateway shared-gw -n "$KC_NS" --type=json -p '[{"op":"add","path":"/spec/listeners/0/allowedRoutes","value":{"namespaces":{"from":"Selector","selector":{"matchLabels":{"gateway-access":"shared"}}}}}]'
+checks:
+  - name: HTTPRoute blog is accepted
+    resource: httproutes.gateway.networking.k8s.io
+    objName: blog
+    namespace: kc-hr-008-blog
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: blog is not accepted by shared-gw (kubectl describe httproute blog -n kc-hr-008-blog)
+  - name: HTTPRoute sandbox is not accepted
+    resource: httproutes.gateway.networking.k8s.io
+    objName: sandbox
+    namespace: kc-hr-008-sandbox
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        notEquals: "True"
+        message: shared-gw accepts routes from kc-hr-008-sandbox, which isn't labelled
+  - name: the namespaces and routes are unchanged
+    type: script
+    run: |
+      [ "$(kubectl get namespace kc-hr-008-sandbox -o jsonpath='{.metadata.labels.gateway-access}')" = "" ] || { echo "kc-hr-008-sandbox got the gateway-access label"; exit 1; }
+      kubectl get httproute sandbox -n kc-hr-008-sandbox > /dev/null 2>&1 || { echo "HTTPRoute sandbox is gone"; exit 1; }
+  - name: blog.kubecracked.local reaches blog
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shared-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shared-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve blog.kubecracked.local:80:$ip http://blog.kubecracked.local/posts || true)
+      case "$out" in blog-*) ;; *) echo "/posts was answered by: ${out:-nothing}"; exit 1;; esac
+cleanup:
+  namespaces: [kc-hr-008-blog, kc-hr-008-sandbox]

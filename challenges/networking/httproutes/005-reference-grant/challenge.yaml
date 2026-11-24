@@ -27,7 +27,7 @@ docs:
     summary: Allow references to objects in another namespace
     explain: referencegrants.spec
   - title: Cross-namespace routing
-    url: https://gateway-api.sigs.k8s.io/guides/multiple-ns/
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/multiple-ns/
     summary: Gateways, routes and backends owned by different teams
 setup:
   manifests: |

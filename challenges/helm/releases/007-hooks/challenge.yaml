@@ -1,0 +1,79 @@
+id: helm-011
+title: Migrate before the app starts
+category: helm
+resource: releases
+resources: [jobs, charts]
+type: helm
+difficulty: 5
+requires: [helm]
+prereqs: [helm-008]
+description: |
+  The app in `./kc-web` (in your workspace) needs a database migration to run **before** its Deployment is
+  created or updated, and the release must wait for it.
+
+  Add a **Helm hook** to the chart: a Job named **`<release name>-migrate`** (image `busybox:1.37`, command
+  `echo migrating`) that runs **before every install and every upgrade**. Keep the Job after it succeeds, so it
+  can be inspected.
+
+  Then install the chart as release **`shop`** in `kc-helm-011`.
+hints:
+  - "Hooks are ordinary templates with the annotation `helm.sh/hook`. Helm runs them at a given point in the release's life and waits for Jobs to finish."
+  - "`helm.sh/hook: pre-install,pre-upgrade` on a Job in `templates/`. Don't use `helm.sh/hook-delete-policy: hook-succeeded`, which deletes it right away."
+docs:
+  - title: Chart hooks
+    url: https://helm.sh/docs/topics/charts_hooks/
+    summary: The available hooks, how Helm waits for them and their delete policies
+  - title: Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+    summary: Run a task to completion
+    explain: jobs.spec.template
+solution:
+  notes: |
+    A template with `helm.sh/hook: pre-install,pre-upgrade` isn't part of the release's manifest: Helm creates it
+    before the other objects and waits until the Job completes (a failed hook fails the release). The default
+    delete policy, `before-hook-creation`, deletes the previous Job only when the hook runs again.
+  script: |
+    cat > kc-web/templates/migrate-job.yaml <<'TPL'
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: {{ .Release.Name }}-migrate
+      annotations:
+        helm.sh/hook: pre-install,pre-upgrade
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: migrate
+              image: busybox:1.37
+              command: [echo, migrating]
+    TPL
+    helm install shop ./kc-web -n "$KC_NS" --wait
+checks:
+  - name: release shop is deployed
+    type: helm
+    release: shop
+    assert:
+      - path: .info.status
+        equals: deployed
+  - name: Job shop-migrate is a pre-install and pre-upgrade hook that succeeded
+    resource: jobs
+    objName: shop-migrate
+    assert:
+      - path: '.metadata.annotations.helm\.sh/hook'
+        contains: pre-install
+      - path: '.metadata.annotations.helm\.sh/hook'
+        contains: pre-upgrade
+      - path: .status.succeeded
+        equals: 1
+  - name: the migration finished before the Deployment was created
+    type: script
+    run: |
+      done_at=$(kubectl get job shop-migrate -n "$KC_NS" -o jsonpath='{.status.completionTime}')
+      created=$(kubectl get deployment shop-kc-web -n "$KC_NS" -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null)
+      [ -n "$created" ] || { echo "Deployment shop-kc-web not found"; exit 1; }
+      [ "$(date -d "$done_at" +%s)" -le "$(date -d "$created" +%s)" ] || { echo "the Deployment was created before the migration finished"; exit 1; }
+cleanup:
+  helm:
+    - release: shop

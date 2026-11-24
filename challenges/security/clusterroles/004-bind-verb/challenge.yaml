@@ -1,0 +1,107 @@
+id: crole-004
+title: Hand out a role you don't hold
+category: security
+resource: clusterroles
+resources: [rolebindings, roles]
+type: rbac
+difficulty: 7
+prereqs: [role-006]
+description: |
+  ServiceAccount `team-lead` in `kc-crole-004` onboards interns: it creates RoleBindings that give them the
+  built-in ClusterRole **`view`** in that namespace. It may already create RoleBindings, but every attempt fails:
+
+  ```
+  rolebindings.rbac.authorization.k8s.io is forbidden: ... attempting to grant RBAC permissions not currently held
+  ```
+
+  Let `team-lead` grant **`view`** (and only `view`, not `edit` or `admin`) in `kc-crole-004`, **without**
+  giving `team-lead` the permissions of `view` itself.
+hints:
+  - "RBAC prevents privilege escalation: you can only grant permissions you hold... unless you're allowed to **bind** that role."
+  - "The `bind` verb on `clusterroles` (API group `rbac.authorization.k8s.io`), restricted with `resourceNames`, in a Role in `kc-crole-004`."
+docs:
+  - title: Privilege escalation prevention and bootstrapping
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#privilege-escalation-prevention-and-bootstrapping
+    summary: Why you can't grant what you don't hold, and the bind and escalate verbs
+  - title: User-facing roles
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles
+    summary: The built-in view, edit, admin and cluster-admin ClusterRoles
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: team-lead
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: intern
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: rolebinding-manager
+    rules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        resources: [rolebindings]
+        verbs: [get, list, create, delete]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: team-lead
+    subjects:
+      - kind: ServiceAccount
+        name: team-lead
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: rolebinding-manager
+solution:
+  notes: |
+    To create a binding, you must either hold every permission of the referenced role, or have the `bind` verb
+    on that role. A Role granting `bind` on `clusterroles` with `resourceNames: [view]` lets `team-lead` hand out
+    `view` in its namespace while it can't read anything itself. (`escalate` is the equivalent for editing a
+    role's rules.)
+  manifests: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: bind-view
+    rules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        resources: [clusterroles]
+        verbs: [bind]
+        resourceNames: [view]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: team-lead-bind-view
+    subjects:
+      - kind: ServiceAccount
+        name: team-lead
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: bind-view
+checks:
+  - name: team-lead can create a RoleBinding to view for intern
+    type: script
+    run: |
+      out=$(kubectl create rolebinding kc-intern-view -n "$KC_NS" --clusterrole=view --serviceaccount="$KC_NS:intern" \
+        --as="system:serviceaccount:$KC_NS:team-lead" --dry-run=server -o name 2>&1) || { echo "${out##*: }"; exit 1; }
+  - name: team-lead cannot grant edit
+    type: script
+    run: |
+      if kubectl create rolebinding kc-intern-edit -n "$KC_NS" --clusterrole=edit --serviceaccount="$KC_NS:intern" \
+        --as="system:serviceaccount:$KC_NS:team-lead" --dry-run=server -o name > /dev/null 2>&1; then
+        echo "team-lead can grant edit too"; exit 1
+      fi
+  - name: team-lead doesn't hold view's permissions
+    type: can-i
+    as: system:serviceaccount:kc-crole-004:team-lead
+    verb: list
+    resource: pods
+    expect: false

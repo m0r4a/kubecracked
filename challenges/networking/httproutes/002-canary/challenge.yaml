@@ -20,7 +20,7 @@ hints:
   - "`backendRefs: [{name: api-v1, port: 80, weight: 90}, {name: api-v2, port: 80, weight: 10}]`"
 docs:
   - title: Traffic splitting
-    url: https://gateway-api.sigs.k8s.io/guides/traffic-splitting/
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/traffic-splitting/
     summary: Canary and blue/green rollouts with weighted backends
     explain: httproutes.spec.rules.backendRefs.weight
   - title: HTTPRoute

@@ -1,0 +1,74 @@
+id: helm-012
+title: Ship a chart with its own test
+category: helm
+resource: releases
+resources: [pods, charts]
+type: helm
+difficulty: 4
+requires: [helm]
+prereqs: [helm-008]
+description: |
+  Give `./kc-web` (in your workspace) a test that checks a release actually serves traffic, so anyone can run
+  `helm test` after installing it.
+
+  - add a **test** to the chart: a Pod named **`<release name>-kc-web-test`** (image `busybox:1.37`) that fetches
+    the release's Service over HTTP and fails if it can't
+  - install the chart as release **`web`** in `kc-helm-012`
+  - **run the test** and leave its Pod in place, so kc can see that it passed
+hints:
+  - "Tests are hooks too: a Pod template with the annotation `helm.sh/hook: test`, usually in `templates/tests/`."
+  - "The Pod's command can be `wget -qO- -T 5 http://{{ include \"kc-web.fullname\" . }}:{{ .Values.service.port }}` with `restartPolicy: Never`. Then `helm test web -n kc-helm-012`."
+docs:
+  - title: Chart tests
+    url: https://helm.sh/docs/topics/chart_tests/
+    summary: Write test hooks and run them with helm test
+  - title: helm test
+    url: https://helm.sh/docs/helm/helm_test/
+    summary: Run a release's tests, filter them and print their logs
+solution:
+  notes: |
+    A test is a Pod (or Job) with `helm.sh/hook: test`. It's not created on install: `helm test` creates it,
+    waits for it and reports whether it succeeded. Without a delete policy the Pod stays, so `kubectl logs` can
+    show what it did.
+  script: |
+    mkdir -p kc-web/templates/tests
+    cat > kc-web/templates/tests/test-connection.yaml <<'TPL'
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: {{ include "kc-web.fullname" . }}-test
+      annotations:
+        helm.sh/hook: test
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: wget
+          image: busybox:1.37
+          command: [wget, -qO-, -T, "5", "http://{{ include "kc-web.fullname" . }}:{{ .Values.service.port }}"]
+    TPL
+    helm install web ./kc-web -n "$KC_NS" --wait
+    helm test web -n "$KC_NS"
+checks:
+  - name: release web is deployed
+    type: helm
+    release: web
+    assert:
+      - path: .info.status
+        equals: deployed
+  - name: web-kc-web-test is a test hook and it passed
+    resource: pods
+    objName: web-kc-web-test
+    assert:
+      - path: '.metadata.annotations.helm\.sh/hook'
+        equals: test
+      - path: .status.phase
+        equals: Succeeded
+        message: the test Pod didn't succeed (kubectl logs web-kc-web-test)
+  - name: the test really talks to the Service
+    type: script
+    run: |
+      out=$(kubectl logs web-kc-web-test -n "$KC_NS" 2>/dev/null)
+      case "$out" in *"Welcome to nginx"*) ;; *) echo "the test Pod's log doesn't show the nginx page"; exit 1;; esac
+cleanup:
+  helm:
+    - release: web

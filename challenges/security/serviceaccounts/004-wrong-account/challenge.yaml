@@ -1,0 +1,114 @@
+id: sa-004
+title: Forbidden, with the right Role in place
+category: security
+resource: serviceaccounts
+resources: [pods, roles, rolebindings]
+type: troubleshoot
+difficulty: 4
+description: |
+  Pod `pod-lister` in `kc-sa-004` asks the API for the Pods in its namespace every few seconds, and its log is
+  full of `HTTP 403`. ServiceAccount `lister`, Role `pod-reader` and RoleBinding `lister-reads-pods` were set up
+  for it, and `kubectl auth can-i list pods --as=system:serviceaccount:kc-sa-004:lister` says **yes**.
+
+  Make `pod-lister` get its list (**HTTP 200**). Keep the permissions as they are: `lister` may list Pods and
+  nothing else, and the `default` ServiceAccount gets no permissions.
+hints:
+  - "can-i says the account is fine. Is `pod-lister` actually using that account? `kubectl get pod pod-lister -o yaml | grep -i serviceaccount`."
+  - "A Pod's ServiceAccount can't be changed while it runs: export the Pod, set `serviceAccountName: lister`, and recreate it (`kubectl replace --force`)."
+docs:
+  - title: Configure Service Accounts for Pods
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/
+    summary: Which account a Pod runs as, and how it gets its token
+    explain: pods.spec.serviceAccountName
+  - title: Accessing the Kubernetes API from a Pod
+    url: https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/
+    summary: Call the API with the Pod's mounted token and CA
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: lister
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: pod-reader
+    rules:
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [list]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: lister-reads-pods
+    subjects:
+      - kind: ServiceAccount
+        name: lister
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: pod-reader
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: pod-lister
+    spec:
+      containers:
+        - name: main
+          image: curlimages/curl:8.23.0
+          command:
+            - sh
+            - -c
+            - |
+              sa=/var/run/secrets/kubernetes.io/serviceaccount
+              while true; do
+                code=$(curl -s -o /dev/null -w '%{http_code}' --cacert $sa/ca.crt -H "Authorization: Bearer $(cat $sa/token)" \
+                  https://kubernetes.default.svc/api/v1/namespaces/$(cat $sa/namespace)/pods)
+                echo "list pods: HTTP $code"
+                sleep 5
+              done
+  waitFor: [pod/pod-lister]
+solution:
+  notes: |
+    The RBAC objects are right, but `pod-lister` has no `serviceAccountName`, so it runs as `default`, which may
+    do nothing. `serviceAccountName` is immutable on a running Pod: recreate it with `lister`.
+  script: |
+    kubectl get pod pod-lister -n "$KC_NS" -o json \
+      | sed 's/"serviceAccountName": "default"/"serviceAccountName": "lister"/; s/"serviceAccount": "default"/"serviceAccount": "lister"/' \
+      | kubectl replace --force -f -
+    kubectl wait pod/pod-lister -n "$KC_NS" --for=condition=Ready --timeout=120s
+checks:
+  - name: pod-lister gets HTTP 200
+    type: exec
+    pod: pod-lister
+    timeout: 60s
+    command:
+      - sh
+      - -c
+      - >-
+        sa=/var/run/secrets/kubernetes.io/serviceaccount;
+        curl -s -o /dev/null -w '%{http_code}' --cacert $sa/ca.crt -H "Authorization: Bearer $(cat $sa/token)"
+        https://kubernetes.default.svc/api/v1/namespaces/$(cat $sa/namespace)/pods
+    output:
+      equals: "200"
+  - name: lister can't do more than list Pods
+    type: can-i
+    as: system:serviceaccount:kc-sa-004:lister
+    verb: delete
+    resource: pods
+    expect: false
+  - name: lister can't read Secrets
+    type: can-i
+    as: system:serviceaccount:kc-sa-004:lister
+    verb: list
+    resource: secrets
+    expect: false
+  - name: the default ServiceAccount has no permissions
+    type: can-i
+    as: system:serviceaccount:kc-sa-004:default
+    verb: list
+    resource: pods
+    expect: false

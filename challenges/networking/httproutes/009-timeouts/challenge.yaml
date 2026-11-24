@@ -1,0 +1,149 @@
+id: hr-009
+title: Don't wait forever
+category: networking
+resource: httproutes
+resources: [gateways]
+type: build
+difficulty: 4
+requires: [gateway-api]
+description: |
+  In `kc-hr-009`, Service `reports` (port 80) sits behind Gateway `reports-gw` (HTTP on port 80). Its endpoint
+  `/cgi-bin/report` takes 8 seconds to answer, and clients pile up waiting for it.
+
+  Create HTTPRoute `reports` attached to `reports-gw` for host **`reports.kubecracked.local`**, sending
+  everything to `reports`, where the Gateway gives up on a request after **2 seconds** and answers the client
+  with a gateway timeout (**504**). Fast pages like `/` must keep working.
+
+  > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
+  > and gives every Gateway an address that Pods in the cluster can reach.
+hints:
+  - "HTTPRoute rules have a `timeouts` field. You don't need a filter."
+  - "`timeouts: {request: 2s}` on the rule."
+docs:
+  - title: HTTPRoute
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/
+    summary: Matches, filters and backendRefs of an HTTPRoute
+    explain: httproutes.spec.rules
+  - title: HTTP timeouts
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/http-timeouts/
+    summary: Request and backend request timeouts on HTTPRoute rules
+    explain: httproutes.spec.rules.timeouts
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: reports-cgi
+    data:
+      report: |
+        #!/bin/sh
+        sleep 8
+        printf 'Content-Type: text/plain\r\n\r\nreport done\n'
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: reports
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: reports}
+      template:
+        metadata:
+          labels: {app: reports}
+        spec:
+          containers:
+            - name: web
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - mkdir -p /www/cgi-bin && cp /cgi/report /www/cgi-bin/ && chmod 755 /www/cgi-bin/report && echo index > /www/index.html && exec httpd -f -p 80 -h /www
+              volumeMounts:
+                - name: cgi
+                  mountPath: /cgi
+          volumes:
+            - name: cgi
+              configMap:
+                name: reports-cgi
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: reports
+    spec:
+      selector: {app: reports}
+      ports:
+        - port: 80
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: reports-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/reports, pod/client]
+solution:
+  notes: |
+    `timeouts.request` is how long the Gateway waits for the whole response before giving up with a 504.
+    `timeouts.backendRequest` limits each try to a backend, which matters once retries are involved.
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: reports
+    spec:
+      parentRefs:
+        - name: reports-gw
+      hostnames: [reports.kubecracked.local]
+      rules:
+        - timeouts:
+            request: 2s
+          backendRefs:
+            - name: reports
+              port: 80
+checks:
+  - name: HTTPRoute reports is accepted and its backends resolve
+    resource: httproutes.gateway.networking.k8s.io
+    objName: reports
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: reports is not accepted by its Gateway (kubectl describe httproute reports)
+      - path: '.status.parents[*].conditions[?(@.type=="ResolvedRefs")].status'
+        equals: "True"
+        message: some backendRefs of reports don't resolve (kubectl describe httproute reports)
+  - name: / still answers
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway reports-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "reports-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve reports.kubecracked.local:80:$ip http://reports.kubecracked.local/ || true)
+      [ "$out" = "index" ] || { echo "/ was answered by: ${out:-nothing}"; exit 1; }
+  - name: /cgi-bin/report gets a 504 after about 2 seconds
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway reports-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "reports-gw has no address yet"; exit 1; }
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 7 -o /dev/null -w '%{http_code} %{time_total}' --resolve reports.kubecracked.local:80:$ip http://reports.kubecracked.local/cgi-bin/report || true)
+      code=${out%% *}
+      secs=${out#* }
+      [ "$code" = "504" ] || { echo "/cgi-bin/report answered HTTP ${code:-nothing} after ${secs:-?}s, expected a 504"; exit 1; }
+      [ "${secs%%.*}" -lt 4 ] || { echo "the 504 came after ${secs}s, expected about 2s"; exit 1; }

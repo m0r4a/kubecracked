@@ -22,7 +22,7 @@ hints:
   - "Add a second rule without matches (or with a `/` PathPrefix) for everything else. The more specific match wins."
 docs:
   - title: HTTP routing
-    url: https://gateway-api.sigs.k8s.io/guides/http-routing/
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/http-routing/
     summary: Route by hostname, path and header to different backends
     explain: httproutes.spec.rules.matches
   - title: HTTPRoute

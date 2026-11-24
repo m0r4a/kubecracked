@@ -1,0 +1,60 @@
+id: pods-024
+title: Warn before you enforce
+category: workloads
+resource: pods
+resources: [namespaces]
+type: build
+difficulty: 3
+prereqs: [pods-023]
+description: |
+  The platform team wants namespace `kc-pods-024` on the **restricted** Pod Security Standard eventually, but
+  switching straight to `enforce` would break the teams. Roll it out in steps. Configure the namespace so that:
+
+  - Pods that break **baseline** are **rejected** (privileged containers, host namespaces, ...)
+  - Pods that pass baseline but break **restricted** are **admitted**, and whoever creates them sees a
+    **warning** listing what would fail under restricted
+  - those restricted violations are also recorded in the **audit** log
+hints:
+  - "Pod Security admission reads three labels per namespace, one per mode: `enforce`, `warn` and `audit`. Each one can name a different level."
+  - "`pod-security.kubernetes.io/enforce=baseline`, `.../warn=restricted`, `.../audit=restricted`."
+docs:
+  - title: Pod Security Admission
+    url: https://kubernetes.io/docs/concepts/security/pod-security-admission/
+    summary: The enforce, audit and warn modes and the labels that set them
+  - title: Enforce Pod Security Standards with namespace labels
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/
+    summary: Label a namespace per mode, and check existing Pods with a dry run
+  - title: Pod Security Standards
+    url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+    summary: What privileged, baseline and restricted allow
+solution:
+  notes: |
+    Each mode has its own label and level. `enforce=baseline` blocks the dangerous Pods today, while
+    `warn=restricted` shows users what they'll have to change (kubectl prints the warnings) and
+    `audit=restricted` adds an annotation to the audit log for the platform team. Once the warnings stop, raise
+    `enforce` to `restricted`.
+  script: |
+    kubectl label namespace "$KC_NS" --overwrite \
+      pod-security.kubernetes.io/enforce=baseline \
+      pod-security.kubernetes.io/warn=restricted \
+      pod-security.kubernetes.io/audit=restricted
+checks:
+  - name: a privileged Pod is rejected
+    type: script
+    run: |
+      if kubectl run kc-privileged -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name \
+        --overrides='{"spec":{"containers":[{"name":"kc-privileged","image":"busybox:1.37","securityContext":{"privileged":true}}]}}' > /dev/null 2>&1; then
+        echo "a privileged Pod is admitted"; exit 1
+      fi
+  - name: a plain Pod is admitted with a restricted warning
+    type: script
+    run: |
+      out=$(kubectl run kc-plain -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name 2>&1) || { echo "a Pod that passes baseline is rejected: ${out##*: }"; exit 1; }
+      case "$out" in *'violate PodSecurity "restricted'*) ;; *) echo "no warning about the restricted profile when creating a Pod"; exit 1;; esac
+  - name: restricted violations are audited
+    resource: namespaces
+    objName: kc-pods-024
+    namespace: ""
+    assert:
+      - path: '.metadata.labels.pod-security\.kubernetes\.io/audit'
+        equals: restricted

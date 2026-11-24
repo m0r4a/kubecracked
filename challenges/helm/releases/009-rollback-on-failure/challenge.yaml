@@ -1,0 +1,72 @@
+id: helm-013
+title: An upgrade that undoes itself
+category: helm
+resource: releases
+resources: [deployments]
+type: helm
+difficulty: 4
+requires: [helm]
+prereqs: [helm-003]
+description: |
+  Release `api` (chart `./kc-web` in your workspace) runs in `kc-helm-013`. The team wants to try image tag
+  **`1.99-alpine`**, which may not exist, and nobody wants to stay up to roll back by hand if it breaks.
+
+  Run **one** `helm upgrade` of `api` to `image.tag=1.99-alpine` that **waits** for the new Pods and, if they
+  don't become ready within **60 seconds**, **rolls the release back automatically** to the last working
+  revision.
+
+  When you're done, `api` must be deployed and serving again, and its history must show the failed upgrade and
+  the automatic rollback.
+hints:
+  - "Helm has a flag for this. It implies waiting for the resources to be ready."
+  - "Helm 4: `--rollback-on-failure --timeout 60s`. Helm 3 called it `--atomic`."
+docs:
+  - title: helm upgrade
+    url: https://helm.sh/docs/helm/helm_upgrade/
+    summary: Upgrade flags, including waiting and rolling back on failure
+  - title: helm history
+    url: https://helm.sh/docs/helm/helm_history/
+    summary: Every revision of a release, with its status and description
+setup:
+  script: |
+    helm install api ./kc-web -n "$KC_NS" --wait
+solution:
+  notes: |
+    With `--rollback-on-failure` (`--atomic` in Helm 3) Helm waits for the upgrade's resources and, when they
+    aren't ready before `--timeout`, rolls back to the previous successful revision itself. `helm history api`
+    then shows the failed revision and a new one described as `Rollback to 1`.
+  script: |
+    if helm upgrade --help | grep -q -- --rollback-on-failure; then
+      flag=--rollback-on-failure
+    else
+      flag=--atomic
+    fi
+    helm upgrade api ./kc-web -n "$KC_NS" --set image.tag=1.99-alpine "$flag" --timeout 60s || true
+checks:
+  - name: the last revision is deployed and was an automatic rollback
+    type: helm
+    release: api
+    query: history
+    assert:
+      - path: '.items[-1:].status'
+        equals: deployed
+      - path: '.items[-1:].description'
+        matches: '(?i)rollback'
+        message: the last revision of api is not a rollback (helm history api)
+  - name: the history has the failed upgrade to 1.99-alpine
+    type: script
+    run: |
+      st=$(helm history api -n "$KC_NS" -o json | tr '{' '\n' | grep -c '"status":"failed"' || true)
+      [ "$st" -ge 1 ] || { echo "no failed revision in the history of api"; exit 1; }
+  - name: api serves the working image
+    resource: deployments
+    objName: api-kc-web
+    timeout: 90s
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+      - path: .status.availableReplicas
+        equals: 1
+cleanup:
+  helm:
+    - release: api

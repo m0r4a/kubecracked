@@ -1,0 +1,81 @@
+id: pods-025
+title: A seccomp profile that says no to chmod
+category: workloads
+resource: pods
+type: build
+difficulty: 5
+requires: [node-access]
+prereqs: [pods-011]
+description: |
+  The security team wrote a seccomp profile that blocks every `chmod` system call and installed it on **every
+  node** as `kc/deny-chmod.json`, under the kubelet's seccomp directory (`/var/lib/kubelet/seccomp`).
+
+  Create Pod **`locked`** in `kc-pods-025` (one container `main`, image `busybox:1.37`, command `sleep 86400`)
+  that runs under **that profile**. Inside it, `chmod` must fail with "Operation not permitted" while everything
+  else works as usual.
+hints:
+  - "`securityContext.seccompProfile` takes a type, `RuntimeDefault`, `Unconfined` or `Localhost`. Only one of them reads a file from the node."
+  - "`seccompProfile: {type: Localhost, localhostProfile: kc/deny-chmod.json}`: the path is relative to the kubelet's seccomp directory."
+docs:
+  - title: Restrict a container's syscalls with seccomp
+    url: https://kubernetes.io/docs/tutorials/security/seccomp/
+    summary: Profiles on the node, and how Pods pick one with Localhost
+    explain: pods.spec.securityContext.seccompProfile
+  - title: Configure a security context
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+    summary: Pod and container security settings, seccomp included
+setup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'mkdir -p /var/lib/kubelet/seccomp/kc && cat > /var/lib/kubelet/seccomp/kc/deny-chmod.json <<JSON
+    {
+      "defaultAction": "SCMP_ACT_ALLOW",
+      "syscalls": [
+        {"names": ["chmod", "fchmod", "fchmodat", "fchmodat2"], "action": "SCMP_ACT_ERRNO"}
+      ]
+    }
+    JSON'
+    done
+solution:
+  notes: |
+    A `Localhost` profile is a JSON file the kubelet finds under its seccomp directory on the node where the Pod
+    runs; `localhostProfile` is its path relative to that directory. This one allows everything but the chmod
+    family of system calls, which return EPERM. The profile has to exist on every node the Pod could land on.
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: locked
+    spec:
+      securityContext:
+        seccompProfile:
+          type: Localhost
+          localhostProfile: kc/deny-chmod.json
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+checks:
+  - name: locked runs under a seccomp filter
+    type: exec
+    pod: locked
+    timeout: 60s
+    command: [sh, -c, "grep '^Seccomp:' /proc/1/status"]
+    output:
+      matches: 'Seccomp:\s+2'
+  - name: chmod fails inside locked
+    type: exec
+    pod: locked
+    fail: true
+    command: [sh, -c, "touch /tmp/x && chmod 600 /tmp/x"]
+  - name: everything else still works
+    type: exec
+    pod: locked
+    command: [sh, -c, "touch /tmp/y && echo ok > /tmp/y && cat /tmp/y"]
+    output:
+      equals: ok
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'rm -rf /var/lib/kubelet/seccomp/kc'
+    done

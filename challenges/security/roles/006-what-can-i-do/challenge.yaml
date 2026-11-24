@@ -1,0 +1,100 @@
+id: role-007
+title: What can this ServiceAccount delete?
+category: security
+resource: roles
+resources: [selfsubjectrulesreviews, rolebindings, clusterroles]
+type: rbac
+difficulty: 3
+description: |
+  An audit asks a simple question about ServiceAccount `reporter` in `kc-role-007`: **which resources can it
+  delete in that namespace?** Its permissions come from more than one binding, so reading a single Role won't
+  give you the whole answer.
+
+  Write the resource names (plural, like `kubectl api-resources` prints them, without the API group), **one per
+  line**, into `answer.txt` in the workspace.
+hints:
+  - "kubectl can ask the API server for the complete list of what a subject may do in a namespace, combining every binding."
+  - "`kubectl auth can-i --list --as=system:serviceaccount:kc-role-007:reporter -n kc-role-007`, then look for `delete` in the Verbs column."
+docs:
+  - title: kubectl auth can-i
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/
+    summary: Check one action, or list everything a subject may do with --list
+  - title: Checking API access
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access
+    summary: SelfSubjectAccessReview and SelfSubjectRulesReview, the APIs behind can-i
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: reporter
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: reporter
+    rules:
+      - apiGroups: [""]
+        resources: [pods, configmaps, services]
+        verbs: [get, list, watch]
+      - apiGroups: [batch]
+        resources: [jobs]
+        verbs: [get, list, delete]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: reporter
+    subjects:
+      - kind: ServiceAccount
+        name: reporter
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: reporter
+  script: |
+    kubectl apply -f - <<YAML
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: kc-role-007-janitor
+    rules:
+      - apiGroups: [""]
+        resources: [pods, events]
+        verbs: [delete, deletecollection]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: janitor
+      namespace: $KC_NS
+    subjects:
+      - kind: ServiceAccount
+        name: reporter
+        namespace: $KC_NS
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: kc-role-007-janitor
+    YAML
+solution:
+  notes: |
+    `kubectl auth can-i --list` sends a SelfSubjectRulesReview (with `--as`, impersonating `reporter`) and prints
+    the union of every rule that applies in the namespace. `reporter` can delete `jobs` (Role `reporter`) and
+    `pods` and `events` (ClusterRole `kc-role-007-janitor`, bound in the namespace by RoleBinding `janitor`).
+  script: |
+    printf 'events\njobs\npods\n' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt lists every resource reporter can delete
+    type: script
+    run: |
+      got=$(grep -v '^[[:space:]]*#' "$KC_WORKSPACE/answer.txt" | tr 'A-Z, ' 'a-z\n\n' | sed 's/\..*//; /^$/d' | sort -u | tr '\n' ' ')
+      [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+      want=$(kubectl auth can-i --list --as="system:serviceaccount:$KC_NS:reporter" -n "$KC_NS" --no-headers \
+        | awk '$NF ~ /delete/ {print $1}' | sed 's/\..*//' | sort -u | tr '\n' ' ')
+      [ "$got" = "$want" ] || { echo "that's not the full list (or it has extra resources): $got"; exit 1; }
+cleanup:
+  resources:
+    - {resource: clusterroles, name: kc-role-007-janitor}

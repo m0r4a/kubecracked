@@ -30,7 +30,7 @@ docs:
     summary: Listeners, addresses and which routes may attach
     explain: gateways.spec.listeners
   - title: Getting started with Gateway API
-    url: https://gateway-api.sigs.k8s.io/guides/getting-started/
+    url: https://gateway-api.sigs.k8s.io/guides/getting-started/introduction/
     summary: Install, then create a Gateway and a simple route
 setup:
   manifests: |

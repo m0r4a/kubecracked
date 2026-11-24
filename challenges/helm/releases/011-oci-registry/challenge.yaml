@@ -1,0 +1,108 @@
+id: helm-015
+title: Charts from an OCI registry
+category: helm
+resource: releases
+resources: [charts, services]
+type: helm
+difficulty: 5
+requires: [helm]
+prereqs: [helm-001]
+description: |
+  The team stops sharing chart folders and publishes charts to the same kind of registry as their images. A
+  plain-HTTP registry runs in `kc-helm-015` as Service **`registry`** (port 5000).
+
+  1. **Package** `./kc-web` (in your workspace) and **push** it to the registry under the repository path
+     **`charts`**, so it ends up as `oci://<registry>/charts/kc-web`, version `0.1.0`.
+  2. **Install** release **`web`** in `kc-helm-015` **from the registry** (not from the folder).
+
+  The registry speaks plain HTTP: tell Helm so. To reach it from your machine, port-forward the Service.
+hints:
+  - "`helm package ./kc-web` creates `kc-web-0.1.0.tgz`. `kubectl port-forward -n kc-helm-015 svc/registry 5000:5000` in another terminal makes the registry `localhost:5000`."
+  - "`helm push kc-web-0.1.0.tgz oci://localhost:5000/charts --plain-http`, then `helm install web oci://localhost:5000/charts/kc-web --version 0.1.0 -n kc-helm-015 --plain-http`."
+docs:
+  - title: Use OCI-based registries
+    url: https://helm.sh/docs/topics/registries/
+    summary: Push and install charts with oci:// references
+  - title: helm push
+    url: https://helm.sh/docs/helm/helm_push/
+    summary: Upload a packaged chart to a registry
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: registry
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: registry}
+      template:
+        metadata:
+          labels: {app: registry}
+        spec:
+          containers:
+            - name: registry
+              image: registry:3.1.2
+              ports:
+                - containerPort: 5000
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: registry
+    spec:
+      selector: {app: registry}
+      ports:
+        - port: 5000
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/registry, pod/client]
+solution:
+  notes: |
+    Helm 3.8+ stores charts in OCI registries: `helm push` uploads the packaged chart as an artifact whose
+    repository is the path plus the chart name (`charts/kc-web`) and whose tag is the chart version. `helm
+    install oci://...` pulls it like an image. `--plain-http` is needed because this registry has no TLS.
+  script: |
+    helm package ./kc-web > /dev/null
+    kubectl port-forward -n "$KC_NS" svc/registry :5000 > pf.log 2>&1 &
+    pf=$!
+    for _ in $(seq 1 30); do grep -q 'Forwarding from 127.0.0.1' pf.log && break; sleep 1; done
+    port=$(grep -o '127.0.0.1:[0-9]*' pf.log | head -1 | cut -d: -f2)
+    helm push kc-web-0.1.0.tgz "oci://localhost:$port/charts" --plain-http
+    helm install web "oci://localhost:$port/charts/kc-web" --version 0.1.0 -n "$KC_NS" --plain-http --wait
+    kill "$pf"
+    rm -f pf.log
+checks:
+  - name: the registry has charts/kc-web 0.1.0
+    type: exec
+    pod: client
+    timeout: 30s
+    command: [curl, -s, -m, "3", "http://registry:5000/v2/charts/kc-web/tags/list"]
+    output:
+      contains: 0.1.0
+  - name: release web is deployed from kc-web 0.1.0
+    type: helm
+    release: web
+    query: history
+    assert:
+      - path: '.items[-1:].chart'
+        equals: kc-web-0.1.0
+      - path: '.items[-1:].status'
+        equals: deployed
+  - name: web was pulled from the registry
+    type: script
+    run: |
+      # Only a pull downloads the chart's blobs (GET); a push just checks them (HEAD) and uploads them.
+      kubectl logs deployment/registry -n "$KC_NS" 2>/dev/null | grep -q '"GET /v2/charts/kc-web/blobs/' \
+        || { echo "nobody pulled charts/kc-web from the registry: install it with oci://"; exit 1; }
+cleanup:
+  helm:
+    - release: web

@@ -1,0 +1,85 @@
+id: role-008
+title: Act as the pipeline, nothing more
+category: security
+resource: roles
+resources: [rolebindings, serviceaccounts]
+type: rbac
+difficulty: 4
+description: |
+  Tester `tess` (user name `tess`) has no permissions in `kc-role-008`, and that's how it should stay.
+  To debug the release pipeline, `tess` needs to run commands **as ServiceAccount `deployer`** in that namespace
+  (`kubectl --as=system:serviceaccount:kc-role-008:deployer ...`).
+
+  Allow `tess` to **impersonate** `deployer`, and only `deployer`: not ServiceAccount `admin-bot`, which also
+  lives in `kc-role-008`.
+hints:
+  - "Impersonation is a verb like any other: `impersonate`, on the resource the subject is (`users`, `groups` or `serviceaccounts`)."
+  - "A Role in `kc-role-008` with `resources: [serviceaccounts]`, `verbs: [impersonate]`, `resourceNames: [deployer]`, bound to `kind: User, name: tess`."
+docs:
+  - title: User impersonation
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authentication/#user-impersonation
+    summary: How --as works and the RBAC rules that allow it
+  - title: Using RBAC authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: Roles, RoleBindings and resourceNames
+    explain: roles.rules.resourceNames
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: deployer
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: admin-bot
+solution:
+  notes: |
+    Impersonating a ServiceAccount needs the `impersonate` verb on `serviceaccounts`. A Role keeps it to the
+    namespace and `resourceNames` to one account. When `tess` runs `kubectl --as=system:serviceaccount:...:deployer`,
+    the API server checks the impersonation right first, then authorizes the request as `deployer`.
+  manifests: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: impersonate-deployer
+    rules:
+      - apiGroups: [""]
+        resources: [serviceaccounts]
+        verbs: [impersonate]
+        resourceNames: [deployer]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: tess-impersonates-deployer
+    subjects:
+      - kind: User
+        name: tess
+        apiGroup: rbac.authorization.k8s.io
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: impersonate-deployer
+checks:
+  - name: tess can impersonate deployer
+    type: can-i
+    as: tess
+    verb: impersonate
+    resource: serviceaccounts
+    objName: deployer
+    expect: true
+  - name: tess cannot impersonate admin-bot
+    type: can-i
+    as: tess
+    verb: impersonate
+    resource: serviceaccounts
+    objName: admin-bot
+    expect: false
+  - name: tess still has no direct permissions
+    type: can-i
+    as: tess
+    verb: list
+    resource: pods
+    expect: false
