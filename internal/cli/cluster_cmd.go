@@ -37,7 +37,7 @@ func clusterCmd(app **App) *cobra.Command {
 	up.Flags().StringVar(&o.Name, "name", "", "cluster name (default from config, else kubecracked)")
 	up.Flags().StringVar(&o.Kubeconfig, "write-kubeconfig", "", "where to write the kubeconfig (default ~/.local/share/kubecracked/kind-<name>.kubeconfig)")
 	up.Flags().IntVar(&o.Workers, "workers", 0, "worker nodes (default from config, else 2)")
-	up.Flags().StringVar(&o.NodeImage, "node-image", "", "kindest/node image (default from config, else kind's default)")
+	up.Flags().StringVar(&o.NodeImage, "node-image", "", "kindest/node image (default from config, else "+cluster.DefaultNodeImage+")")
 	up.Flags().StringVar(&o.CiliumVersion, "cilium-version", "", "Cilium chart version (default from config, else latest)")
 
 	var name string

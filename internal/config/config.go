@@ -51,7 +51,7 @@ type Cluster struct {
 	Mode string `json:"mode,omitempty"`
 	// Name of the kind cluster (default "kubecracked").
 	Name string `json:"name,omitempty"`
-	// NodeImage pins kindest/node; empty uses the default of your kind version.
+	// NodeImage pins kindest/node; empty uses cluster.DefaultNodeImage.
 	NodeImage string `json:"nodeImage,omitempty"`
 	// CiliumVersion pins the Cilium Helm chart; empty installs the latest.
 	CiliumVersion string `json:"ciliumVersion,omitempty"`
@@ -166,7 +166,7 @@ cluster:
   mode: kind
   name: kubecracked
   workers: 2
-  # nodeImage: kindest/node:v1.34.0   # empty = default image of your kind version
+  # nodeImage: kindest/node:v1.36.4   # empty = the newest Kubernetes kc's Cilium supports
   # ciliumVersion: 1.20.5             # empty = latest chart
 
 # Only for cluster.mode: existing.

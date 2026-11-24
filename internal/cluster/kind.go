@@ -28,6 +28,11 @@ const (
 	// CRDs can break its Gateway controller.
 	gatewayAPIVersion = "v1.6.3"
 	gatewayAPICRDs    = "https://github.com/kubernetes-sigs/gateway-api/releases/download/" + gatewayAPIVersion + "/standard-install.yaml"
+
+	// DefaultNodeImage is the newest Kubernetes the installed Cilium supports
+	// (see its Kubernetes compatibility matrix), built for kind v0.33. kind's
+	// own default (v1.37) is newer than Cilium 1.20 supports.
+	DefaultNodeImage = "kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed"
 )
 
 // gatewayPool gives LoadBalancer IPs to the Services Cilium creates for
@@ -50,7 +55,7 @@ type Options struct {
 	Name string
 	// Kubeconfig is where the cluster's kubeconfig is written.
 	Kubeconfig string
-	// NodeImage pins the kindest/node image; empty uses kind's default.
+	// NodeImage is the kindest/node image; empty uses DefaultNodeImage.
 	NodeImage string
 	// CiliumVersion pins the Cilium chart; empty installs the latest.
 	CiliumVersion string
@@ -148,10 +153,11 @@ func Up(ctx context.Context, o Options) error {
 		}
 	} else {
 		o.Log("creating kind cluster %s (1 control plane + %d workers)", o.Name, o.Workers)
-		args := []string{"create", "cluster", "--name", o.Name, "--kubeconfig", o.Kubeconfig, "--config", "-"}
-		if o.NodeImage != "" {
-			args = append(args, "--image", o.NodeImage)
+		image := o.NodeImage
+		if image == "" {
+			image = DefaultNodeImage
 		}
+		args := []string{"create", "cluster", "--name", o.Name, "--kubeconfig", o.Kubeconfig, "--config", "-", "--image", image}
 		if r := kube.Run(ctx, kindConfig(o.Workers), nil, "", "kind", args...); r.ExitCode != 0 {
 			return fmt.Errorf("kind create cluster: %s", r.Output())
 		}

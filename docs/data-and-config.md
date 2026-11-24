@@ -115,7 +115,7 @@ cluster:
   mode: kind                   # kind (default, managed by kc) | existing
   name: kubecracked
   workers: 2
-  # nodeImage: kindest/node:v1.34.0   # empty = default of your kind version
+  # nodeImage: kindest/node:v1.36.4   # empty = the newest Kubernetes kc's Cilium supports
   # ciliumVersion: 1.20.5             # empty = latest chart
 kubeconfig: ""                 # existing mode only; empty = same as kubectl
 context: ""
