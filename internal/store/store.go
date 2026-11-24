@@ -4,8 +4,10 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -299,11 +301,7 @@ func streaks(perDay map[string]int, today time.Time) (int, int) {
 		cur++
 		d = d.AddDate(0, 0, -1)
 	}
-	var days []string
-	for k := range perDay {
-		days = append(days, k)
-	}
-	sort.Strings(days)
+	days := slices.Sorted(maps.Keys(perDay))
 	best, run := 0, 0
 	var prev time.Time
 	for i, k := range days {
