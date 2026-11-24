@@ -1,0 +1,66 @@
+id: ds-007
+title: No agent on the control plane
+category: workloads
+resource: daemonsets
+resources:
+- nodes
+type: troubleshoot
+difficulty: 4
+tags:
+- cka
+prereqs:
+- ds-001
+description: |
+  DaemonSet `node-agent` in `kc-ds-007` collects logs from every node, but there's no agent on the control plane
+  node, so its logs are missing.
+
+  Make `node-agent` run, Ready, on **every** node of the cluster, control plane included. Don't change the nodes.
+hints:
+- '`kubectl describe node` on the control plane: what keeps ordinary Pods off it?'
+- A taint. The DaemonSet's Pods need a toleration for it.
+docs:
+- title: Taints and tolerations
+  url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+  summary: How taints keep Pods off nodes, and tolerations let them back
+  explain: pods.spec.tolerations
+- title: DaemonSet
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+  summary: Which nodes a DaemonSet runs on, and the tolerations it adds by itself
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: node-agent
+    spec:
+      selector:
+        matchLabels: {app: node-agent}
+      template:
+        metadata:
+          labels: {app: node-agent}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: agent
+              image: busybox:1.37
+              command: [sleep, "86400"]
+  waitFor:
+  - daemonset/node-agent
+solution:
+  notes: |
+    Control plane nodes carry the taint `node-role.kubernetes.io/control-plane:NoSchedule`, and DaemonSets only tolerate
+    a few taints by themselves (not-ready, unreachable, disk pressure...), not that one. Node agents (log shippers, CNI,
+    monitoring) add a toleration for it, or tolerate everything with `operator: Exists`.
+  script: |
+    kubectl patch daemonset node-agent -n "$KC_NS" --type json -p '[{"op":"add","path":"/spec/template/spec/tolerations","value":[{"key":"node-role.kubernetes.io/control-plane","operator":"Exists","effect":"NoSchedule"}]}]'
+    kubectl rollout status daemonset/node-agent -n "$KC_NS" --timeout=120s
+checks:
+- name: node-agent is Ready on every node
+  type: script
+  timeout: 120s
+  run: |
+    nodes=$(kubectl get nodes -o name | grep -c .)
+    desired=$(kubectl get daemonset node-agent -n "$KC_NS" -o jsonpath='{.status.desiredNumberScheduled}')
+    ready=$(kubectl get daemonset node-agent -n "$KC_NS" -o jsonpath='{.status.numberReady}')
+    [ "$desired" = "$nodes" ] || { echo "node-agent is scheduled on $desired of $nodes nodes"; exit 1; }
+    [ "$ready" = "$nodes" ] || { echo "$ready of $nodes node-agent Pods are Ready"; exit 1; }

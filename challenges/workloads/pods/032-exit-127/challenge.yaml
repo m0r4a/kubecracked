@@ -1,0 +1,61 @@
+id: pods-032
+title: A shell that isn't there
+category: workloads
+resource: pods
+type: troubleshoot
+difficulty: 3
+tags:
+- cka
+- ckad
+prereqs:
+- pods-001
+description: |
+  Pod `worker` in `kc-pods-032` never runs: it fails right at the start, again and again.
+
+  Get `worker` running with the same image (`busybox:1.37`) and the same work: print `worker started`, then wait.
+hints:
+- '`kubectl describe pod worker`: read the container''s last state and the events. Which executable can''t be found?'
+- 'busybox has `sh`, not `bash`. A Pod''s command can''t be edited: replace the Pod.'
+docs:
+- title: Pods
+  url: https://kubernetes.io/docs/concepts/workloads/pods/
+  summary: What a Pod is, and which of its fields can change after creation
+  explain: pods.spec.containers.command
+- title: Define a command and arguments for a container
+  url: https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/
+  summary: command, args, and running a shell command
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: worker
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: worker
+          image: busybox:1.37
+          command: [bash, -c, "echo worker started; sleep 86400"]
+solution:
+  notes: |
+    The command runs `bash`, which busybox doesn't ship: the runtime fails with `executable file not found` (exit code
+    127, "command not found", when a shell runs it). Small images often only have `sh`. Most Pod fields are immutable,
+    so the fix is a new Pod: `kubectl replace --force` deletes and recreates it.
+  script: |
+    kubectl get pod worker -n "$KC_NS" -o yaml | sed 's/- bash$/- sh/' | kubectl replace --force -f - > /dev/null
+    kubectl wait pod/worker -n "$KC_NS" --for=condition=Ready --timeout=60s
+checks:
+- name: worker is running busybox:1.37
+  resource: pods
+  objName: worker
+  timeout: 60s
+  assert:
+  - path: .status.phase
+    equals: Running
+  - path: .spec.containers[0].image
+    equals: busybox:1.37
+- name: worker printed worker started
+  type: script
+  timeout: 30s
+  run: |
+    kubectl logs worker -n "$KC_NS" 2>/dev/null | grep -qx 'worker started' || { echo "worker didn't print worker started"; exit 1; }

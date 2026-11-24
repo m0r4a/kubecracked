@@ -1,0 +1,87 @@
+id: pods-034
+title: The second init container finds nothing
+category: workloads
+resource: pods
+type: troubleshoot
+difficulty: 4
+tags:
+- cka
+- ckad
+prereqs:
+- pods-001
+description: |
+  Pod `app` in `kc-pods-034` is stuck in `Init:Error`. Its first init container, `render`, writes the config file;
+  the second, `check`, makes sure it's there before the app starts.
+
+  Get `app` running, keeping both init containers and their commands. The app must find the rendered file at
+  `/data/config.txt`.
+hints:
+- '`kubectl logs app -c check`: what doesn''t it find, and where does it look?'
+- 'Compare which **volume** each container mounts. A Pod''s spec can''t be edited much: recreate it.'
+docs:
+- title: Init containers
+  url: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+  summary: How init containers run in order and share data through volumes
+  explain: pods.spec.initContainers.volumeMounts
+- title: Volumes
+  url: https://kubernetes.io/docs/concepts/storage/volumes/
+  summary: Volumes are shared only by containers that mount them
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: app
+    spec:
+      terminationGracePeriodSeconds: 1
+      initContainers:
+        - name: render
+          image: busybox:1.37
+          command: [sh, -c, "echo generated > /work/config.txt"]
+          volumeMounts:
+            - name: work
+              mountPath: /work
+        - name: check
+          image: busybox:1.37
+          command: [sh, -c, "test -s /data/config.txt"]
+          volumeMounts:
+            - name: scratch
+              mountPath: /data
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - name: work
+              mountPath: /data
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: scratch
+          emptyDir: {}
+solution:
+  notes: |
+    `render` writes to volume `work`, but `check` mounts `scratch`, an empty volume of its own, at `/data`: the file isn't
+    there, so the init container fails and the Pod never starts. Containers share data only through the **same** volume;
+    the mount path can differ per container.
+  script: |
+    kubectl get pod app -n "$KC_NS" -o yaml | sed '/name: check/,/name: scratch/ s/name: scratch/name: work/' | kubectl replace --force -f - > /dev/null
+    kubectl wait pod/app -n "$KC_NS" --for=condition=Ready --timeout=60s
+checks:
+- name: the app finds the rendered file
+  type: exec
+  pod: app
+  timeout: 60s
+  command:
+  - cat
+  - /data/config.txt
+  output:
+    equals: generated
+- name: both init containers are still there
+  resource: pods
+  objName: app
+  assert:
+  - path: .spec.initContainers[*].name
+    equals: render check
+  - path: .spec.initContainers[?(@.name=="check")].command
+    matches: test -s /data/config.txt

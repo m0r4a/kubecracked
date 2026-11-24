@@ -1,0 +1,97 @@
+id: pods-033
+title: Read-only, but nginx needs to write
+category: workloads
+resource: pods
+type: troubleshoot
+difficulty: 5
+tags:
+- ckad
+- cks
+prereqs:
+- pods-001
+description: |
+  Security made Pod `web` in `kc-pods-033` run with a **read-only root filesystem**. Since then nginx crashes at start.
+
+  Get `web` serving its default page on port 80 again. The root filesystem must stay read-only.
+hints:
+- '`kubectl logs web --previous`: where does nginx try to write?'
+- 'Keep `readOnlyRootFilesystem: true` and give nginx writable `emptyDir` volumes exactly where it writes.'
+docs:
+- title: Configure a security context
+  url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+  summary: readOnlyRootFilesystem and other container hardening
+  explain: pods.spec.containers.securityContext.readOnlyRootFilesystem
+- title: 'Volumes: emptyDir'
+  url: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
+  summary: Scratch space that lives as long as the Pod
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          securityContext:
+            readOnlyRootFilesystem: true
+solution:
+  notes: |
+    nginx writes temp files under `/var/cache/nginx` and its PID file under `/run` (also `/var/run`). A read-only root
+    filesystem stops all of that, so it exits at start. `emptyDir` volumes on exactly those paths keep the image itself
+    read-only, which blocks an attacker from changing binaries or config, while the app still gets the scratch space it
+    needs.
+  script: |
+    kubectl delete pod web -n "$KC_NS" --wait=true
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          securityContext:
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: cache
+              mountPath: /var/cache/nginx
+            - name: run
+              mountPath: /run
+      volumes:
+        - name: cache
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+    YAML
+    kubectl wait pod/web -n "$KC_NS" --for=condition=Ready --timeout=60s
+checks:
+- name: web serves its default page
+  type: exec
+  pod: web
+  timeout: 60s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://127.0.0.1/
+  output:
+    contains: Welcome to nginx
+- name: the root filesystem is read-only
+  resource: pods
+  objName: web
+  assert:
+  - path: .spec.containers[0].securityContext.readOnlyRootFilesystem
+    equals: true
+- name: nothing can be written to the image
+  type: exec
+  pod: web
+  fail: true
+  command:
+  - touch
+  - /etc/nginx/kc-probe
