@@ -1,0 +1,99 @@
+id: cleanup-005
+title: Orphans still taking traffic
+category: cluster
+resource: replicasets
+resources: [pods, deployments, services]
+type: cleanup
+difficulty: 4
+prereqs: [cleanup-002]
+description: |
+  In `kc-cleanup-005`, someone retired Deployment `api-old` with `kubectl delete --cascade=orphan`. The Deployment
+  is gone, but its ReplicaSet and Pods kept running, and since they carry `app=api`, Service `api` still sends
+  them part of the traffic. Deployment `api` (the current version) runs next to them.
+
+  Remove **everything left from `api-old`**, and **nothing else**: Deployment `api`, its ReplicaSet and Pods, and
+  Service `api` must be the same objects afterwards (kc compares their UIDs, so recreating or deleting the
+  namespace won't pass). Service `api` must then only reach the current version.
+hints:
+  - "`kubectl get rs,pods -l app=api --show-labels` and look at `ownerReferences`: what owns the old ReplicaSet now?"
+  - "The orphans carry `version=old`. Deleting the ReplicaSet (`kubectl delete rs -l version=old`) also deletes its Pods, since it still owns them."
+docs:
+  - title: Garbage collection
+    url: https://kubernetes.io/docs/concepts/architecture/garbage-collection/
+    summary: Owners, dependents and what --cascade=orphan leaves behind
+  - title: Labels and selectors
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
+    summary: Select exactly the objects you mean to delete
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api-old
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api, version: old}
+      template:
+        metadata:
+          labels: {app: api, version: old}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.26-alpine
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api, version: new}
+      template:
+        metadata:
+          labels: {app: api, version: new}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports: [{port: 80}]
+  waitFor: [deployment/api-old, deployment/api]
+  script: |
+    kubectl delete deployment api-old -n "$KC_NS" --cascade=orphan
+    { kubectl get deployment,service api -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+      kubectl get rs,pods -n "$KC_NS" -l version=new -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+    } | sort > "$KC_WORKSPACE/.keep"
+solution:
+  notes: |
+    `--cascade=orphan` deletes an owner but removes the `ownerReferences` from its dependents, so the ReplicaSet
+    lives on and keeps its Pods. It still owns them, so deleting it cascades as usual. A label that only the
+    leftovers have (`version=old`) makes the delete precise.
+  script: |
+    kubectl delete rs -n "$KC_NS" -l version=old --wait=true
+checks:
+  - name: nothing of api-old is left
+    type: script
+    timeout: 60s
+    run: |
+      left=$(kubectl get rs,pods -n "$KC_NS" -l version=old -o name 2>/dev/null)
+      [ -z "$left" ] || { echo "still there: $(echo $left)"; exit 1; }
+  - name: api, its ReplicaSet, its Pods and Service api are the same objects
+    type: script
+    run: |
+      now=$( { kubectl get deployment,service api -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+               kubectl get rs,pods -n "$KC_NS" -l version=new -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+             } 2>/dev/null | sort)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "the current version was deleted, recreated or restarted: clean up only the leftovers"; exit 1; }
+  - name: Service api only reaches the current version
+    type: script
+    run: |
+      n=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=api -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c true || true)
+      [ "$n" = "2" ] || { echo "Service api has $n ready endpoints, expected the 2 Pods of api"; exit 1; }

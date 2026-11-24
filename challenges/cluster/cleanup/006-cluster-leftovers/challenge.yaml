@@ -1,0 +1,112 @@
+id: cleanup-006
+title: A tool uninstalled, its cluster objects not
+category: cluster
+resource: namespaces
+resources: [clusterroles, clusterrolebindings, priorityclasses, storageclasses]
+type: cleanup
+difficulty: 5
+namespace: ""
+prereqs: [cleanup-002]
+description: |
+  A monitoring tool was "uninstalled" by deleting its namespace. Everything it created **outside** that namespace
+  is still in the cluster: cluster-scoped objects of several kinds, and one more namespace. All of them carry the
+  label **`app.kubernetes.io/part-of=kc-legacy-monitor`**.
+
+  Find and delete **every object with that label**, of every kind. The objects of the tool that replaced it
+  (labelled `app.kubernetes.io/part-of=kc-new-monitor`) must stay untouched: kc compares their UIDs.
+hints:
+  - "There's no single command for every kind. `kubectl api-resources --namespaced=false -o name` lists the cluster-scoped kinds; try a label selector on each."
+  - "`kubectl get clusterroles,clusterrolebindings,priorityclasses,storageclasses,namespaces -l app.kubernetes.io/part-of=kc-legacy-monitor`, then the same with `delete`."
+docs:
+  - title: Recommended labels
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
+    summary: The app.kubernetes.io labels, part-of included, that tools put on what they create
+  - title: Namespaces
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+    summary: Which objects live in namespaces, and which don't
+setup:
+  script: |
+    for tool in kc-legacy-monitor kc-new-monitor; do
+      short=${tool#kc-}
+      kubectl apply -f - <<YAML
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: kc-$short-reader
+      labels: {app.kubernetes.io/part-of: $tool}
+    rules:
+      - apiGroups: [""]
+        resources: [pods, nodes]
+        verbs: [get, list, watch]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: kc-$short-reader
+      labels: {app.kubernetes.io/part-of: $tool}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: kc-$short-reader
+    subjects:
+      - kind: ServiceAccount
+        name: monitor
+        namespace: kc-$short
+    ---
+    apiVersion: scheduling.k8s.io/v1
+    kind: PriorityClass
+    metadata:
+      name: kc-$short-agents
+      labels: {app.kubernetes.io/part-of: $tool}
+    value: 100000
+    ---
+    apiVersion: storage.k8s.io/v1
+    kind: StorageClass
+    metadata:
+      name: kc-$short-tsdb
+      labels: {app.kubernetes.io/part-of: $tool}
+    provisioner: kubernetes.io/no-provisioner
+    volumeBindingMode: WaitForFirstConsumer
+    ---
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: kc-$short-exporters
+      labels: {app.kubernetes.io/part-of: $tool, kubecracked.dev/challenge: cleanup-006}
+    YAML
+    done
+    kubectl get clusterroles,clusterrolebindings,priorityclasses,storageclasses,namespaces \
+      -l app.kubernetes.io/part-of=kc-new-monitor -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort > "$KC_WORKSPACE/.keep"
+solution:
+  notes: |
+    Deleting a namespace only deletes what lives in it. ClusterRoles, ClusterRoleBindings, PriorityClasses,
+    StorageClasses and other namespaces survive, and a consistent label is the only practical way to find them.
+    That's why Helm and operators label everything they create.
+  script: |
+    kubectl delete clusterroles,clusterrolebindings,priorityclasses,storageclasses,namespaces \
+      -l app.kubernetes.io/part-of=kc-legacy-monitor --wait=true
+checks:
+  - name: nothing labelled part-of=kc-legacy-monitor is left
+    type: script
+    timeout: 90s
+    run: |
+      left=$(kubectl get clusterroles,clusterrolebindings,priorityclasses,storageclasses,namespaces \
+        -l app.kubernetes.io/part-of=kc-legacy-monitor -o name 2>/dev/null)
+      [ -z "$left" ] || { echo "still there: $(echo $left)"; exit 1; }
+  - name: the new tool's objects are untouched
+    type: script
+    run: |
+      now=$(kubectl get clusterroles,clusterrolebindings,priorityclasses,storageclasses,namespaces \
+        -l app.kubernetes.io/part-of=kc-new-monitor -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "objects of kc-new-monitor were deleted or recreated"; exit 1; }
+cleanup:
+  namespaces: [kc-legacy-monitor-exporters, kc-new-monitor-exporters]
+  resources:
+    - {resource: clusterroles, name: kc-legacy-monitor-reader}
+    - {resource: clusterrolebindings, name: kc-legacy-monitor-reader}
+    - {resource: priorityclasses, name: kc-legacy-monitor-agents}
+    - {resource: storageclasses, name: kc-legacy-monitor-tsdb}
+    - {resource: clusterroles, name: kc-new-monitor-reader}
+    - {resource: clusterrolebindings, name: kc-new-monitor-reader}
+    - {resource: priorityclasses, name: kc-new-monitor-agents}
+    - {resource: storageclasses, name: kc-new-monitor-tsdb}

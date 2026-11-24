@@ -1,0 +1,178 @@
+id: cleanup-007
+title: Spring cleaning, by the rules
+category: cluster
+resource: pods
+resources: [jobs, replicasets, deployments]
+type: cleanup
+difficulty: 6
+prereqs: [cleanup-004, cleanup-005]
+description: |
+  `kc-cleanup-007` is a production namespace that nobody has cleaned in months. Clean it **by these rules**, and
+  only these:
+
+  1. Delete every **finished Job** (completed or failed), with its Pods. CronJob `nightly` stays.
+  2. Delete every **bare Pod** (not managed by any controller) that has **finished**, succeeded or failed.
+     Bare Pods that are still running stay.
+  3. Deployment `web` keeps at most **1 old ReplicaSet**, from now on and **automatically**: the extra ones go.
+
+  Everything else is production and must be **the same objects** afterwards: Deployment `web` with its current
+  ReplicaSet and Pods, Service `web`, ConfigMap `app-config`, CronJob `nightly` and Pod `debug-shell`. kc compares
+  their UIDs: deleting the namespace, or recreating anything, fails the challenge.
+hints:
+  - "Field selectors filter Pods by phase: `kubectl get pods --field-selector=status.phase=Succeeded`. A bare Pod has no `ownerReferences`."
+  - "Finished Jobs have a `Complete` or `Failed` condition (`kubectl get jobs`, COMPLETIONS / STATUS). Deleting a Job deletes its Pods."
+  - "`spec.revisionHistoryLimit: 1` on the Deployment: the controller prunes the older ReplicaSets itself."
+docs:
+  - title: Clean up finished Jobs automatically
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#clean-up-finished-jobs-automatically
+    summary: TTLs and history limits, so this doesn't pile up again
+  - title: Field selectors
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/
+    summary: Select Pods by phase and other fields
+  - title: Clean up policy
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#clean-up-policy
+    summary: revisionHistoryLimit and the old ReplicaSets it keeps
+    explain: deployments.spec.revisionHistoryLimit
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: app-config
+    data:
+      mode: production
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              env:
+                - {name: BUILD, value: "1"}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: nightly
+    spec:
+      schedule: "0 3 * * *"
+      suspend: true
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: Never
+              containers:
+                - name: report
+                  image: busybox:1.37
+                  command: [echo, report]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: debug-shell
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/web, pod/debug-shell]
+  script: |
+    for b in 2 3 4 5; do
+      kubectl set env deployment/web BUILD=$b -n "$KC_NS" > /dev/null
+      kubectl rollout status deployment web -n "$KC_NS" --timeout=120s > /dev/null
+    done
+    for i in 1 2 3; do kubectl create job "nightly-manual-$i" --from=cronjob/nightly -n "$KC_NS" > /dev/null; done
+    kubectl apply -n "$KC_NS" -f - > /dev/null <<'YAML'
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: failed-migration
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: migrate
+              image: busybox:1.37
+              command: [sh, -c, "exit 1"]
+    YAML
+    for i in 1 2 3; do
+      kubectl run "smoke-test-$i" -n "$KC_NS" --image=busybox:1.37 --restart=Never -- echo ok > /dev/null
+    done
+    kubectl run crashed-tool -n "$KC_NS" --image=busybox:1.37 --restart=Never -- sh -c 'exit 3' > /dev/null
+    kubectl wait job/nightly-manual-1 job/nightly-manual-2 job/nightly-manual-3 -n "$KC_NS" --for=condition=Complete --timeout=120s > /dev/null
+    kubectl wait job/failed-migration -n "$KC_NS" --for=condition=Failed --timeout=180s > /dev/null
+    kubectl wait pod/smoke-test-1 pod/smoke-test-2 pod/smoke-test-3 -n "$KC_NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s > /dev/null
+    kubectl wait pod/crashed-tool -n "$KC_NS" --for=jsonpath='{.status.phase}'=Failed --timeout=120s > /dev/null
+    rs=$(kubectl get rs -n "$KC_NS" -l app=web -o jsonpath='{range .items[?(@.spec.replicas>0)]}{.metadata.uid}{"\n"}{end}')
+    { kubectl get deployment/web service/web configmap/app-config cronjob/nightly pod/debug-shell -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+      echo "$rs"
+      kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+    } | sort > "$KC_WORKSPACE/.keep"
+solution:
+  notes: |
+    Each rule has its own tool: finished Jobs by their conditions (deleting a Job deletes its Pods), finished bare
+    Pods with field selectors on `status.phase`, and old ReplicaSets with `revisionHistoryLimit`, which also stops
+    them from piling up again. In real namespaces, `ttlSecondsAfterFinished` on Jobs and the CronJob's
+    `successfulJobsHistoryLimit` keep rule 1 from being needed.
+  script: |
+    for j in $(kubectl get jobs -n "$KC_NS" -o jsonpath='{range .items[?(@.status.completionTime)]}{.metadata.name}{"\n"}{end}{range .items[?(@.status.failed)]}{.metadata.name}{"\n"}{end}' | sort -u); do
+      kubectl delete job "$j" -n "$KC_NS" --wait=true
+    done
+    kubectl delete pods -n "$KC_NS" --field-selector=status.phase=Succeeded --wait=true
+    kubectl delete pods -n "$KC_NS" --field-selector=status.phase=Failed --wait=true
+    kubectl patch deployment web -n "$KC_NS" -p '{"spec":{"revisionHistoryLimit":1}}'
+    for _ in $(seq 1 30); do
+      [ "$(kubectl get rs -n "$KC_NS" -l app=web -o name | wc -l)" -le 2 ] && break
+      sleep 1
+    done
+checks:
+  - name: no finished Jobs left
+    type: script
+    timeout: 60s
+    run: |
+      left=$(kubectl get jobs -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.name} {.status.succeeded} {.status.failed}{"\n"}{end}' | awk '$2 != "" || $3 != "" {print $1}')
+      [ -z "$left" ] || { echo "finished Jobs still there: $(echo $left)"; exit 1; }
+  - name: no finished Pods left
+    type: script
+    timeout: 60s
+    run: |
+      left=$(kubectl get pods -n "$KC_NS" --field-selector='status.phase!=Running,status.phase!=Pending' -o name)
+      [ -z "$left" ] || { echo "finished Pods still there: $(echo $left)"; exit 1; }
+  - name: web keeps at most 1 old ReplicaSet, automatically
+    type: script
+    timeout: 60s
+    run: |
+      limit=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.revisionHistoryLimit}')
+      [ "${limit:-10}" -le 1 ] || { echo "web keeps up to ${limit:-10} old ReplicaSets"; exit 1; }
+      old=$(kubectl get rs -n "$KC_NS" -l app=web -o jsonpath='{range .items[?(@.spec.replicas==0)]}{.metadata.name}{"\n"}{end}' | grep -c . || true)
+      [ "$old" -le 1 ] || { echo "web still has $old old ReplicaSets"; exit 1; }
+  - name: production objects are the same as before
+    type: script
+    run: |
+      rs=$(kubectl get rs -n "$KC_NS" -l app=web -o jsonpath='{range .items[?(@.spec.replicas>0)]}{.metadata.uid}{"\n"}{end}' 2>/dev/null)
+      now=$( { kubectl get deployment/web service/web configmap/app-config cronjob/nightly pod/debug-shell -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+               echo "$rs"
+               kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+             } 2>/dev/null | sort)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "production objects were deleted, recreated or restarted: follow the rules, nothing more"; exit 1; }
