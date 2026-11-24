@@ -184,8 +184,8 @@ step ("alternate scroll", like real terminals), so less and man scroll too. `x/v
 filters, search, cluster env):
 
 1. Config filters (`Filters.Visible`) unless `F` disabled them.
-2. Status filter (`f`).
-3. Search: every word typed must appear in id/title/category/resource/type/`lvN`.
+2. Status filter (`f`, `matchesStatus`).
+3. Search (`matchesQuery`): every word typed must appear in id/title/category/resource/type/`lvN`.
 4. A header row is inserted whenever the category changes, with done/total counters.
 5. The cursor goes back to the same challenge ID if it's still visible.
 

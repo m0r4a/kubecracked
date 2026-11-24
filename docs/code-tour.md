@@ -45,7 +45,8 @@ Defines the YAML schema as Go structs. Field names map 1:1 to YAML keys through 
 
 `Challenge.Markdown(hints, solution)` builds the markdown shown in the TUI detail pane and by `kc show`: title,
 meta line, description, the first N hints, and optionally the solution. `BodyMarkdown` is the same without the title
-and meta line; the TUI's terminal mode uses it under its own one-line header.
+and meta line; the TUI's terminal mode uses it under its own one-line header. `SolutionMarkdown` is the solution
+section alone, which `kc solution` prints.
 
 ---
 

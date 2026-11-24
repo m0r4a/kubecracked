@@ -137,7 +137,7 @@ and `'.items[-1:].chart'` (`kc-web-0.1.0`), which works on Helm 3 and 4.
     kubectl logs printer -n "$KC_NS" | grep -q hello || { echo "logs: $(kubectl logs printer -n "$KC_NS" | head -1)"; exit 1; }
 ```
 
-Runs with `bash -s` and `set -euo pipefail`, in the workspace directory, with `KC_ID`, `KC_NS`, `KC_WORKSPACE`.
+Runs with `bash -c` and `set -euo pipefail`, in the workspace directory, with `KC_ID`, `KC_NS`, `KC_WORKSPACE`.
 Exit 0 = pass. On failure the **last line of output** becomes the message, so `echo` something useful before
 `exit 1`. Use scripts as an escape hatch when the declarative checks can't express something (comparing two values,
 counting nodes, server-side dry-runs).
