@@ -440,11 +440,9 @@ func (e *Engine) checkHelm(ctx context.Context, ch *challenge.Challenge, ck chal
 func (e *Engine) checkScript(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
 	r := e.K.Settings.Bash(ctx, ck.Run, ch.Env(e.Workspace(ch)), e.Workspace(ch))
 	if r.ExitCode != 0 {
-		out := lastLine(r.Output())
-		if out == "" {
-			out = fmt.Sprintf("exit code %d", r.ExitCode)
-		}
-		return short(out)
+		// Output falls back to the error ("exit status 3") when the script
+		// printed nothing.
+		return short(lastLine(r.Output()))
 	}
 	return ""
 }

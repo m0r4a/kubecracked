@@ -107,6 +107,20 @@ func New(s Settings) (*Client, error) {
 	}, nil
 }
 
+// NewFromClients builds a Client from clients that already exist, with a
+// fixed REST mapper and no discovery: resources are resolved by their plural
+// name only (no short names). Tests use it with client-go's fakes (see
+// package kubetest).
+func NewFromClients(dyn dynamic.Interface, typed kubernetes.Interface, mapper meta.RESTMapper) *Client {
+	m := fixedMapper{mapper}
+	return &Client{Dynamic: dyn, Typed: typed, mapper: m, short: m}
+}
+
+// fixedMapper is a RESTMapper that never changes, so resetting it does nothing.
+type fixedMapper struct{ meta.RESTMapper }
+
+func (fixedMapper) Reset() {}
+
 // checkContext turns client-go's cryptic "no configuration has been provided"
 // into an actionable message when no usable context is selected.
 func checkContext(contexts map[string]*clientcmdapi.Context, current string, rules *clientcmd.ClientConfigLoadingRules) error {
@@ -154,7 +168,7 @@ func (c *Client) Resolve(resource string) (Mapping, error) {
 func (c *Client) refreshDiscovery() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if time.Since(c.lastInvalidate) < 10*time.Second {
+	if c.Discovery == nil || time.Since(c.lastInvalidate) < 10*time.Second {
 		return false
 	}
 	c.Discovery.Invalidate()
