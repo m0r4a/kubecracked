@@ -22,10 +22,21 @@ import (
 
 // reveal says how much of ch the detail pane shows.
 func (m *model) reveal(ch *challenge.Challenge, p store.Progress) challenge.Reveal {
-	return challenge.Reveal{
+	r := challenge.Reveal{
 		Hints:    p.HintsUsed,
 		Solution: m.solution[ch.ID],
+		Task:     p.Task,
 	}
+	if p.Done() {
+		r.Task = len(ch.Tasks)
+	}
+	if rep, ok := m.reports[ch.ID]; ok && len(ch.Tasks) > 0 {
+		r.Checked = map[string]bool{}
+		for _, res := range rep.Results {
+			r.Checked[res.Name] = res.Passed
+		}
+	}
+	return r
 }
 
 // refreshDetail re-renders the detail pane; top scrolls back to the start.
@@ -35,7 +46,8 @@ func (m *model) refreshDetail(top bool) {
 		ch, _ = m.r.Catalog.Get(m.term.id)
 	}
 	if ch == nil {
-		m.detail.SetContent(theme.Dim.Render("\n  no challenges match the current filters\n  (F toggles config filters, f cycles status, esc clears search)"))
+		m.detailTitle = ""
+		m.detail.SetContent(theme.Dim.Render("\n  no challenges match the current filters\n  (f opens the filters, F toggles the config's, esc clears search)"))
 		return
 	}
 	w := m.detail.Width()
@@ -44,23 +56,30 @@ func (m *model) refreshDetail(top bool) {
 	}
 	p := m.prog[ch.ID]
 	reveal := m.reveal(ch, p)
-	key := fmt.Sprintf("%s/%+v/%d/%v", ch.ID, reveal, w, m.termOpen())
+	task := 0
+	if !m.termOpen() {
+		task = m.selectedTask()
+	}
+	key := fmt.Sprintf("%s/%+v/%d/%v/%d", ch.ID, reveal, w, m.termOpen(), task)
 	md, ok := m.mdCache[key]
 	if !ok {
-		if m.termOpen() {
+		switch {
+		case task > 0:
+			md = theme.Markdown(ch.TaskMarkdown(task-1, reveal), w)
+		case m.termOpen():
 			body := ch.BodyMarkdown(reveal)
 			body = strings.Replace(body, "Press `h`", "Press `"+termKeyHint+"`", 1)
 			md = compact(theme.Markdown(body, w))
-		} else {
-			md = theme.Markdown(ch.Markdown(reveal), w)
+		default:
+			md = theme.Markdown(ch.UntitledMarkdown(reveal), w)
 		}
 		m.mdCache[key] = md
 	}
 
+	// The title stays on top while the rest scrolls (viewDetail, viewTermBody).
+	m.detailTitle = truncate(m.titleLine(ch, p), w)
 	var b strings.Builder
-	if m.termOpen() {
-		b.WriteString(m.termTitle(ch, p) + "\n")
-	} else {
+	if !m.termOpen() {
 		b.WriteString(m.metaLine(ch, p) + "\n")
 	}
 	if miss := m.missing(ch); len(miss) > 0 {
@@ -74,9 +93,12 @@ func (m *model) refreshDetail(top bool) {
 	if lk := m.locked(ch); len(lk) > 0 {
 		b.WriteString(theme.Warning.Render(theme.IconLocked+" complete first: "+strings.Join(lk, ", ")) + "\n")
 	}
-	if m.termOpen() { // the shell is already open: the key bar is enough
+	switch {
+	case m.termOpen(): // the shell is already open: the key bar is enough
 		b.WriteString(md + "\n")
-	} else {
+	case task > 0: // a task: its own text, no how-to box
+		b.WriteString("\n" + md + "\n")
+	default:
 		b.WriteString("\n" + m.guide(ch, p, w))
 		b.WriteString("\n" + md + "\n")
 	}
@@ -153,9 +175,6 @@ func (m *model) metaLine(ch *challenge.Challenge, p store.Progress) string {
 	}
 	if p.Attempts > 0 {
 		parts = append(parts, theme.Dim.Render(plural(p.Attempts, "attempt")))
-	}
-	if m.watching == ch.ID {
-		parts = append(parts, theme.Badge.Render("watching"))
 	}
 	return strings.Join(parts, "  ")
 }
@@ -371,11 +390,14 @@ func (m *model) viewList() string {
 	end := min(len(m.rows), m.offset+m.visibleRows())
 	for i := m.offset; i < end; i++ {
 		r := m.rows[i]
-		if r.header != "" {
+		switch {
+		case r.header != "":
 			lines = append(lines, headerLine(r, w))
-			continue
+		case r.task > 0:
+			lines = append(lines, m.taskRow(r, i == m.cursor, w))
+		default:
+			lines = append(lines, m.listRow(r.ch, i == m.cursor, w))
 		}
-		lines = append(lines, m.listRow(r.ch, i == m.cursor, w))
 	}
 	if len(m.rows) == 0 {
 		lines = append(lines, theme.Dim.Render("nothing here"))
@@ -409,12 +431,14 @@ func (m *model) listRow(ch *challenge.Challenge, sel bool, w int) string {
 	}
 	if m.busyID == ch.ID {
 		icon = m.spin.View()
-	} else if m.watching == ch.ID {
-		icon = theme.Accent.Render(theme.IconWatching)
 	}
 	diff := diffColor(ch.Difficulty).Render(fmt.Sprintf("%2d", ch.Difficulty))
+	if len(ch.Tasks) > 0 {
+		// Tasks done out of all: the challenge goes by tasks.
+		diff = theme.Dim.Render(fmt.Sprintf("%d/%d ", tasksDone(ch, p), len(ch.Tasks))) + diff
+	}
 	typ := theme.Dim.Render(fmt.Sprintf("%-5s", typeLabels[ch.Type]))
-	fixed := 2 + 1 + 6 + 3
+	fixed := lipgloss.Width(diff) + 1 + 6 + 3
 	title := truncate(ch.Title, max(5, w-fixed-1))
 	titleStyle := lipgloss.NewStyle().Foreground(theme.Lilac)
 	if p.Done() {
@@ -450,7 +474,24 @@ func fillBackground(s string, bg color.Color) string {
 }
 
 func (m *model) viewDetail() string {
-	return box(m.detail.View(), m.rightWidth(), m.bodyHeight(), false)
+	return box(m.detailTitle+"\n"+m.detail.View(), m.rightWidth(), m.bodyHeight(), false)
+}
+
+// titleLine is the line on top of the detail pane: the title, the id and,
+// in the shell, the namespace and the status. It doesn't scroll.
+func (m *model) titleLine(ch *challenge.Challenge, p store.Progress) string {
+	if m.termOpen() {
+		return m.termTitle(ch, p)
+	}
+	t := theme.Accent.Bold(true).Render(ch.Title) + theme.Dim.Render(" - "+ch.ID)
+	switch {
+	case len(ch.Tasks) == 0 || p.Done():
+	case ch.ID == m.active:
+		t += theme.Dim.Render(fmt.Sprintf(" - task %d of %d", p.Task+1, len(ch.Tasks)))
+	default:
+		t += theme.Dim.Render(fmt.Sprintf(" - %d tasks", len(ch.Tasks)))
+	}
+	return t
 }
 
 func (m *model) viewStatus() string {
@@ -483,7 +524,7 @@ func (m *model) viewKeys() string {
 		if ch := m.selected(); ch != nil && runner.HasMainFile(ch) {
 			keys = append(keys, kb{"e", filepath.Base(m.r.MainFile(ch))})
 		}
-		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"w", "watch"}, {"h", "hint"}, {"d", "docs"}, {"n", "nodes"}, {"a", "random"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f", "filters"}, {"tab", "view"}, {"q", "quit"}}...)
+		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"h", "hint"}, {"d", "docs"}, {"n", "nodes"}, {"a", "random"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f", "filters"}, {"tab", "view"}, {"q", "quit"}}...)
 	default:
 		keys = []kb{{"↑↓", "scroll"}, {"tab", "view"}, {"q", "quit"}}
 	}
@@ -497,4 +538,46 @@ func (m *model) viewKeys() string {
 		out += p + "  "
 	}
 	return out
+}
+
+// tasksDone is how many tasks of ch are done.
+func tasksDone(ch *challenge.Challenge, p store.Progress) int {
+	if p.Done() {
+		return len(ch.Tasks)
+	}
+	return p.Task
+}
+
+// taskRow renders a task under the selected challenge, drawn as a branch of
+// it. Done tasks, and every task of a challenge not in progress, are dimmed:
+// the cursor skips them. The current task and the locked ones can be
+// selected, to read them.
+func (m *model) taskRow(r row, sel bool, w int) string {
+	p := m.prog[r.ch.ID]
+	branch := "├ "
+	if r.task == len(r.ch.Tasks) {
+		branch = "╰ "
+	}
+	icon := " "
+	style := theme.Dim
+	switch done := tasksDone(r.ch, p); {
+	case r.task <= done:
+		icon = theme.Ok.Render(theme.IconPass)
+	case r.ch.ID != m.active:
+	case r.task == done+1:
+		icon = theme.Accent.Render(theme.IconStarted)
+		style = theme.Soft
+	default:
+		icon = theme.Dim.Render(theme.IconLocked)
+		style = lipgloss.NewStyle().Foreground(theme.Lilac)
+	}
+	title := truncate(fmt.Sprintf("Task %d: %s", r.task, r.ch.Tasks[r.task-1].Title), max(5, w-10))
+	if sel {
+		style = lipgloss.NewStyle().Foreground(theme.White).Bold(true)
+	}
+	line := "  " + lipgloss.NewStyle().Foreground(theme.Faint).Render(branch) + icon + " " + style.Render(title)
+	if sel {
+		return fillBackground(lipgloss.NewStyle().Width(w).Render(line), theme.Deep)
+	}
+	return line
 }

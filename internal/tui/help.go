@@ -19,12 +19,12 @@ You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecra
 | s / enter | start (set up) the challenge - **!** then **s** bypasses a lock |
 | e | open the challenge's file in $EDITOR (only when it has one: answer.txt or a starter file) |
 | t | shell in the workspace, under the description (see above for its keys) |
-| v | verify now - **w** toggle watch mode |
+| v | verify |
 | h | reveal the next hint (−15% points each) |
 | n | nodes: a root shell on any node, for the node troubleshooting challenges |
 | d | docs: official pages and ` + "`kubectl explain`" + ` for the challenge (in troubleshoot and fix challenges, after the first hint) |
 | S | show the reference solution (points drop to 20%) |
-| r | reset: delete namespace + everything the challenge created |
+| r | on the challenge in progress: start it over (delete what it created, set it up again); on another one: delete what it left |
 | c | check that you cleaned up (bonus once completed) |
 | / | search - **f** filters window (space checks status, level, type, tag, category) - **F** toggle config filters |
 | tab, 1-3 | switch views - **q** quit |
@@ -39,5 +39,5 @@ Points = difficulty × 10, minus 15% per hint (min 40%), or 20% if you looked at
 
 ## CLI
 
-` + "`kc list`, `kc start <id>`, `kc verify <id> --watch`, `kc hint <id>`, `kc reset <id>`, `kc cleaned <id>`, `kc stats`, `kc doctor`" + `
+` + "`kc list`, `kc start <id>`, `kc verify <id>`, `kc hint <id>`, `kc reset <id>`, `kc cleaned <id>`, `kc stats`, `kc doctor`" + `
 `

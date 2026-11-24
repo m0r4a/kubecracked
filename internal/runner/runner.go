@@ -289,7 +289,7 @@ type Step struct{ Key, Text string }
 func (r *Runner) Steps(ch *challenge.Challenge) []Step {
 	file := filepath.Base(r.MainFile(ch))
 	ns := " ($KC_NS = " + orNone(ch.NS()) + ")"
-	verify := Step{"v", "verify (w re-verifies every 5s while you work)"}
+	verify := Step{"v", "verify"}
 	_, answer := ch.Files["answer.txt"]
 	switch {
 	case answer:

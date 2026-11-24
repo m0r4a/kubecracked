@@ -317,7 +317,7 @@ func (m *model) termBodyHeight() int { return max(m.height-2, 12) }
 func (m *model) descHeight() int {
 	h := m.termDescH
 	if h == 0 {
-		h = min(m.termBodyHeight()*2/5, m.detail.TotalLineCount()+2)
+		h = min(m.termBodyHeight()*2/5, m.detail.TotalLineCount()+3) // border and the title line
 	}
 	return m.clampDescHeight(h)
 }
@@ -331,7 +331,7 @@ func (m *model) clampDescHeight(h int) int {
 // fitTerm sizes the description pane and the shell after the description
 // content changed (opening, a verify report, a revealed hint, a resize).
 func (m *model) fitTerm() {
-	m.detail.SetHeight(m.descHeight() - 2)
+	m.detail.SetHeight(m.descHeight() - 3)
 	m.term.resize(m.termSize())
 }
 
@@ -433,7 +433,7 @@ func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case termKeyVerify:
 		if ch, ok := m.r.Catalog.Get(m.term.id); ok && m.busy == "" {
-			return m, m.verify(ch, false)
+			return m, m.verify(ch)
 		}
 		return m, nil
 	case termKeyHint:
@@ -459,7 +459,7 @@ func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) viewTermBody() string {
-	desc := box(m.detail.View(), m.width, m.descHeight(), false)
+	desc := box(m.detailTitle+"\n"+m.detail.View(), m.width, m.descHeight(), false)
 	w, h := m.termSize()
 	pane := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Violet).
 		Padding(0, 1).Render(m.term.view(w, h))

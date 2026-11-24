@@ -38,6 +38,23 @@ type row struct {
 	done   int
 	total  int
 	ch     *challenge.Challenge
+	// task is the task number (1-based) of a task row, shown under the
+	// selected challenge (ch). 0 for a challenge row.
+	task int
+}
+
+// selectable reports whether the cursor can stop on the row: a challenge,
+// or a task of the challenge in progress that isn't done yet (the current
+// one or a locked one). Category headers and the tasks of a challenge not
+// started or completed are skipped.
+func (m *model) selectable(r row) bool {
+	if r.ch == nil {
+		return false
+	}
+	if r.task == 0 {
+		return true
+	}
+	return r.ch.ID == m.active && r.task > tasksDone(r.ch, m.prog[r.ch.ID])
 }
 
 // msgKind is the style of the status line message.
@@ -81,12 +98,6 @@ type model struct {
 	busyID  string // challenge the running operation is about
 	confirm string // key and id waiting for a second press, e.g. "rpods-001"
 
-	// Watch mode verifies the watched challenge every 5s. Each start or stop
-	// bumps watchGen, and ticks from an older chain are dropped.
-	watching     string
-	watchGen     int
-	watchRunning bool // a watch verification is in flight
-
 	reports  map[string]verify.Report
 	tips     map[string]string // runner.VerifyResult.Tip of the last verify
 	cleanups map[string]verify.Report
@@ -103,6 +114,8 @@ type model struct {
 	filters *filterPanel // filters window (f), nil when closed
 	// filterCursor is where the filters window was left, to reopen it there.
 	filterCursor int
+	// detailTitle is the detail pane's line that doesn't scroll (titleLine).
+	detailTitle string
 
 	term      *term // embedded shell (t), kept alive while hidden
 	termShown bool
@@ -118,10 +131,9 @@ type (
 		logs   []string
 	}
 	verifyMsg struct {
-		id     string
-		res    runner.VerifyResult
-		err    error
-		silent bool
+		id  string
+		res runner.VerifyResult
+		err error
 	}
 	cleanMsg struct {
 		id      string
@@ -130,7 +142,6 @@ type (
 		err     error
 	}
 	execDoneMsg struct{ err error }
-	watchTick   struct{ gen int }
 )
 
 // Run starts the TUI.
@@ -214,8 +225,10 @@ func (m *model) missing(ch *challenge.Challenge) []string {
 	return m.env.Missing(ch.Requires)
 }
 
+// locked returns the prereqs of ch that aren't done yet. A challenge you
+// already started (bypassing the lock) or completed isn't locked any more.
 func (m *model) locked(ch *challenge.Challenge) []string {
-	if !m.cfg.LocksEnabled() {
+	if p := m.prog[ch.ID]; !m.cfg.LocksEnabled() || p.Started() || p.Done() {
 		return nil
 	}
 	var out []string
@@ -232,6 +245,7 @@ func (m *model) rebuild() {
 	if ch := m.selected(); ch != nil {
 		prevID = ch.ID
 	}
+	prevTask := m.selectedTask()
 	q := strings.ToLower(strings.TrimSpace(m.filter.Value()))
 	f := m.cfg.Filters
 	if m.ignoreConfig {
@@ -261,6 +275,7 @@ func (m *model) rebuild() {
 	if m.cursor < 0 {
 		m.cursor = slices.IndexFunc(rows, func(r row) bool { return r.ch != nil })
 	}
+	m.showTasks(prevTask)
 	m.clampScroll()
 	newID := ""
 	if ch := m.selected(); ch != nil {
@@ -295,14 +310,58 @@ func (m *model) move(delta int) {
 		if i < 0 || i >= len(m.rows) {
 			return
 		}
-		if m.rows[i].ch != nil {
+		if m.selectable(m.rows[i]) {
 			break
 		}
 	}
+	m.selectRow(i)
+}
+
+// selectRow moves the cursor to row i, a challenge or one of its tasks, and
+// shows the tasks of that challenge.
+func (m *model) selectRow(i int) {
 	m.cursor = i
 	m.confirm = ""
+	m.showTasks(m.rows[i].task)
 	m.clampScroll()
 	m.refreshDetail(true)
+}
+
+// selectedTask is the task (1-based) under the cursor, or 0 on a challenge.
+func (m *model) selectedTask() int {
+	if m.cursor >= 0 && m.cursor < len(m.rows) {
+		return m.rows[m.cursor].task
+	}
+	return 0
+}
+
+// showTasks puts the task rows of the selected challenge under it, and
+// removes the ones of the challenge selected before. The cursor stays on the
+// same challenge, on its task row number task when that's not 0.
+func (m *model) showTasks(task int) {
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
+		return
+	}
+	sel := m.rows[m.cursor].ch
+	rows := make([]row, 0, len(m.rows)+len(sel.Tasks))
+	for _, r := range m.rows {
+		if r.task > 0 {
+			continue
+		}
+		rows = append(rows, r)
+		if r.ch == sel {
+			m.cursor = len(rows) - 1
+			for t := range sel.Tasks {
+				rows = append(rows, row{ch: sel, task: t + 1})
+			}
+			// Back on the task, unless it can't be selected any more (just
+			// completed): then on the challenge.
+			if task > 0 && task <= len(sel.Tasks) && m.selectable(rows[m.cursor+task]) {
+				m.cursor += task
+			}
+		}
+	}
+	m.rows = rows
 }
 
 func (m *model) jump(toEnd bool) {
@@ -311,13 +370,11 @@ func (m *model) jump(toEnd bool) {
 		if toEnd {
 			j = len(m.rows) - 1 - i
 		}
-		if m.rows[j].ch != nil {
-			m.cursor = j
-			break
+		if m.rows[j].ch != nil && m.rows[j].task == 0 {
+			m.selectRow(j)
+			return
 		}
 	}
-	m.clampScroll()
-	m.refreshDetail(true)
 }
 
 func (m *model) bodyHeight() int { return max(m.height-5, 5) }
@@ -347,8 +404,13 @@ func (m *model) clampScroll() {
 	if top < m.offset {
 		m.offset = top
 	}
-	// Scrolling down: move until the cursor fits under the sticky header.
-	for m.cursor >= m.offset+m.visibleRows() {
+	// Scrolling down: move until the cursor, and the task rows under it, fit
+	// under the sticky header. The cursor itself always wins.
+	last := m.cursor
+	for last+1 < len(m.rows) && m.rows[last+1].task > 0 {
+		last++
+	}
+	for last >= m.offset+m.visibleRows() && m.offset < m.cursor {
 		m.offset++
 	}
 }
@@ -382,7 +444,7 @@ func (m *model) setMsg(kind msgKind, f string, a ...any) {
 func (m *model) layout() {
 	rw := m.rightWidth() - 4
 	m.detail.SetWidth(rw)
-	m.detail.SetHeight(m.bodyHeight() - 2)
+	m.detail.SetHeight(m.bodyHeight() - 3) // border and the title line
 	if m.termOpen() {
 		m.detail.SetWidth(m.width - 4) // heights are set by refreshDetail → fitTerm
 	}
@@ -432,6 +494,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch msg.op {
 			case "start":
 				m.setMsg(msgOK, "ready - follow How to solve (t opens a shell, v verifies)")
+			case "start over":
+				m.setMsg(msgOK, "started over - everything is as it was at the start")
+				delete(m.reports, msg.id)
+				delete(m.tips, msg.id)
 			case "reset":
 				m.setMsg(msgOK, "reset done - press c to confirm it's clean")
 				delete(m.reports, msg.id)
@@ -444,13 +510,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case verifyMsg:
-		if msg.silent {
-			m.watchRunning = false
-		} else {
-			m.busy, m.busyID = "", ""
-		}
+		m.busy, m.busyID = "", ""
 		if msg.err != nil {
 			m.setMsg(msgError, "verify: %v", msg.err)
+			return m, nil
+		}
+		if n := msg.res.Unlocked; n > 0 {
+			// The passed task's report would only clutter the new one.
+			delete(m.reports, msg.id)
+			delete(m.tips, msg.id)
+			ch, _ := m.r.Catalog.Get(msg.id)
+			m.setMsg(msgOK, theme.IconPass+" task %d done. Task %d of %d: %s", n-1, n, len(ch.Tasks), ch.Tasks[n-1].Title)
+			m.reload()
+			m.layout()
+			m.refreshDetail(true)
 			return m, nil
 		}
 		m.reports[msg.id] = msg.res.Report
@@ -458,12 +531,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		rep := msg.res.Report
 		switch {
 		case msg.res.JustCompleted:
-			m.setWatching("")
 			m.setMsg(msgOK, theme.IconComplete+" %s complete! +%d pts. Clean up and press c for a bonus, or r to let kc do it", msg.id, msg.res.Points)
 		case rep.Passed():
-			m.setWatching("")
 			m.setMsg(msgOK, theme.IconPass+" all %d checks pass", len(rep.Results))
-		case !msg.silent:
+		default:
 			m.setMsg(msgError, "%d of %d checks failing", rep.Failed(), len(rep.Results))
 		}
 		m.reload()
@@ -513,20 +584,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setMsg(msgError, "%v", msg.err)
 		}
 		return m, nil
-
-	case watchTick:
-		if msg.gen != m.watchGen {
-			return m, nil // from a watch that was stopped or restarted
-		}
-		ch, ok := m.r.Catalog.Get(m.watching)
-		if !ok {
-			return m, nil
-		}
-		next := m.watchTick(5 * time.Second)
-		if m.busy != "" || m.watchRunning {
-			return m, next
-		}
-		return m, tea.Batch(next, m.verify(ch, true))
 
 	case termOutputMsg:
 		if m.term == nil || m.term.id != msg.id {
@@ -607,21 +664,4 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.help, cmd = m.help.Update(msg)
 	}
 	return m, cmd
-}
-
-// watchTick schedules the next tick of the current watch chain.
-func (m *model) watchTick(after time.Duration) tea.Cmd {
-	gen := m.watchGen
-	return tea.Tick(after, func(time.Time) tea.Msg { return watchTick{gen} })
-}
-
-// setWatching starts watch mode on id, or stops it when id is "".
-func (m *model) setWatching(id string) tea.Cmd {
-	m.watching = id
-	m.watchGen++
-	m.refreshDetail(false)
-	if id == "" {
-		return nil
-	}
-	return m.watchTick(0)
 }

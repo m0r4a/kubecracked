@@ -15,9 +15,10 @@ import (
 )
 
 // lockedBy returns the prereqs of ch that aren't completed yet, or nil when
-// locks are off in the config.
+// locks are off in the config. A challenge already started (bypassing the
+// lock) or completed isn't locked any more.
 func (a *App) lockedBy(ch *challenge.Challenge, prog map[string]store.Progress) []string {
-	if !a.Config.LocksEnabled() {
+	if p := prog[ch.ID]; !a.Config.LocksEnabled() || p.Started() || p.Done() {
 		return nil
 	}
 	var out []string

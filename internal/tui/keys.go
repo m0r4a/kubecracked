@@ -93,10 +93,6 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.filter.SetValue("")
 			m.rebuild()
 		}
-		if m.watching != "" {
-			m.setMsg(msgInfo, "watch off")
-			return m, m.setWatching("")
-		}
 	case "f":
 		m.openFilters()
 	case "F":
@@ -126,20 +122,19 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		// Only one challenge is in progress at a time. Starting another one
-		// gives up on the active one, which resets it. Starting the active
-		// one again also resets it: running the setup over the user's work
-		// would silently undo their fixes.
+		// gives up on the active one, which resets it. The active one itself
+		// is already set up: s only says so (r resets it to start over).
 		active, _ := m.r.Store.Active()
 		if active == "" {
 			return m, m.start(ch, nil)
 		}
+		if active == ch.ID {
+			m.setMsg(msgInfo, "you're already doing %s: t opens the shell, v verifies (r resets it to start over)", ch.ID)
+			return m, nil
+		}
 		if confirm != "s"+ch.ID {
 			m.confirm = "s" + ch.ID
-			if active == ch.ID {
-				m.setMsg(msgError, "%s is in progress. Press s again to start over (reset and set up again)", ch.ID)
-			} else {
-				m.setMsg(msgError, "%s is in progress. Press s again to give up on it (reset) and start %s", active, ch.ID)
-			}
+			m.setMsg(msgError, "%s is in progress. Press s again to give up on it (reset) and start %s", active, ch.ID)
 			return m, nil
 		}
 		prev, ok := m.r.Catalog.Get(active)
@@ -157,14 +152,7 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.busy != "" {
 			return m, nil
 		}
-		return m, m.verify(ch, false)
-	case "w":
-		if m.watching == ch.ID {
-			m.setMsg(msgInfo, "watch off")
-			return m, m.setWatching("")
-		}
-		m.setMsg(msgInfo, "watching %s, verifying every 5s (w or esc stops)", ch.ID)
-		return m, m.setWatching(ch.ID)
+		return m, m.verify(ch)
 	case "e":
 		if !runner.HasMainFile(ch) {
 			m.setMsg(msgInfo, "no file to edit here, only the cluster is checked. Use the shell (t)")
@@ -230,10 +218,20 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.busy != "" {
 			return m, nil
 		}
+		// On the challenge in progress, r starts it over. On any other one,
+		// there's nothing to restart: r cleans up what it left.
+		active, _ := m.r.Store.Active()
 		if confirm != "r"+ch.ID {
 			m.confirm = "r" + ch.ID
-			m.setMsg(msgError, "reset deletes %s and everything the challenge created. Press r again to confirm", resetTarget(ch))
+			if active == ch.ID {
+				m.setMsg(msgError, "press r again to start %s over: what it created is deleted and set up again (your files stay)", ch.ID)
+			} else {
+				m.setMsg(msgError, "press r again to delete %s and everything the challenge created", resetTarget(ch))
+			}
 			return m, nil
+		}
+		if active == ch.ID {
+			return m, m.startOver(ch)
 		}
 		return m, m.reset(ch)
 	case "c":
@@ -273,10 +271,7 @@ func (m *model) nextCategory(dir int) {
 		return
 	}
 	if target+1 < len(m.rows) {
-		m.cursor = target + 1
-		m.confirm = ""
-		m.clampScroll()
-		m.refreshDetail(true)
+		m.selectRow(target + 1)
 	}
 }
 
@@ -291,7 +286,7 @@ func (m *model) hasWorkspace(ch *challenge.Challenge) bool {
 func (m *model) randomPick() {
 	var ready, others []int
 	for i, r := range m.rows {
-		if r.ch == nil || i == m.cursor {
+		if r.ch == nil || r.task > 0 || i == m.cursor {
 			continue
 		}
 		if !m.prog[r.ch.ID].Done() && len(m.locked(r.ch)) == 0 && len(m.missing(r.ch)) == 0 {
@@ -308,9 +303,6 @@ func (m *model) randomPick() {
 		m.setMsg(msgInfo, "there's nothing else to pick in this list")
 		return
 	}
-	m.cursor = pool[rand.IntN(len(pool))]
-	m.confirm = ""
-	m.clampScroll()
-	m.refreshDetail(true)
+	m.selectRow(pool[rand.IntN(len(pool))])
 	m.setMsg(msgInfo, "picked %s at random, press a again for another one", m.rows[m.cursor].ch.ID)
 }

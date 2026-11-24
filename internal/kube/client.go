@@ -180,7 +180,7 @@ type Mapping struct {
 // Resolve turns "pods", "po", "deploy", "deployments.apps" or
 // "ciliumnetworkpolicies.cilium.io" into a GVR. On a miss it refreshes
 // discovery, at most every 10 seconds, so freshly created CRDs are found
-// without a full discovery on every watch tick.
+// without a full discovery on every verify.
 func (c *Client) Resolve(resource string) (Mapping, error) {
 	m, err := c.resolve(resource)
 	if err == nil || !c.refreshDiscovery() {

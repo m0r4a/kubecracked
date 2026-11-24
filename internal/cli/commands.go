@@ -160,7 +160,11 @@ func Execute() error {
 		Args:  cobra.ExactArgs(1),
 		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
 			p, _ := app.Store.Get(ch.ID)
-			md := ch.Markdown(challenge.Reveal{Hints: p.HintsUsed}) + "\n" + ch.DocsMarkdown(ch.DocsVisible(p.HintsUsed, p.Done()))
+			task := p.Task
+			if p.Done() {
+				task = len(ch.Tasks)
+			}
+			md := ch.Markdown(challenge.Reveal{Hints: p.HintsUsed, Task: task}) + "\n" + ch.DocsMarkdown(ch.DocsVisible(p.HintsUsed, p.Done()))
 			lipgloss.Println(theme.Markdown(md, termWidth()))
 			lipgloss.Println("\n" + theme.Dim.Render("difficulty ") + theme.Difficulty(ch.Difficulty) + theme.Dim.Render(fmt.Sprintf("  %d pts", ch.Points())))
 			return nil
@@ -182,7 +186,6 @@ func Execute() error {
 	}
 
 	var wait time.Duration
-	var watch bool
 	verifyCmd := &cobra.Command{
 		Use:     "verify <id>",
 		Aliases: []string{"v", "check"},
@@ -195,36 +198,32 @@ func Execute() error {
 			}
 			ctx, cancel := signalCtx(0)
 			defer cancel()
-			for {
-				res, err := r.Verify(ctx, ch, verify.Options{MinTimeout: wait, NoWait: wait == 0})
-				if err != nil {
-					return err
-				}
-				printReport(res.Report)
-				if res.Tip != "" {
-					lipgloss.Println(theme.Warning.Render("\n" + theme.IconTip + " " + res.Tip))
-				}
-				if res.Report.Passed() {
-					if res.JustCompleted {
-						lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n"+theme.IconComplete+" challenge complete! +%d pts", res.Points)))
-						lipgloss.Println(theme.Dim.Render("  now clean up yourself and run `kc cleaned " + ch.ID + "` for a bonus, or `kc reset " + ch.ID + "` to let kc do it"))
-					}
-					return nil
-				}
-				if !watch {
-					return errors.New("not there yet")
-				}
-				lipgloss.Println(theme.Dim.Render("watching… (ctrl+c to stop)\n"))
-				select {
-				case <-ctx.Done():
-					return nil
-				case <-time.After(5 * time.Second):
-				}
+			res, err := r.Verify(ctx, ch, verify.Options{MinTimeout: wait, NoWait: wait == 0})
+			if err != nil {
+				return err
 			}
+			printReport(res.Report)
+			if n := res.Unlocked; n > 0 {
+				t := ch.Tasks[n-1]
+				lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n%s task %d done", theme.IconPass, n-1)))
+				md := fmt.Sprintf("## Task %d of %d: %s\n\n%s\n", n, len(ch.Tasks), t.Title, strings.TrimSpace(t.Description))
+				lipgloss.Println(theme.Markdown(md, termWidth()))
+				return nil
+			}
+			if res.Tip != "" {
+				lipgloss.Println(theme.Warning.Render("\n" + theme.IconTip + " " + res.Tip))
+			}
+			if !res.Report.Passed() {
+				return errors.New("not there yet")
+			}
+			if res.JustCompleted {
+				lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n"+theme.IconComplete+" challenge complete! +%d pts", res.Points)))
+				lipgloss.Println(theme.Dim.Render("  now clean up yourself and run `kc cleaned " + ch.ID + "` for a bonus, or `kc reset " + ch.ID + "` to let kc do it"))
+			}
+			return nil
 		}),
 	}
 	verifyCmd.Flags().DurationVarP(&wait, "wait", "w", 0, "retry each check for up to this long")
-	verifyCmd.Flags().BoolVar(&watch, "watch", false, "re-verify every 5s until it passes")
 
 	var hintYes bool
 	hint := &cobra.Command{
@@ -286,19 +285,32 @@ func Execute() error {
 	var wipe bool
 	reset := &cobra.Command{
 		Use:   "reset <id>",
-		Short: "Delete everything the challenge created (namespace, cluster objects, releases)",
-		Args:  cobra.ExactArgs(1),
+		Short: "Start the challenge in progress over, or delete what another one left",
+		Long: "On the challenge in progress, reset deletes everything it created and sets it up again: same challenge,\n" +
+			"fresh start. On any other challenge it only deletes what it created (namespace, cluster objects, releases).",
+		Args: cobra.ExactArgs(1),
 		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
 			r, err := app.Runner()
 			if err != nil {
 				return err
 			}
-			ctx, cancel := signalCtx(5 * time.Minute)
+			active, err := app.Store.Active()
+			if err != nil {
+				return err
+			}
+			ctx, cancel := signalCtx(10 * time.Minute)
 			defer cancel()
 			if err := r.Reset(ctx, ch, wipe, stepLog); err != nil {
 				return err
 			}
-			lipgloss.Println(theme.Ok.Render(theme.IconPass + " reset"))
+			if active != ch.ID {
+				lipgloss.Println(theme.Ok.Render(theme.IconPass + " reset"))
+				return nil
+			}
+			if err := r.Start(ctx, ch, stepLog); err != nil {
+				return err
+			}
+			lipgloss.Println(theme.Ok.Render(theme.IconPass+" started over") + "  workspace: " + theme.Soft.Render(r.Workspace(ch)))
 			return nil
 		}),
 	}
@@ -469,7 +481,7 @@ func giveUpActive(ctx context.Context, r *runner.Runner, ch *challenge.Challenge
 	}
 	if !giveUp {
 		if active == ch.ID {
-			return fmt.Errorf("%s is already in progress. To start over (reset and set it up again), run: kc start %s --give-up", ch.ID, ch.ID)
+			return fmt.Errorf("you're already doing %s (kc verify %s). To start over: kc reset %s, then kc start %s", ch.ID, ch.ID, ch.ID, ch.ID)
 		}
 		return fmt.Errorf("%s is in progress. Finish it, or give up on it (it gets reset) with: kc start %s --give-up", active, ch.ID)
 	}
@@ -503,7 +515,7 @@ func startChallenge(r *runner.Runner, ch *challenge.Challenge, giveUp bool) erro
 		case "t":
 			text = strings.Replace(text, "open a shell in the workspace and ", "", 1)
 		case "v":
-			text = "kc verify " + ch.ID + "   (--watch to keep verifying)"
+			text = "kc verify " + ch.ID
 		case "e":
 			text = "$EDITOR " + filepath.Base(r.MainFile(ch)) + ", " + text
 		}

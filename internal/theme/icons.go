@@ -10,7 +10,6 @@ const (
 	IconNew       = "\uf10c"     // nf-fa-circle_o: challenge not started
 	IconStarted   = "\uf192"     // nf-fa-dot_circle_o: the challenge in progress (the active one)
 	IconAttempted = "\uf042"     // nf-fa-adjust: started before and given up (not active)
-	IconWatching  = "\uf06e"     // nf-fa-eye: watch mode
 	IconLocked    = "\uf023"     // nf-fa-lock: prerequisites missing
 	IconMissing   = "\uf05e"     // nf-fa-ban: needs something the cluster lacks
 	IconComplete  = "\uf005"     // nf-fa-star: challenge completed

@@ -43,6 +43,21 @@ func (m *model) start(ch, prev *challenge.Challenge) tea.Cmd {
 	})
 }
 
+// startOver resets the challenge in progress and sets it up again: same
+// challenge, fresh state.
+func (m *model) startOver(ch *challenge.Challenge) tea.Cmd {
+	return m.runOp("starting "+ch.ID+" over", ch.ID, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		var logs []string
+		log := func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+		if err := m.r.Reset(ctx, ch, false, log); err != nil {
+			return opMsg{op: "start over", id: ch.ID, err: err, logs: logs}
+		}
+		return opMsg{op: "start over", id: ch.ID, err: m.r.Start(ctx, ch, log), logs: logs}
+	})
+}
+
 func (m *model) reset(ch *challenge.Challenge) tea.Cmd {
 	return m.runOp("resetting "+ch.ID, ch.ID, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -53,20 +68,14 @@ func (m *model) reset(ch *challenge.Challenge) tea.Cmd {
 	})
 }
 
-// verify checks ch. A silent verification comes from watch mode: it doesn't
-// mark the model busy, and it only reports a pass.
-func (m *model) verify(ch *challenge.Challenge, silent bool) tea.Cmd {
-	op := func() tea.Msg {
+// verify checks ch.
+func (m *model) verify(ch *challenge.Challenge) tea.Cmd {
+	return m.runOp("verifying "+ch.ID, ch.ID, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		res, err := m.r.Verify(ctx, ch, verify.Options{NoWait: true})
-		return verifyMsg{id: ch.ID, res: res, err: err, silent: silent}
-	}
-	if silent {
-		m.watchRunning = true
-		return op
-	}
-	return m.runOp("verifying "+ch.ID, ch.ID, op)
+		return verifyMsg{id: ch.ID, res: res, err: err}
+	})
 }
 
 func (m *model) cleanCheck(ch *challenge.Challenge) tea.Cmd {
