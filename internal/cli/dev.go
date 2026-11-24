@@ -25,7 +25,7 @@ import (
 // your real progress is untouched.
 func devCmd(app **App) *cobra.Command {
 	dev := &cobra.Command{Use: "dev", Short: "Tools for challenge authors", Hidden: true}
-	var all, keep, negative bool
+	var all, keep, negative, sabotage bool
 	var parallel int
 	var category, skipReq string
 	test := &cobra.Command{
@@ -51,6 +51,15 @@ func devCmd(app **App) *cobra.Command {
 			}
 			if len(targets) == 0 {
 				return errors.New("pass challenge ids, --category or --all")
+			}
+			mode := runner.TestSolve
+			switch {
+			case negative && sabotage:
+				return errors.New("use --negative or --sabotage, not both")
+			case negative:
+				mode = runner.TestNegative
+			case sabotage:
+				mode = runner.TestSabotage
 			}
 			tmp, err := os.MkdirTemp("", "kc-devtest-*")
 			if err != nil {
@@ -88,6 +97,9 @@ func devCmd(app **App) *cobra.Command {
 						miss = append(miss, req)
 					}
 				}
+				if sabotage && ch.Type != "cleanup" {
+					continue
+				}
 				if len(miss) > 0 {
 					lipgloss.Printf("%s %-28s %s\n", theme.Warning.Render("-"), ch.ID, theme.Dim.Render("skipped, needs "+strings.Join(miss, ",")))
 					continue
@@ -102,7 +114,7 @@ func devCmd(app **App) *cobra.Command {
 					cctx, ccancel := context.WithTimeout(ctx, 10*time.Minute)
 					defer ccancel()
 					start := time.Now()
-					rep, err := r.SelfTest(cctx, ch, keep, negative, log)
+					rep, err := r.SelfTest(cctx, ch, mode, keep, log)
 					if err == nil {
 						err = checkExplains(cctx, k.Settings, ch)
 					}
@@ -116,7 +128,10 @@ func devCmd(app **App) *cobra.Command {
 					case negative && rep.Passed():
 						failed = append(failed, ch.ID)
 						lipgloss.Printf("%s %-28s %s %s\n", theme.Bad.Render(theme.IconFail), ch.ID, dur, "passes without doing anything!")
-					case negative:
+					case sabotage && rep.Passed():
+						failed = append(failed, ch.ID)
+						lipgloss.Printf("%s %-28s %s %s\n", theme.Bad.Render(theme.IconFail), ch.ID, dur, "passes after deleting everything!")
+					case negative || sabotage:
 						lipgloss.Printf("%s %-28s %s %s\n", theme.Ok.Render(theme.IconPass), ch.ID, dur, theme.Dim.Render(fmt.Sprintf("%d/%d checks fail unsolved", rep.Failed(), len(rep.Results))))
 					case !rep.Passed():
 						failed = append(failed, ch.ID)
@@ -143,6 +158,7 @@ func devCmd(app **App) *cobra.Command {
 	test.Flags().StringVarP(&category, "category", "c", "", "test categories (comma separated)")
 	test.Flags().BoolVar(&keep, "keep", false, "don't reset after testing")
 	test.Flags().BoolVar(&negative, "negative", false, "don't apply the solution; expect verification to fail")
+	test.Flags().BoolVar(&sabotage, "sabotage", false, "cleanup challenges only: delete everything instead of cleaning up; expect verification to fail")
 	test.Flags().IntVarP(&parallel, "parallel", "p", 4, "challenges tested concurrently")
 	test.Flags().StringVar(&skipReq, "skip", "", "skip challenges with these requirements (comma separated)")
 	dev.AddCommand(test)

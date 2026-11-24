@@ -68,9 +68,8 @@ func (r *Runner) Start(ctx context.Context, ch *challenge.Challenge, log Log) er
 	ns := ch.NS()
 	if ns != "" && ch.Setup.ShouldCreateNamespace() {
 		log("creating namespace %s", ns)
-		manifest := fmt.Sprintf("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n  labels:\n    %s: %s\n", ns, ChallengeLabel, ch.ID)
-		if res := r.Kube.Settings.Kubectl(ctx, manifest, "apply", "-f", "-"); res.ExitCode != 0 {
-			return fmt.Errorf("creating namespace: %s", res.Output())
+		if err := r.createNamespace(ctx, ch); err != nil {
+			return err
 		}
 	}
 	if err := r.writeWorkspace(ch, log); err != nil {
@@ -104,6 +103,15 @@ func (r *Runner) Start(ctx context.Context, ch *challenge.Challenge, log Log) er
 		return err
 	}
 	return r.Store.SetActive(ch.ID)
+}
+
+// createNamespace creates ch's namespace with the challenge label.
+func (r *Runner) createNamespace(ctx context.Context, ch *challenge.Challenge) error {
+	manifest := fmt.Sprintf("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n  labels:\n    %s: %s\n", ch.NS(), ChallengeLabel, ch.ID)
+	if res := r.Kube.Settings.Kubectl(ctx, manifest, "apply", "-f", "-"); res.ExitCode != 0 {
+		return fmt.Errorf("creating namespace: %s", res.Output())
+	}
+	return nil
 }
 
 func (r *Runner) apply(ctx context.Context, ns, manifests string) error {
@@ -306,6 +314,23 @@ func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspa
 			errs = append(errs, fmt.Errorf("cleanup script: %s", res.Output()))
 		}
 	}
+	errs = append(errs, r.deleteAll(ctx, ch, log)...)
+	if wipeWorkspace {
+		log("removing workspace")
+		if err := os.RemoveAll(r.Workspace(ch)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := r.Store.ClearActive(ch.ID); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// deleteAll uninstalls ch's Helm releases and deletes its cleanup resources
+// and namespaces, waiting until they're gone.
+func (r *Runner) deleteAll(ctx context.Context, ch *challenge.Challenge, log Log) []error {
+	var errs []error
 	for _, h := range ch.Cleanup.Helm {
 		ns := h.Namespace
 		if ns == "" {
@@ -347,16 +372,7 @@ func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspa
 			errs = append(errs, errors.New(res.Output()))
 		}
 	}
-	if wipeWorkspace {
-		log("removing workspace")
-		if err := os.RemoveAll(r.Workspace(ch)); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if err := r.Store.ClearActive(ch.ID); err != nil {
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
+	return errs
 }
 
 // ApplySolution applies the reference solution (used by `kc dev test`).
@@ -480,9 +496,24 @@ func (r *Runner) VerifyCleanup(ctx context.Context, ch *challenge.Challenge) (ve
 	return rep, ok, err
 }
 
-// SelfTest resets, starts, applies the solution, verifies and resets again.
-// With negative it skips the solution and expects verification to fail.
-func (r *Runner) SelfTest(ctx context.Context, ch *challenge.Challenge, keep, negative bool, log Log) (verify.Report, error) {
+// TestMode says what SelfTest does between starting and verifying.
+type TestMode int
+
+const (
+	// TestSolve applies the solution and expects verification to pass.
+	TestSolve TestMode = iota
+	// TestNegative does nothing and expects verification to fail.
+	TestNegative
+	// TestSabotage deletes the challenge's namespaces and cleanup resources, as
+	// a user taking the shortcut would (no cleanup script), recreates its empty
+	// namespace and expects verification to fail. It proves a cleanup
+	// challenge can't be solved by deleting the namespace.
+	TestSabotage
+)
+
+// SelfTest resets, starts, applies the solution (or not, see TestMode),
+// verifies and resets again.
+func (r *Runner) SelfTest(ctx context.Context, ch *challenge.Challenge, mode TestMode, keep bool, log Log) (verify.Report, error) {
 	if err := r.Reset(ctx, ch, true, nil); err != nil {
 		log("pre-reset: %v", err)
 	}
@@ -500,7 +531,18 @@ func (r *Runner) SelfTest(ctx context.Context, ch *challenge.Challenge, keep, ne
 		cleanUp()
 		return verify.Report{}, err
 	}
-	if negative {
+	if mode == TestSabotage {
+		if err := errors.Join(r.deleteAll(ctx, ch, nopLog)...); err != nil {
+			log("sabotage: %v", err)
+		}
+		if ch.NS() != "" {
+			if err := r.createNamespace(ctx, ch); err != nil {
+				cleanUp()
+				return verify.Report{}, err
+			}
+		}
+	}
+	if mode != TestSolve {
 		rep := r.Engine.Verify(ctx, ch, verify.Options{NoWait: true})
 		cleanUp()
 		return rep, nil

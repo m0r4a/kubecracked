@@ -53,6 +53,10 @@ dev-test *args="--all": build
 dev-test-negative *args="--all": build
     ./{{bin}} --kubeconfig {{kind_kubeconfig}} --challenges challenges dev test -p 8 --negative {{args}}
 
+# Cleanup challenges: delete everything instead of cleaning up and expect verification to FAIL
+dev-test-sabotage *args="--all": build
+    ./{{bin}} --kubeconfig {{kind_kubeconfig}} --challenges challenges dev test -p 8 --sabotage {{args}}
+
 # Create the kind test cluster (same setup as `kc cluster up`, separate name and kubeconfig)
 kind-up: build
     ./{{bin}} cluster up --name {{test_cluster}} --write-kubeconfig {{kind_kubeconfig}}
