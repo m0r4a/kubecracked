@@ -1,0 +1,92 @@
+id: deploy-021
+title: The release that eats memory
+category: workloads
+resource: deployments
+type: incident
+difficulty: 5
+tags:
+- cka
+- ckad
+prereqs:
+- deploy-002
+description: |
+  A new release of Deployment `worker` in `kc-deploy-021` went out ten minutes ago. Since then its new Pods are killed
+  over and over, the rollout is stuck, and the queue backs up because the worker runs below capacity.
+
+  Restore full capacity **now**: 3 available replicas, all up to date, none of them restarting. Don't delete or recreate
+  the Deployment. The developers will look at the new release later.
+hints:
+- '`kubectl get pods` and `kubectl describe pod` on a new one: what''s the last state, and the reason?'
+- Raising the memory limit won't help a process that keeps eating memory. Go back to what worked.
+docs:
+- title: Deployments
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+  summary: Rollouts, rollbacks, strategies and the status a Deployment reports
+  explain: deployments.spec.strategy
+- title: Assign memory resources
+  url: https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/
+  summary: Memory limits, and what happens to a container that goes over them (OOMKilled)
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: worker
+    spec:
+      replicas: 3
+      strategy:
+        rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+      selector:
+        matchLabels: {app: worker}
+      template:
+        metadata:
+          labels: {app: worker, release: r1}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: worker
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              resources:
+                limits: {memory: 64Mi}
+  waitFor:
+  - deployment/worker
+  script: |
+    kubectl get deployment worker -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.worker-uid"
+    kubectl patch deployment worker -n "$KC_NS" --type merge -p '{"spec":{"template":{"metadata":{"labels":{"release":"r2"}},"spec":{"containers":[{"name":"worker","image":"busybox:1.37","command":["sh","-c","tail /dev/zero"]}]}}}}'
+    for _ in $(seq 1 45); do
+      restarts=$(kubectl get pods -n "$KC_NS" -l release=r2 -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')
+      [ -n "$restarts" ] && [ "${restarts%% *}" -ge 1 ] && break
+      sleep 2
+    done
+    [ -n "$restarts" ] && [ "${restarts%% *}" -ge 1 ] || { echo "the new release isn't crashing"; exit 1; }
+solution:
+  notes: |
+    The new release reads `/dev/zero` into memory forever, so every container passes its 64Mi limit and is OOMKilled
+    (exit code 137). More memory only delays the kill. The least risky mitigation is going back to the release that
+    worked, `kubectl rollout undo`, and leaving the fix to the developers.
+  script: |
+    kubectl rollout undo deployment/worker -n "$KC_NS"
+    kubectl rollout status deployment/worker -n "$KC_NS" --timeout=120s
+checks:
+- name: worker has 3 available, up to date replicas
+  resource: deployments
+  objName: worker
+  timeout: 90s
+  assert:
+  - path: .status.availableReplicas
+    equals: 3
+  - path: .status.updatedReplicas
+    equals: 3
+- name: no worker Pod is restarting
+  type: script
+  timeout: 60s
+  run: |
+    sleep 5
+    r=$(kubectl get pods -n "$KC_NS" -l app=worker -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp} {.status.containerStatuses[0].restartCount}{"\n"}{end}' | awk 'NF == 1 && $1 > 0' | grep -c . || true)
+    [ "$r" = 0 ] || { echo "$r worker Pods have restarted"; exit 1; }
+- name: Deployment worker is the original one
+  type: script
+  run: |
+    uid=$(kubectl get deployment worker -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment worker is gone"; exit 1; }
+    [ "$uid" = "$(cat "$KC_WORKSPACE/.worker-uid")" ] || { echo "Deployment worker was deleted and recreated"; exit 1; }

@@ -1,0 +1,110 @@
+id: deploy-024
+title: The old Pod that won't go
+category: workloads
+resource: deployments
+resources:
+- pods
+type: troubleshoot
+difficulty: 5
+tags:
+- cka
+- ckad
+prereqs:
+- deploy-002
+description: |
+  Deployment `runner` in `kc-deploy-024` uses `strategy: Recreate`. Its update to `nginx:1.28-alpine` never finishes:
+  the old Pod has been `Terminating` for ages and the new one is never created.
+
+  Finish the rollout (1 available replica on `nginx:1.28-alpine`, no Pod left terminating), and make sure the next
+  rollout can't get stuck the same way.
+hints:
+- '`kubectl get pod <old pod> -o yaml`: what keeps a Pod that was asked to go from going away?'
+- A finalizer nobody removes. It came from the Pod template, so new Pods would carry it too.
+docs:
+- title: Finalizers
+  url: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+  summary: Keys that make the API server wait before deleting an object
+- title: 'Deployments: Recreate'
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment
+  summary: Recreate kills every old Pod before creating new ones
+  explain: deployments.spec.strategy.type
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: runner
+    spec:
+      replicas: 1
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: runner}
+      template:
+        metadata:
+          labels: {app: runner}
+          finalizers: [kubecracked.dev/old-operator]
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+  waitFor:
+  - deployment/runner
+  script: |
+    kubectl set image deployment/runner web=nginx:1.28-alpine -n "$KC_NS"
+    for _ in $(seq 1 30); do
+      t=$(kubectl get pods -n "$KC_NS" -l app=runner -o jsonpath='{.items[*].metadata.deletionTimestamp}')
+      [ -n "$t" ] && break
+      sleep 2
+    done
+    [ -n "$t" ] || { echo "the old Pod isn't terminating"; exit 1; }
+solution:
+  notes: |
+    `Recreate` waits until every old Pod is gone before creating new ones, and the old Pod carried a finalizer
+    (`kubecracked.dev/old-operator`) that no controller removes, so it stayed `Terminating` forever. Removing it from the
+    stuck Pod lets it go; removing it from the template stops new Pods from carrying it. Finalizers in a Pod template
+    are rare, and usually a leftover.
+  script: |
+    kubectl patch deployment runner -n "$KC_NS" --type json -p '[{"op":"remove","path":"/spec/template/metadata/finalizers"}]'
+    for p in $(kubectl get pods -n "$KC_NS" -l app=runner -o name); do
+      kubectl patch "$p" -n "$KC_NS" --type merge -p '{"metadata":{"finalizers":null}}'
+    done
+    kubectl rollout status deployment/runner -n "$KC_NS" --timeout=120s
+checks:
+- name: runner has 1 available replica of nginx:1.28-alpine
+  resource: deployments
+  objName: runner
+  timeout: 90s
+  assert:
+  - path: .spec.template.spec.containers[0].image
+    equals: nginx:1.28-alpine
+  - path: .status.availableReplicas
+    equals: 1
+  - path: .status.updatedReplicas
+    equals: 1
+- name: no runner Pod is terminating
+  type: script
+  timeout: 60s
+  run: |
+    t=$(kubectl get pods -n "$KC_NS" -l app=runner -o jsonpath='{.items[*].metadata.deletionTimestamp}')
+    [ -z "$t" ] || { echo "a runner Pod is still terminating"; exit 1; }
+- name: new Pods won't get stuck the same way
+  type: script
+  run: |
+    f=$(kubectl get deployment runner -n "$KC_NS" -o jsonpath='{.spec.template.metadata.finalizers}')
+    [ -z "$f" ] || { echo "the Pod template still sets finalizers: $f"; exit 1; }
+cleanup:
+  script: |
+    # The Pods carry a finalizer nobody removes: delete the Deployment first, so no new Pod gets it, then
+    # release every Pod, or the namespace would stay Terminating.
+    ns=kc-deploy-024
+    kubectl delete deployment runner -n "$ns" --ignore-not-found --wait=false > /dev/null 2>&1 || true
+    for _ in $(seq 1 30); do
+      pods=$(kubectl get pods -n "$ns" -o name 2>/dev/null || true)
+      [ -z "$pods" ] && break
+      for p in $pods; do
+        kubectl patch "$p" -n "$ns" --type merge -p '{"metadata":{"finalizers":null}}' > /dev/null 2>&1 || true
+      done
+      sleep 1
+    done

@@ -1,0 +1,78 @@
+id: deploy-023
+title: No way back
+category: workloads
+resource: deployments
+type: troubleshoot
+difficulty: 4
+tags:
+- cka
+- ckad
+prereqs:
+- deploy-002
+description: |
+  Deployment `pay` in `kc-deploy-023` was updated from `nginx:1.27-alpine` to `nginx:1.28-alpine`, and the team wants
+  the previous version back. `kubectl rollout undo` refuses.
+
+  Bring `pay` back to `nginx:1.27-alpine` (2 available replicas), and make sure next time `kubectl rollout undo` can
+  go back at least **5** revisions.
+hints:
+- '`kubectl rollout history deployment/pay`: how many revisions are there?'
+- '`revisionHistoryLimit` says how many old ReplicaSets a Deployment keeps. At 0, there''s nothing to undo to.'
+docs:
+- title: 'Deployments: clean up policy'
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#clean-up-policy
+  summary: How many old ReplicaSets a Deployment keeps for rollbacks
+  explain: deployments.spec.revisionHistoryLimit
+- title: 'Deployments: rolling back'
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
+  summary: rollout history and rollout undo
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: pay
+    spec:
+      replicas: 2
+      revisionHistoryLimit: 0
+      selector:
+        matchLabels: {app: pay}
+      template:
+        metadata:
+          labels: {app: pay}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+  waitFor:
+  - deployment/pay
+  script: |
+    kubectl set image deployment/pay web=nginx:1.28-alpine -n "$KC_NS"
+    kubectl rollout status deployment/pay -n "$KC_NS" --timeout=120s
+solution:
+  notes: |
+    Every rollout creates a ReplicaSet, and `rollout undo` scales an old one back up. With `revisionHistoryLimit: 0` the
+    old ReplicaSets are deleted as soon as a rollout finishes, so there's no history to go back to: you have to roll
+    forward to the old version by hand. The default keeps 10.
+  script: |
+    kubectl patch deployment pay -n "$KC_NS" -p '{"spec":{"revisionHistoryLimit":10}}'
+    kubectl set image deployment/pay web=nginx:1.27-alpine -n "$KC_NS"
+    kubectl rollout status deployment/pay -n "$KC_NS" --timeout=120s
+checks:
+- name: pay runs nginx:1.27-alpine on 2 available replicas
+  resource: deployments
+  objName: pay
+  timeout: 90s
+  assert:
+  - path: .spec.template.spec.containers[0].image
+    equals: nginx:1.27-alpine
+  - path: .status.availableReplicas
+    equals: 2
+  - path: .status.updatedReplicas
+    equals: 2
+- name: pay keeps at least 5 old revisions
+  resource: deployments
+  objName: pay
+  assert:
+  - path: .spec.revisionHistoryLimit
+    gte: 5

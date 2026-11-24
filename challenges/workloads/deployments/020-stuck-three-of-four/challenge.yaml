@@ -1,0 +1,89 @@
+id: deploy-020
+title: Stuck at three of four
+category: workloads
+resource: deployments
+type: troubleshoot
+difficulty: 5
+tags:
+- cka
+- ckad
+prereqs:
+- deploy-002
+description: |
+  Deployment `api` in `kc-deploy-020` (4 replicas) is being updated to `nginx:1.28-alpine`, but the rollout has been
+  stuck for an hour: 4 old Pods still serve, and the new one never starts.
+
+  Finish the rollout: 4 available replicas, all on `nginx:1.28-alpine`. The container must keep a CPU request (any
+  value your cluster can fit).
+hints:
+- '`kubectl rollout status deployment/api` and `kubectl get pods`: what state is the new Pod in, and why (`kubectl describe pod`)?'
+- The new template asks for far more CPU than any node has. `kubectl set resources` changes it, and the rollout goes on by itself.
+docs:
+- title: Deployments
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+  summary: Rollouts, rollbacks, strategies and the status a Deployment reports
+  explain: deployments.spec.strategy
+- title: Resource management for Pods
+  url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+  summary: Requests, limits and how the scheduler uses requests
+  explain: pods.spec.containers.resources.requests
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 4
+      strategy:
+        rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 50m}
+  waitFor:
+  - deployment/api
+  script: |
+    kubectl set image deployment/api web=nginx:1.28-alpine -n "$KC_NS"
+    kubectl set resources deployment/api -c web --requests=cpu=64 -n "$KC_NS"
+    for _ in $(seq 1 30); do
+      pending=$(kubectl get pods -n "$KC_NS" -l app=api --field-selector=status.phase=Pending -o name | grep -c . || true)
+      [ "$pending" -ge 1 ] && break
+      sleep 2
+    done
+    [ "$pending" -ge 1 ] || { echo "the new Pod didn't get stuck Pending"; exit 1; }
+solution:
+  notes: |
+    With `maxUnavailable: 0` a rollout only removes an old Pod once a new one is Ready, so a new Pod that can't be
+    scheduled (`Insufficient cpu`, requesting 64 cores) stalls the rollout safely: the old Pods keep serving. Fixing the
+    template's request lets the scheduler place the new Pods, and the rollout continues by itself.
+  script: |
+    kubectl set resources deployment/api -c web --requests=cpu=50m -n "$KC_NS"
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=180s
+checks:
+- name: api runs 4 available replicas of nginx:1.28-alpine
+  resource: deployments
+  objName: api
+  timeout: 120s
+  assert:
+  - path: .status.updatedReplicas
+    equals: 4
+  - path: .status.availableReplicas
+    equals: 4
+  - path: .spec.template.spec.containers[0].image
+    equals: nginx:1.28-alpine
+  - path: .spec.template.spec.containers[0].resources.requests.cpu
+    exists: true
+    message: the container no longer requests CPU
+- name: the rollout is complete
+  type: script
+  timeout: 60s
+  run: |
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=10s > /dev/null 2>&1 || { echo "the rollout isn't complete"; exit 1; }

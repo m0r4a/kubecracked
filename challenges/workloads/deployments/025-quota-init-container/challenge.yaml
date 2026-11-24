@@ -1,0 +1,99 @@
+id: deploy-025
+title: The quota and the init container
+category: workloads
+resource: deployments
+resources:
+- resourcequotas
+type: troubleshoot
+difficulty: 5
+tags:
+- cka
+- ckad
+prereqs:
+- deploy-002
+description: |
+  Deployment `app` in `kc-deploy-025` has 0 of 2 Pods: none can be created. Its main container declares requests
+  and limits, as the namespace's ResourceQuota `compute` demands.
+
+  Make `app` available with 2 replicas. Keep the quota as it is, and keep the init container `prepare` (it does real
+  work).
+hints:
+- 'The Deployment has no Pods to describe: look at its ReplicaSet''s events (`kubectl describe rs -l app=app`).'
+- The quota needs requests and limits on **every** container that runs, init containers included.
+docs:
+- title: Resource quotas
+  url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+  summary: How quotas account requests and limits, and what they reject
+  explain: resourcequotas.spec.hard
+- title: Init containers
+  url: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+  summary: How init containers run, and how their resources count
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: compute
+    spec:
+      hard:
+        requests.cpu: "1"
+        requests.memory: 1Gi
+        limits.cpu: "2"
+        limits.memory: 2Gi
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: app
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: app}
+      template:
+        metadata:
+          labels: {app: app}
+        spec:
+          initContainers:
+            - name: prepare
+              image: busybox:1.37
+              command: [sh, -c, "echo preparing"]
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 100m, memory: 64Mi}
+                limits: {cpu: 200m, memory: 128Mi}
+solution:
+  notes: |
+    A ResourceQuota that tracks `limits.cpu` (and the others) rejects any Pod with a container that doesn't declare
+    them, and init containers count. The ReplicaSet's `FailedCreate` events say which container is missing what. Giving
+    `prepare` small requests and limits lets the Pods in, within the quota.
+  script: |
+    kubectl patch deployment app -n "$KC_NS" --type json -p '[{"op":"add","path":"/spec/template/spec/initContainers/0/resources","value":{"requests":{"cpu":"50m","memory":"32Mi"},"limits":{"cpu":"100m","memory":"64Mi"}}}]'
+    kubectl rollout status deployment/app -n "$KC_NS" --timeout=120s
+checks:
+- name: app has 2 available replicas
+  resource: deployments
+  objName: app
+  timeout: 90s
+  assert:
+  - path: .status.availableReplicas
+    equals: 2
+- name: the init container prepare is still there
+  resource: deployments
+  objName: app
+  assert:
+  - path: .spec.template.spec.initContainers[*].name
+    contains: prepare
+- name: the quota is unchanged
+  resource: resourcequotas
+  objName: compute
+  assert:
+  - path: .spec.hard.limits\.cpu
+    equals: '2'
+  - path: .spec.hard.requests\.cpu
+    equals: '1'
+  - path: .spec.hard.limits\.memory
+    equals: 2Gi
+  - path: .spec.hard.requests\.memory
+    equals: 1Gi
