@@ -1,0 +1,68 @@
+id: ep-001
+title: The slice nobody wrote
+category: networking
+resource: endpoints
+resources: [endpointslices, services]
+type: imperative
+difficulty: 3
+prereqs: [eps-001]
+description: |
+  Service `external-db` in `kc-ep-001` has **no selector**: it points at a database outside the cluster through
+  an `Endpoints` object written by hand, the old way. The Endpoints API is deprecated (kubectl warns about it),
+  and kube-proxy and Cilium only read **EndpointSlices**. Yet the Service works.
+
+  Find the **EndpointSlice** the cluster created for `external-db` and write its **name** into `answer.txt` in
+  the workspace.
+hints:
+  - "EndpointSlices name their Service in the label `kubernetes.io/service-name`."
+  - "`kubectl get endpointslices -n kc-ep-001 -l kubernetes.io/service-name=external-db --show-labels`: the `managed-by` label says which controller copied it."
+docs:
+  - title: EndpointSlices
+    url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+    summary: How Services track their backends, and the mirroring of custom Endpoints
+    explain: endpointslices.endpoints
+  - title: Services without selectors
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#services-without-selectors
+    summary: Point a Service at backends you list yourself
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: external-db
+    spec:
+      ports:
+        - port: 5432
+    ---
+    apiVersion: v1
+    kind: Endpoints
+    metadata:
+      name: external-db
+    subsets:
+      - addresses:
+          - ip: 192.0.2.10
+        ports:
+          - port: 5432
+  script: |
+    for _ in $(seq 1 30); do
+      kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=external-db -o name | grep -q . && break
+      sleep 1
+    done
+solution:
+  notes: |
+    For Services without a selector, the **EndpointSlice mirroring controller** copies custom Endpoints into
+    EndpointSlices (label `endpointslice.kubernetes.io/managed-by: endpointslicemirroring-controller.k8s.io`), so
+    data planes that only read slices still see them. New code should write EndpointSlices directly.
+  script: |
+    kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=external-db \
+      -o jsonpath='{.items[0].metadata.name}' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt names the mirrored EndpointSlice
+    type: script
+    run: |
+      answer=$(grep -v '^[[:space:]]*#' "$KC_WORKSPACE/answer.txt" | tr -d '[:space:]')
+      [ -n "$answer" ] || { echo "answer.txt is empty"; exit 1; }
+      want=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=external-db -o jsonpath='{.items[*].metadata.name}')
+      case " $want " in *" $answer "*) ;; *) echo "$answer is not an EndpointSlice of external-db"; exit 1;; esac

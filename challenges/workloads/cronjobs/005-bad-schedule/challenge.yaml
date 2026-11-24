@@ -1,0 +1,71 @@
+id: cj-005
+title: A schedule with a missing field
+category: workloads
+resource: cronjobs
+type: fix
+difficulty: 2
+prereqs: [cj-001]
+description: |
+  `solution.yaml` in your workspace holds CronJob `report` for `kc-cj-005`, and the API server rejects it.
+
+  Fix and apply it: `report` runs `busybox:1.37` with `echo report` **every 15 minutes**, at minutes 0, 15, 30
+  and 45 of every hour.
+hints:
+  - "The error points at `spec.schedule`. A cron schedule has a fixed number of fields: count them."
+  - "Five fields: minute, hour, day of month, month, day of week. `*/15 * * * *`."
+docs:
+  - title: CronJob
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+    summary: Schedule syntax, time zones and concurrency policies
+    explain: cronjobs.spec.schedule
+files:
+  solution.yaml: |
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: report
+    spec:
+      schedule: "*/15 * * *"
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: OnFailure
+              containers:
+                - name: report
+                  image: busybox:1.37
+                  command: [echo, report]
+solution:
+  notes: |
+    Cron schedules have five fields (minute, hour, day of month, month, day of week); `*/15 * * *` has four, so the
+    API server rejects it. `*/15 * * * *` and `0,15,30,45 * * * *` are the same schedule.
+  manifests: |
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: report
+    spec:
+      schedule: "*/15 * * * *"
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: OnFailure
+              containers:
+                - name: report
+                  image: busybox:1.37
+                  command: [echo, report]
+checks:
+  - name: report runs every 15 minutes
+    resource: cronjobs
+    objName: report
+    assert:
+      - path: .spec.schedule
+        matches: '^(\*/15|0/15|0,15,30,45|0-59/15) \* \* \* \*$'
+  - name: a run of report prints "report"
+    type: script
+    timeout: 90s
+    run: |
+      kubectl get job kc-check -n "$KC_NS" > /dev/null 2>&1 || kubectl create job kc-check --from=cronjob/report -n "$KC_NS" > /dev/null
+      kubectl wait job/kc-check -n "$KC_NS" --for=condition=Complete --timeout=20s > /dev/null 2>&1 || { echo "a Job made from report didn't complete"; exit 1; }
+      [ "$(kubectl logs job/kc-check -n "$KC_NS")" = "report" ] || { echo "a run of report doesn't print \"report\""; exit 1; }

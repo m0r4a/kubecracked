@@ -1,0 +1,94 @@
+id: svc-010
+title: Strings, numbers and capital letters
+category: networking
+resource: services
+type: fix
+difficulty: 2
+prereqs: [svc-001]
+description: |
+  `solution.yaml` in your workspace exposes Deployment `shop` (already running in `kc-svc-010`, label
+  `app: shop`, nginx on port 80) as Service **`shop`**. The API server rejects it with more than one error.
+
+  Fix the manifest and apply it: Service `shop`, port **80** to the Pods' port 80 over TCP, so that Pod `client`
+  gets nginx's page from `http://shop`.
+hints:
+  - "`kubectl apply -f solution.yaml --dry-run=server` lists every invalid field at once. Read each one."
+  - "In YAML, `\"80\"` is a string and `80` a number; ports are numbers. Enum values like `protocol` are case-sensitive."
+docs:
+  - title: Service
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
+    summary: Selectors, ports and protocols of a Service
+    explain: services.spec.ports
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [deployment/shop, pod/client]
+files:
+  solution.yaml: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector:
+        app: shop
+      ports:
+        - port: "80"
+          targetPort: 80
+          protocol: tcp
+solution:
+  notes: |
+    `port: "80"` is a string where the API wants an integer, and `protocol: tcp` isn't one of the allowed values
+    (`TCP`, `UDP`, `SCTP`). `targetPort` may be a number or a port name; `port` may not.
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector:
+        app: shop
+      ports:
+        - port: 80
+          targetPort: 80
+          protocol: TCP
+checks:
+  - name: Service shop exposes port 80 over TCP
+    resource: services
+    objName: shop
+    assert:
+      - path: .spec.ports[0].port
+        equals: 80
+      - path: .spec.ports[0].protocol
+        equals: TCP
+  - name: client gets nginx from http://shop
+    type: exec
+    pod: client
+    timeout: 30s
+    command: [wget, -qO-, -T, "3", http://shop]
+    output:
+      contains: Welcome to nginx

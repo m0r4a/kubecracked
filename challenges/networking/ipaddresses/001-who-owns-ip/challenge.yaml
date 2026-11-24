@@ -1,0 +1,42 @@
+id: ipaddr-001
+title: Who owns this IP?
+category: networking
+resource: ipaddresses
+resources: [services]
+type: imperative
+difficulty: 2
+prereqs: [scidr-001]
+description: |
+  A firewall log shows traffic to a ClusterIP, and you need to know which Service it belongs to. The address is
+  in `ip.txt` in your workspace; `kc-ipaddr-001` has several Services.
+
+  Write the **name of the Service** that owns that ClusterIP into `answer.txt` in the workspace.
+hints:
+  - "You could list every Service with its IP and search. Since 1.33 each allocated ClusterIP is also an object of its own."
+  - "`kubectl get ipaddress $(cat ip.txt)`: the PARENTREF column names the Service."
+docs:
+  - title: Service ClusterIP allocation
+    url: https://kubernetes.io/docs/concepts/services-networking/cluster-ip-allocation/
+    summary: The IPAddress objects that record which Service holds each ClusterIP
+files:
+  answer.txt: ""
+setup:
+  script: |
+    for s in billing catalog search users; do
+      kubectl create service clusterip "$s" -n "$KC_NS" --tcp=80:80 > /dev/null
+    done
+    kubectl get service search -n "$KC_NS" -o jsonpath='{.spec.clusterIP}' > "$KC_WORKSPACE/ip.txt"
+solution:
+  notes: |
+    The API server records each allocated ClusterIP as an `IPAddress` object named after the address, with a
+    `parentRef` to the Service that holds it. That's what keeps two Services from getting the same IP.
+  script: |
+    kubectl get ipaddress "$(cat "$KC_WORKSPACE/ip.txt")" -o jsonpath='{.spec.parentRef.name}' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt names the owner of the IP
+    type: answer
+    path: answer.txt
+    fromResource:
+      resource: services
+      objName: search
+      path: .metadata.name

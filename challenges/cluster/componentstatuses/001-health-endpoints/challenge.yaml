@@ -1,0 +1,36 @@
+id: cs-001
+title: Life after componentstatuses
+category: cluster
+resource: componentstatuses
+type: imperative
+difficulty: 1
+namespace: ""
+description: |
+  Old tutorials check the control plane with `kubectl get componentstatuses`. It's been deprecated since 1.19
+  (kubectl says so) and only guesses at the scheduler and controller manager. The API server now exposes
+  detailed health endpoints of its own.
+
+  Ask the API server for its **verbose readiness** report and copy the **line about etcd** exactly as it appears
+  into `answer.txt` in the workspace.
+hints:
+  - "The API server serves `/livez` and `/readyz`; adding `?verbose` lists every individual check."
+  - "`kubectl get --raw='/readyz?verbose'` and look for `etcd`."
+docs:
+  - title: Kubernetes API health endpoints
+    url: https://kubernetes.io/docs/reference/using-api/health-checks/
+    summary: livez, readyz, verbose output and excluding checks
+files:
+  answer.txt: ""
+solution:
+  notes: |
+    `/livez` says whether the API server should be restarted, `/readyz` whether it can serve traffic; `?verbose`
+    lists each check (`[+]etcd ok`), and `/readyz/etcd` asks for one. The scheduler and controller manager have
+    their own `/healthz` on their ports.
+  script: |
+    kubectl get --raw='/readyz?verbose' | grep -m1 '^\[.\]etcd ' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt holds the etcd line of /readyz?verbose
+    type: answer
+    path: answer.txt
+    assert:
+      - matches: '^\[\+\]etcd ok$'

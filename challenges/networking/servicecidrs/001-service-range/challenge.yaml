@@ -1,0 +1,41 @@
+id: scidr-001
+title: Where do ClusterIPs come from?
+category: networking
+resource: servicecidrs
+resources: [services]
+type: imperative
+difficulty: 1
+namespace: ""
+description: |
+  Every Service gets its ClusterIP from a range the cluster was configured with. Since Kubernetes 1.33 that
+  range is an API object you can read (and extend) instead of an API server flag.
+
+  Write the cluster's **Service IP range** (in CIDR notation, like `10.0.0.0/16`) into `answer.txt` in the
+  workspace.
+hints:
+  - "`kubectl api-resources | grep -i cidr`."
+  - "`kubectl get servicecidrs`: the default one is named `kubernetes`."
+docs:
+  - title: Extend Service IP ranges
+    url: https://kubernetes.io/docs/tasks/network/extend-service-ip-ranges/
+    summary: ServiceCIDR objects, how to add ranges and how they're used
+  - title: Service ClusterIP allocation
+    url: https://kubernetes.io/docs/concepts/services-networking/cluster-ip-allocation/
+    summary: How ClusterIPs are picked from the configured ranges
+files:
+  answer.txt: ""
+solution:
+  notes: |
+    The `ServiceCIDR` named `kubernetes` holds the range from the API server's `--service-cluster-ip-range`. More
+    ServiceCIDRs can be created to grow the pool without restarting anything.
+  script: |
+    kubectl get servicecidr kubernetes -o jsonpath='{.spec.cidrs[0]}' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt holds the Service IP range
+    type: answer
+    path: answer.txt
+    fromResource:
+      resource: servicecidrs
+      objName: kubernetes
+      namespace: ""
+      path: '.spec.cidrs[0]'

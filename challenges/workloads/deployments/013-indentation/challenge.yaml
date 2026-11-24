@@ -1,0 +1,98 @@
+id: deploy-013
+title: Two spaces off
+category: workloads
+resource: deployments
+type: fix
+difficulty: 2
+prereqs: [deploy-008]
+description: |
+  `solution.yaml` in your workspace holds Deployment `api`, written by hand in a hurry. `kubectl apply` refuses
+  it, and once that's fixed it still won't do what it says.
+
+  Fix the manifest and apply it to `kc-deploy-013`. As intended, `api` has **2 available replicas**, one
+  container `api` running `nginx:1.27-alpine` with the environment variable **`MODE=production`** and container
+  port **80**.
+hints:
+  - "`kubectl apply -f solution.yaml --dry-run=server` and read the line and column in the error. YAML structure is all indentation."
+  - "Under `containers:`, every field of a container (`image`, `env`, `ports`) belongs at the same depth as its `name`. Check where `env` ended up."
+docs:
+  - title: Objects in Kubernetes
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/
+    summary: How a manifest is structured, field by field
+  - title: Define environment variables for a container
+    url: https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/
+    summary: Where env goes in a container spec
+    explain: pods.spec.containers.env
+files:
+  solution.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels:
+          app: api
+      template:
+        metadata:
+          labels:
+            app: api
+        spec:
+          containers:
+            - name: api
+              image: nginx:1.27-alpine
+            env:
+              - name: MODE
+                value: production
+              ports:
+                - containerPort: 80
+solution:
+  notes: |
+    `env` sat two spaces left of the container's other fields, so YAML ended the container list there and made
+    `env` a field of the Pod spec, which doesn't exist (`unknown field "spec.template.spec.env"`). `ports` was
+    nested under the env entry. Every field of a container lines up under its `name`.
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels:
+          app: api
+      template:
+        metadata:
+          labels:
+            app: api
+        spec:
+          containers:
+            - name: api
+              image: nginx:1.27-alpine
+              env:
+                - name: MODE
+                  value: production
+              ports:
+                - containerPort: 80
+checks:
+  - name: api has 2 available replicas
+    resource: deployments
+    objName: api
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+  - name: container api runs with MODE=production
+    type: exec
+    selector: app=api
+    container: api
+    command: [sh, -c, "echo $MODE"]
+    output:
+      equals: production
+  - name: container api declares port 80
+    resource: deployments
+    objName: api
+    assert:
+      - path: '.spec.template.spec.containers[?(@.name=="api")].ports[*].containerPort'
+        equals: 80

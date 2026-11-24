@@ -9,13 +9,13 @@ categories:
     resources: [configmaps, secrets]
   - id: networking
     title: Networking
-    resources: [services, endpoints, endpointslices, ingresses, ingressclasses, gateways, httproutes, networkpolicies]
+    resources: [services, endpoints, endpointslices, servicecidrs, ipaddresses, ingresses, ingressclasses, gateways, httproutes, networkpolicies]
   - id: storage
     title: Storage
     resources: [persistentvolumeclaims, persistentvolumes, storageclasses, csidrivers, volumeattributesclasses]
   - id: security
     title: Security & RBAC
-    resources: [serviceaccounts, roles, rolebindings, clusterroles, clusterrolebindings, selfsubjectreviews, certificatesigningrequests]
+    resources: [serviceaccounts, roles, rolebindings, clusterroles, clusterrolebindings, selfsubjectreviews, subjectaccessreviews, tokenreviews, certificatesigningrequests]
   - id: policy
     title: Policy & Limits
     resources: [resourcequotas, limitranges, poddisruptionbudgets, priorityclasses, validatingadmissionpolicies]

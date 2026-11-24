@@ -1,0 +1,50 @@
+id: tokrev-001
+title: Whose token is this?
+category: security
+resource: tokenreviews
+resources: [serviceaccounts]
+type: imperative
+difficulty: 3
+prereqs: [sa-003]
+description: |
+  A bearer token turned up in a CI log; it's in `token.txt` in your workspace. Before revoking anything, find
+  out **who it authenticates as**, the way the API server sees it.
+
+  Write the **username** the token authenticates as (for example `system:serviceaccount:<namespace>:<name>`)
+  into `answer.txt` in the workspace.
+hints:
+  - "The API server answers that question for any token through a TokenReview, which you create like any other object."
+  - "`kubectl create -o yaml -f -` with `apiVersion: authentication.k8s.io/v1`, `kind: TokenReview`, `spec: {token: ...}`: read `status.user.username`. (A JWT's payload is also just base64, but only the API server knows if it's still valid.)"
+docs:
+  - title: Authenticating
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
+    summary: Bearer tokens, ServiceAccount tokens and how the API server identifies users
+  - title: Managing Service Accounts
+    url: https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/
+    summary: Bound tokens, the TokenRequest API and how tokens are validated
+files:
+  answer.txt: ""
+setup:
+  script: |
+    kubectl create serviceaccount ci-runner -n "$KC_NS"
+    kubectl create serviceaccount ci-deployer -n "$KC_NS"
+    kubectl create token ci-deployer -n "$KC_NS" --duration=2h > "$KC_WORKSPACE/token.txt"
+solution:
+  notes: |
+    A TokenReview asks the API server to authenticate a token and returns who it belongs to (`status.user`), its
+    groups and whether it's valid. It isn't stored: `kubectl create` just prints the answer. Webhook
+    authenticators and some proxies use the same API.
+  script: |
+    token=$(cat "$KC_WORKSPACE/token.txt")
+    kubectl create -o jsonpath='{.status.user.username}' -f - > "$KC_WORKSPACE/answer.txt" <<YAML
+    apiVersion: authentication.k8s.io/v1
+    kind: TokenReview
+    spec:
+      token: $token
+    YAML
+checks:
+  - name: answer.txt holds the token's username
+    type: answer
+    path: answer.txt
+    assert:
+      - equals: system:serviceaccount:kc-tokrev-001:ci-deployer

@@ -1,0 +1,64 @@
+id: job-007
+title: A Job that may not restart forever
+category: workloads
+resource: jobs
+type: fix
+difficulty: 2
+prereqs: [job-001]
+description: |
+  `solution.yaml` in your workspace holds Job `backup` for `kc-job-007`, copied from a Deployment's Pod template.
+  The API server rejects it.
+
+  Fix and apply it so `backup` (image `busybox:1.37`, command `echo backup done`) **completes successfully**.
+hints:
+  - "Read the error: which value is unsupported, and which values are allowed?"
+  - "A Job's Pods must be allowed to finish: `restartPolicy` must be `Never` or `OnFailure`."
+docs:
+  - title: Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+    summary: Run Pods to completion, retries and the restart policy a Job allows
+    explain: jobs.spec.template.spec.restartPolicy
+files:
+  solution.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: backup
+    spec:
+      template:
+        spec:
+          restartPolicy: Always
+          containers:
+            - name: backup
+              image: busybox:1.37
+              command: [echo, backup done]
+solution:
+  notes: |
+    Pods default to `restartPolicy: Always`, which suits a Deployment but would restart a Job's container forever,
+    so the Job API only accepts `Never` or `OnFailure`. With `Never`, failed Pods are replaced (up to
+    `backoffLimit`); with `OnFailure`, the same Pod restarts its container.
+  manifests: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: backup
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: backup
+              image: busybox:1.37
+              command: [echo, backup done]
+checks:
+  - name: backup completed
+    resource: jobs
+    objName: backup
+    timeout: 90s
+    assert:
+      - path: '.status.conditions[?(@.type=="Complete")].status'
+        equals: "True"
+  - name: it printed "backup done"
+    type: script
+    run: |
+      [ "$(kubectl logs job/backup -n "$KC_NS" 2>/dev/null)" = "backup done" ] || { echo "backup's log isn't \"backup done\""; exit 1; }

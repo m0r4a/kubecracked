@@ -1,0 +1,76 @@
+id: deploy-014
+title: A manifest from 2018
+category: workloads
+resource: deployments
+type: fix
+difficulty: 3
+prereqs: [deploy-008]
+description: |
+  `solution.yaml` in your workspace comes from an old blog post: it deploys `legacy-web` with an API version that
+  current Kubernetes no longer serves, so `kubectl apply` fails with `no matches for kind "Deployment"`.
+
+  Port it to the current API and apply it to `kc-deploy-014`: Deployment **`legacy-web`**, **3 available
+  replicas** of `nginx:1.27-alpine`, Pods labelled `app: legacy-web`.
+hints:
+  - "`kubectl api-resources | grep deployments` shows which group and version serve Deployments today."
+  - "Besides `apiVersion: apps/v1`, the current API requires something the old one guessed for you: `spec.selector`. It must match the template's labels."
+docs:
+  - title: Deprecated API migration guide
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+    summary: Which API versions were removed in which release, and what replaces them
+  - title: Deployments
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    summary: "Declarative updates for Pods and ReplicaSets: rollouts, scaling and rollbacks"
+    explain: deployments.spec.selector
+files:
+  solution.yaml: |
+    apiVersion: extensions/v1beta1
+    kind: Deployment
+    metadata:
+      name: legacy-web
+    spec:
+      replicas: 3
+      template:
+        metadata:
+          labels:
+            app: legacy-web
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+solution:
+  notes: |
+    `extensions/v1beta1` Deployments were removed in Kubernetes 1.16; `apps/v1` replaces them. The old API filled
+    in `spec.selector` from the template's labels; `apps/v1` requires it explicitly, and it can't change later.
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: legacy-web
+    spec:
+      replicas: 3
+      selector:
+        matchLabels:
+          app: legacy-web
+      template:
+        metadata:
+          labels:
+            app: legacy-web
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+checks:
+  - name: legacy-web has 3 available replicas of nginx:1.27-alpine
+    resource: deployments
+    objName: legacy-web
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 3
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: its Pods are labelled app=legacy-web
+    resource: pods
+    selector: app=legacy-web
+    count: {equals: 3}

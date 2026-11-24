@@ -1,0 +1,71 @@
+id: cm-007
+title: Every value is a string
+category: config
+resource: configmaps
+resources: [pods]
+type: fix
+difficulty: 2
+prereqs: [cm-001]
+description: |
+  `solution.yaml` in your workspace holds ConfigMap `app-settings` for `kc-cm-007`, but `kubectl apply` rejects it
+  with a type error.
+
+  Fix it and apply it, keeping every setting: `port` **8080**, `debug` **true**, `ratio` **0.75** and `region`
+  **eu-west**. Pod `reader`, which loads the ConfigMap as environment variables, must then show them (kc
+  recreates nothing for you: once the ConfigMap exists, the Pod starts by itself).
+hints:
+  - "The error says which field and what type it expected. What does YAML make of `8080`, `true` and `0.75` without quotes?"
+  - "Every value under a ConfigMap's `data` must be a string: quote them (`port: \"8080\"`)."
+docs:
+  - title: ConfigMaps
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    summary: data vs binaryData and how Pods consume them
+    explain: configmaps.data
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reader
+    spec:
+      containers:
+        - name: main
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          envFrom:
+            - configMapRef:
+                name: app-settings
+files:
+  solution.yaml: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: app-settings
+    data:
+      port: 8080
+      debug: true
+      ratio: 0.75
+      region: eu-west
+solution:
+  notes: |
+    `data` is a map of strings to strings. Unquoted, YAML reads `8080` as an integer, `true` as a boolean and `0.75`
+    as a float, and the API server refuses them. Quote them. The Pod was waiting for the ConfigMap
+    (`CreateContainerConfigError`) and starts once it exists.
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: app-settings
+    data:
+      port: "8080"
+      debug: "true"
+      ratio: "0.75"
+      region: eu-west
+checks:
+  - name: reader sees every setting
+    type: exec
+    pod: reader
+    timeout: 90s
+    command: [sh, -c, 'echo "$port $debug $ratio $region"']
+    output:
+      equals: 8080 true 0.75 eu-west

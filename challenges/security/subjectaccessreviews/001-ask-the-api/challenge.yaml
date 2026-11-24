@@ -1,0 +1,91 @@
+id: sar-001
+title: Ask the authorizer yourself
+category: security
+resource: subjectaccessreviews
+resources: [roles, rolebindings]
+type: rbac
+difficulty: 4
+prereqs: [role-001]
+description: |
+  `kubectl auth can-i --as` is a shortcut for an API any program can call: a **SubjectAccessReview**. Write one
+  by hand.
+
+  In `solution.yaml` in your workspace, write a SubjectAccessReview that asks whether members of the **group
+  `auditors`** (no particular user: use the user name `audit-bot`) may **list Secrets** in `kc-sar-001`. Create it
+  with kubectl, and write the answer the API gives (`true` or `false`) into `answer.txt`.
+hints:
+  - "`kubectl explain subjectaccessreview.spec`: `user`, `groups` and `resourceAttributes` (namespace, verb, resource)."
+  - "`kubectl create -f solution.yaml -o jsonpath='{.status.allowed}'`. SubjectAccessReviews aren't stored: create returns the answer right away."
+docs:
+  - title: Checking API access
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access
+    summary: SelfSubjectAccessReview, SubjectAccessReview and LocalSubjectAccessReview
+  - title: Using RBAC authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: Groups as subjects of RoleBindings
+files:
+  solution.yaml: ""
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: secret-auditor
+    rules:
+      - apiGroups: [""]
+        resources: [secrets]
+        verbs: [get, list]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: auditors
+    subjects:
+      - kind: Group
+        name: auditors
+        apiGroup: rbac.authorization.k8s.io
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: secret-auditor
+solution:
+  notes: |
+    A SubjectAccessReview describes a subject (user, groups) and an action (`resourceAttributes`), and the API
+    server's authorizers fill in `status.allowed` and `status.reason`. The RoleBinding `auditors` grants the group
+    `get` and `list` on Secrets, so the answer is `true`. `kubectl auth can-i --as=audit-bot --as-group=auditors`
+    sends the self-subject variant.
+  script: |
+    cat > "$KC_WORKSPACE/solution.yaml" <<'YAML'
+    apiVersion: authorization.k8s.io/v1
+    kind: SubjectAccessReview
+    spec:
+      user: audit-bot
+      groups: [auditors]
+      resourceAttributes:
+        namespace: kc-sar-001
+        verb: list
+        resource: secrets
+    YAML
+    kubectl create -f "$KC_WORKSPACE/solution.yaml" -o jsonpath='{.status.allowed}' > "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: solution.yaml asks about group auditors listing Secrets in kc-sar-001
+    type: file
+    path: solution.yaml
+    select: {kind: SubjectAccessReview}
+    assert:
+      - path: .spec.groups
+        contains: auditors
+      - path: .spec.resourceAttributes.verb
+        equals: list
+      - path: .spec.resourceAttributes.resource
+        equals: secrets
+      - path: .spec.resourceAttributes.namespace
+        equals: kc-sar-001
+  - name: answer.txt holds the API's answer
+    type: script
+    run: |
+      answer=$(grep -v '^[[:space:]]*#' "$KC_WORKSPACE/answer.txt" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
+      want=$(kubectl create -f "$KC_WORKSPACE/solution.yaml" -o jsonpath='{.status.allowed}' 2>/dev/null)
+      [ -n "$want" ] || { echo "kubectl create -f solution.yaml fails"; exit 1; }
+      [ "$answer" = "$want" ] || { echo "the API answers '$want', answer.txt says '${answer:-nothing}'"; exit 1; }
