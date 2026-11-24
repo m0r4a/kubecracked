@@ -13,7 +13,8 @@ import (
 )
 
 // dailyCmd is `kc daily`: one challenge a day, picked from the ones you can
-// start at about your level, the same all day long.
+// start at about your level, the same all day long. While a challenge is in
+// progress, that one is today's.
 func dailyCmd(app **App) *cobra.Command {
 	var start bool
 	cmd := &cobra.Command{
@@ -35,8 +36,22 @@ func dailyCmd(app **App) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			active, err := a.Store.Active()
+			if err != nil {
+				return err
+			}
+			why := "today's challenge, " + today
 			ch, ok := a.Catalog.Get(id)
 			if !ok {
+				// A challenge in progress becomes today's: no new one while it's pending.
+				if cur, ok := a.Catalog.Get(active); ok && !prog[active].Done() {
+					if err := a.Store.SetDaily(today, cur.ID); err != nil {
+						return err
+					}
+					printPick(cur, prog[cur.ID], why+", the one you have in progress")
+					lipgloss.Println(theme.Dim.Render("  kc verify " + cur.ID))
+					return nil
+				}
 				env, err := probe(r)
 				if err != nil {
 					return err
@@ -51,8 +66,19 @@ func dailyCmd(app **App) *cobra.Command {
 				}
 			}
 			p := prog[ch.ID]
-			printPick(ch, p, "today's challenge, "+today)
+			if ch.ID == active {
+				why += ", in progress"
+			}
+			printPick(ch, p, why)
 			if p.Done() {
+				return nil
+			}
+			if ch.ID == active {
+				lipgloss.Println(theme.Dim.Render("  kc verify " + ch.ID))
+				return nil
+			}
+			if active != "" {
+				lipgloss.Println(theme.Dim.Render("  finish " + active + " first, it's in progress"))
 				return nil
 			}
 			if !start {
