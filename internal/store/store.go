@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -44,7 +45,18 @@ CREATE TABLE IF NOT EXISTS state (
 // order, and PRAGMA user_version stores how many already ran. Append new ones
 // at the end and never edit or remove one that was released: databases out
 // there already ran it.
-var migrations = []string{}
+var migrations = []string{
+	`CREATE TABLE exams (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		started_at  TIMESTAMP NOT NULL,
+		deadline    TIMESTAMP NOT NULL,
+		ended_at    TIMESTAMP,
+		challenges  TEXT NOT NULL,
+		passed      TEXT NOT NULL DEFAULT '',
+		score       INTEGER NOT NULL DEFAULT 0,
+		max_score   INTEGER NOT NULL DEFAULT 0
+	)`,
+}
 
 // Store is the progress database.
 type Store struct{ db *sql.DB }
@@ -353,4 +365,73 @@ func streaks(perDay map[string]int, today time.Time) (int, int) {
 		prev = t
 	}
 	return cur, best
+}
+
+// Daily returns the challenge picked for date (YYYY-MM-DD), or "" if none was
+// picked yet. The pick is stored so it stays the same all day, even after
+// it's completed.
+func (s *Store) Daily(date string) (string, error) {
+	var id string
+	err := s.db.QueryRow(`SELECT value FROM state WHERE key = ?`, "daily:"+date).Scan(&id)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return id, err
+}
+
+// SetDaily stores the challenge picked for date.
+func (s *Store) SetDaily(date, id string) error {
+	_, err := s.db.Exec(`INSERT INTO state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, "daily:"+date, id)
+	return err
+}
+
+// Exam is a timed set of challenges (kc exam).
+type Exam struct {
+	ID         int64
+	StartedAt  time.Time
+	Deadline   time.Time
+	EndedAt    *time.Time
+	Challenges []string
+	Passed     []string
+	Score      int
+	MaxScore   int
+}
+
+// StartExam records a new exam and returns it.
+func (s *Store) StartExam(ids []string, deadline time.Time) (Exam, error) {
+	e := Exam{StartedAt: now(), Deadline: deadline.UTC().Truncate(time.Second), Challenges: ids}
+	res, err := s.db.Exec(`INSERT INTO exams(started_at, deadline, challenges) VALUES (?, ?, ?)`,
+		e.StartedAt, e.Deadline, strings.Join(ids, " "))
+	if err != nil {
+		return Exam{}, err
+	}
+	e.ID, err = res.LastInsertId()
+	return e, err
+}
+
+// CurrentExam returns the exam that hasn't ended, if any.
+func (s *Store) CurrentExam() (Exam, bool, error) {
+	var e Exam
+	var ended sql.NullTime
+	var ids, passed string
+	err := s.db.QueryRow(`SELECT id, started_at, deadline, ended_at, challenges, passed, score, max_score
+		FROM exams WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1`).
+		Scan(&e.ID, &e.StartedAt, &e.Deadline, &ended, &ids, &passed, &e.Score, &e.MaxScore)
+	if err == sql.ErrNoRows {
+		return Exam{}, false, nil
+	}
+	if err != nil {
+		return Exam{}, false, err
+	}
+	e.StartedAt, e.Deadline = e.StartedAt.Local(), e.Deadline.Local()
+	e.EndedAt = localTime(ended)
+	e.Challenges, e.Passed = strings.Fields(ids), strings.Fields(passed)
+	return e, true, nil
+}
+
+// EndExam stores an exam's result.
+func (s *Store) EndExam(id int64, passed []string, score, maxScore int) error {
+	_, err := s.db.Exec(`UPDATE exams SET ended_at = ?, passed = ?, score = ?, max_score = ? WHERE id = ?`,
+		now(), strings.Join(passed, " "), score, maxScore, id)
+	return err
 }
