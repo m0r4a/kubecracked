@@ -66,7 +66,9 @@ and meta line; the TUI's terminal mode uses it under its own one-line header.
 - **`Get` / `List`**: thin wrappers that pick namespaced vs cluster scope from the mapping.
 - **`Probe(ctx)`** → `Env`: server version, node count and capabilities. `cilium.io` group → cilium,
   `metrics.k8s.io` group → metrics, any IngressClass → ingress, a default StorageClass → default-storage, an
-  Accepted GatewayClass → gateway-api, `helm` on PATH → helm. `Env.Missing(reqs)` lists what a challenge needs but the cluster lacks.
+  Accepted GatewayClass → gateway-api, `helm` on PATH → helm, 2+ nodes without the control-plane label →
+  multi-worker, a HEAD to https://example.com (3s, run in parallel) → internet, all nodes `kind://` (or
+  `nodeChallenges: true`) → node-changes, plus Docker on PATH → node-access. `Env.Missing(reqs)` lists what a challenge needs but the cluster lacks.
 
 ### `exec.go`
 

@@ -4,6 +4,7 @@ package kube
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os/exec"
 	"slices"
 	"strings"
@@ -230,6 +231,9 @@ func (c *Client) Probe(ctx context.Context) Env {
 		return env
 	}
 	env.ServerVersion = v.GitVersion
+	// The internet check can take its whole timeout offline: run it alongside the API calls.
+	internet := make(chan bool, 1)
+	go func() { internet <- hasInternet(ctx) }()
 	groups, _ := c.Discovery.ServerGroups()
 	if groups != nil {
 		for _, g := range groups.Groups {
@@ -246,13 +250,20 @@ func (c *Client) Probe(ctx context.Context) Env {
 		// Node challenges break nodes on purpose: only on disposable kind
 		// clusters, whose nodes are Docker containers, unless forced.
 		kind := len(nodes.Items) > 0
+		workers := 0
 		for _, n := range nodes.Items {
 			if !strings.HasPrefix(n.Spec.ProviderID, "kind://") {
 				kind = false
 			}
+			if _, cp := n.Labels["node-role.kubernetes.io/control-plane"]; !cp {
+				workers++
+			}
 		}
 		_, dockerErr := exec.LookPath("docker")
 		env.Has["node-access"] = c.AllowNodeAccess || (kind && dockerErr == nil)
+		// Labels, taints and full nodes only reach the API, so Docker isn't needed.
+		env.Has["node-changes"] = c.AllowNodeAccess || kind
+		env.Has["multi-worker"] = workers >= 2
 	}
 	if ics, err := c.Typed.NetworkingV1().IngressClasses().List(ctx, metav1.ListOptions{}); err == nil && len(ics.Items) > 0 {
 		env.Has["ingress"] = true
@@ -269,7 +280,25 @@ func (c *Client) Probe(ctx context.Context) Env {
 		env.Has["helm"] = true
 	}
 	env.Has["gateway-api"] = c.hasAcceptedGatewayClass(ctx)
+	env.Has["internet"] = <-internet
 	return env
+}
+
+// hasInternet reports whether this machine reaches a public site. Any HTTP
+// answer counts: only a network error or the timeout means offline.
+func hasInternet(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://example.com", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return true
 }
 
 // hasAcceptedGatewayClass reports whether the Gateway API is installed and a

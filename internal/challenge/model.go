@@ -35,10 +35,14 @@ const (
 	ReqDefaultStorage = "default-storage"
 	ReqGatewayAPI     = "gateway-api"
 	ReqNodeAccess     = "node-access"
+	ReqNodeChanges    = "node-changes"
+	ReqMultiWorker    = "multi-worker"
+	ReqInternet       = "internet"
 )
 
 // KnownRequirements lists every valid value of a challenge's requires field.
-var KnownRequirements = []string{ReqCilium, ReqHelm, ReqMetrics, ReqIngress, ReqDefaultStorage, ReqGatewayAPI, ReqNodeAccess}
+var KnownRequirements = []string{ReqCilium, ReqHelm, ReqMetrics, ReqIngress, ReqDefaultStorage, ReqGatewayAPI,
+	ReqMultiWorker, ReqInternet, ReqNodeChanges, ReqNodeAccess}
 
 // RequirementHints explains requirements that need more than "your cluster
 // lacks it", shown when one is missing.
@@ -46,6 +50,13 @@ var RequirementHints = map[string]string{
 	ReqNodeAccess: "node challenges break kubelet, containerd and the control plane on purpose, so they only run " +
 		"on kind clusters. To force them on another cluster, set nodeChallenges: true in the config " +
 		"(kc config path). Never on a cluster you care about. kc cluster repair undoes what they break.",
+	ReqNodeChanges: "these challenges label or taint real nodes, or fill one with CPU requests, while they are " +
+		"active, which can leave other workloads Pending. They only run on kind clusters, or with " +
+		"nodeChallenges: true in the config (kc config path). Reset undoes the changes.",
+	ReqMultiWorker: "needs at least 2 worker nodes (nodes without the node-role.kubernetes.io/control-plane " +
+		"label). kc's kind cluster has 2.",
+	ReqInternet: "the challenge reaches a public site (a Helm repository, example.com), and kc couldn't " +
+		"reach https://example.com from this machine.",
 }
 
 // Challenge is one challenge.yaml file.

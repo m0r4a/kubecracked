@@ -31,7 +31,7 @@ resources: [endpointslices]        # extra tags, searchable in the TUI
 type: troubleshoot                 # build|fix|troubleshoot|imperative|rbac|network|rollback|helm|cleanup
 difficulty: 3                      # 1..10
 namespace: ""                      # omit → kc-<id>; "" → none; or an explicit kc-* name (reset deletes it)
-requires: [cilium]                 # cilium|helm|metrics|ingress|default-storage|gateway-api
+requires: [cilium]                 # cilium|helm|metrics|ingress|default-storage|gateway-api|multi-worker|internet|node-changes|node-access
 prereqs: [svc-004]                 # soft lock
 description: |
   Markdown. Say what to achieve and every value the checks verify.
