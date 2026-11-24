@@ -23,6 +23,9 @@ func (c *Challenge) Markdown(r Reveal) string {
 	if len(c.Requires) > 0 {
 		fmt.Fprintf(&b, " · requires *%s*", strings.Join(c.Requires, ", "))
 	}
+	if len(c.Tags) > 0 {
+		fmt.Fprintf(&b, " · %s", strings.ToUpper(strings.Join(c.Tags, " ")))
+	}
 	b.WriteString("\n\n")
 	b.WriteString(c.BodyMarkdown(r))
 	return b.String()

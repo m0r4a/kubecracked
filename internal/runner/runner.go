@@ -193,7 +193,7 @@ const answerHeader = "# Write your answer on the line below. Lines starting with
 // commands rather than writing manifests.
 func commandDriven(ch *challenge.Challenge) bool {
 	switch ch.Type {
-	case challenge.TypeImperative, challenge.TypeHelm, challenge.TypeRollback, challenge.TypeCleanup:
+	case challenge.TypeImperative, challenge.TypeHelm, challenge.TypeRollback, challenge.TypeCleanup, challenge.TypeIncident:
 		return true
 	}
 	return false

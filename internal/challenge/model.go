@@ -15,7 +15,8 @@ import (
 const (
 	TypeBuild        = "build"
 	TypeFix          = "fix"
-	TypeTroubleshoot = "troubleshoot"
+	TypeTroubleshoot = "troubleshoot" // find and fix the root cause
+	TypeIncident     = "incident"     // restore service now, with the least risky action
 	TypeImperative   = "imperative"
 	TypeRBAC         = "rbac"
 	TypeNetwork      = "network"
@@ -25,7 +26,11 @@ const (
 )
 
 // KnownTypes lists every valid challenge type, in display order.
-var KnownTypes = []string{TypeBuild, TypeFix, TypeTroubleshoot, TypeImperative, TypeRBAC, TypeNetwork, TypeRollback, TypeHelm, TypeCleanup}
+var KnownTypes = []string{TypeBuild, TypeFix, TypeTroubleshoot, TypeIncident, TypeImperative, TypeRBAC, TypeNetwork, TypeRollback, TypeHelm, TypeCleanup}
+
+// KnownTags lists every valid tag. Tags name the certifications a challenge
+// prepares for; a closed list keeps them usable as filters.
+var KnownTags = []string{"cka", "ckad", "cks"}
 
 // Requirements a cluster/host can satisfy.
 const (
@@ -72,6 +77,7 @@ type Challenge struct {
 	Namespace   *string           `json:"namespace,omitempty"`
 	Requires    []string          `json:"requires,omitempty"`
 	Prereqs     []string          `json:"prereqs,omitempty"`
+	Tags        []string          `json:"tags,omitempty"`
 	Description string            `json:"description"`
 	Hints       []string          `json:"hints,omitempty"`
 	Docs        []Doc             `json:"docs,omitempty"`
@@ -130,11 +136,11 @@ type Doc struct {
 // docHosts are the sites docs may link to.
 var docHosts = []string{"kubernetes.io", "helm.sh", "docs.cilium.io", "gateway-api.sigs.k8s.io"}
 
-// DocsVisible reports whether the docs can be shown. In troubleshoot and fix
-// challenges the right doc often names the cause, so they stay hidden until
-// the first hint is revealed or the challenge is done.
+// DocsVisible reports whether the docs can be shown. In troubleshoot, incident
+// and fix challenges the right doc often names the cause, so they stay hidden
+// until the first hint is revealed or the challenge is done.
 func (c *Challenge) DocsVisible(hintsUsed int, done bool) bool {
-	if c.Type != TypeTroubleshoot && c.Type != TypeFix {
+	if c.Type != TypeTroubleshoot && c.Type != TypeIncident && c.Type != TypeFix {
 		return true
 	}
 	return hintsUsed > 0 || done
@@ -295,6 +301,11 @@ func (c *Challenge) Validate() []error {
 	}
 	if !slices.Contains(KnownTypes, c.Type) {
 		add("unknown type %q", c.Type)
+	}
+	for _, t := range c.Tags {
+		if !slices.Contains(KnownTags, t) {
+			add("unknown tag %q (known: %s)", t, strings.Join(KnownTags, ", "))
+		}
 	}
 	for _, r := range c.Requires {
 		if !slices.Contains(KnownRequirements, r) {

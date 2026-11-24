@@ -297,6 +297,7 @@ func (m *model) matchesStatus(ch *challenge.Challenge, p store.Progress) bool {
 // the challenge's id, title, category, resources, type or level.
 func matchesQuery(ch *challenge.Challenge, q string) bool {
 	fields := append([]string{ch.ID, ch.Title, ch.Category, ch.Resource, ch.Type, fmt.Sprintf("lv%d", ch.Difficulty)}, ch.Resources...)
+	fields = append(fields, ch.Tags...)
 	hay := strings.ToLower(strings.Join(fields, " "))
 	for _, w := range strings.Fields(q) {
 		if !strings.Contains(hay, w) {

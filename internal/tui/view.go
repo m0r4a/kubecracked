@@ -337,6 +337,7 @@ var typeLabels = map[string]string{
 	challenge.TypeBuild:        "build",
 	challenge.TypeFix:          "fix",
 	challenge.TypeTroubleshoot: "debug",
+	challenge.TypeIncident:     "fire",
 	challenge.TypeImperative:   "cli",
 	challenge.TypeRBAC:         "rbac",
 	challenge.TypeNetwork:      "net",
