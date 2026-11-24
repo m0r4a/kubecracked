@@ -1,0 +1,23 @@
+ 󱃾 kubecracked  kind-test v1.34.0 · 3 nodes   cilium  helm  metrics  ingress  default-… 0 pts ·  0 · 0/2
+ 1 Challenges   2 Progress   3 Help                                                                           
+╭──────────────────────────────────────────╮ ╭───────────────────────────────────────────────────────────────╮
+│ WORKLOADS                            0/1 │ │ ▰▱▱▱▱▱▱▱▱▱  lv1  10 pts                                       │
+│  build Your first Pod                 1 │ │                                                               │
+│ NETWORKING                           0/1 │ │ ╭─────────────────────────────────────────────────────────╮   │
+│  cli   Expose it                      3 │ │ │  s  start the challenge, it sets up namespace kc-pods-  │   │
+│                                          │ │ │ 001 and your workspace                                  │   │
+│                                          │ │ ╰─────────────────────────────────────────────────────────╯   │
+│                                          │ │                                                               │
+│                                          │ │  Your first Pod                                               │
+│                                          │ │                                                               │
+│                                          │ │ pods-001 · build · namespace kc-pods-001                      │
+│                                          │ │                                                               │
+│                                          │ │ Create a Pod named web.                                       │
+│                                          │ │                                                               │
+│                                          │ │ ## Hints (0/1)                                                │
+│                                          │ │                                                               │
+│                                          │ │ Press h (or run kc hint) to reveal the next hint.             │
+│                                          │ │                                                               │
+╰──────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────╯
+                                                                                                              
+ s start  t shell  v verify  w watch  h hint  d docs  n nodes  a random  r reset  c cleaned?  S solution      
