@@ -19,16 +19,16 @@ description: |
   as the restore procedure says: once etcd runs on the restored data, **restart the kube-apiserver,
   kube-controller-manager and kube-scheduler**.
 
-  The control plane node has `etcdctl` v3.5 installed, which can still restore snapshots (in etcd 3.6 that moved
-  to `etcdutl`).
+  The control plane node has `etcdutl` installed: since etcd 3.6, restoring a snapshot is its job (`etcdctl`
+  only takes them).
 
   > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
   > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
   > `kc cluster repair` undoes whatever any node challenge broke.
 hints:
-  - "A restore never touches the running etcd: it writes a **new data directory** from the snapshot (`etcdctl snapshot restore <file> --data-dir <new dir>`)."
+  - "A restore never touches the running etcd: it writes a **new data directory** from the snapshot (`etcdutl snapshot restore <file> --data-dir <new dir>`)."
   - "Then point the etcd static Pod at the new directory: in `/etc/kubernetes/manifests/etcd.yaml`, the `etcd-data` hostPath volume. The kubelet restarts etcd, and the API server reconnects by itself within a minute or two."
-  - "`etcdctl snapshot restore /opt/kc-backup/etcd-snapshot.db --data-dir /var/lib/etcd-restored`, then change `path: /var/lib/etcd` to `path: /var/lib/etcd-restored` under `volumes:` (the mountPath and `--data-dir` inside the container stay the same). When etcd is back, `crictl stop` the kube-apiserver, kube-controller-manager and kube-scheduler containers: the kubelet starts them again."
+  - "`etcdutl snapshot restore /opt/kc-backup/etcd-snapshot.db --data-dir /var/lib/etcd-restored`, then change `path: /var/lib/etcd` to `path: /var/lib/etcd-restored` under `volumes:` (the mountPath and `--data-dir` inside the container stay the same). When etcd is back, `crictl stop` the kube-apiserver, kube-controller-manager and kube-scheduler containers: the kubelet starts them again."
 docs:
   - title: Restoring an etcd cluster
     url: https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#restoring-an-etcd-cluster
@@ -41,11 +41,13 @@ setup:
     cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
     echo "$cp" > "$KC_WORKSPACE/.control-plane"
 
-    # etcd 3.6 has no snapshot restore in etcdctl; its image still ships etcdctl 3.5, which does.
+    # Since etcd 3.6, restoring is etcdutl's job. Copy it from the etcd image to the node, and fail loudly if it's
+    # missing: a restore that silently does nothing starts etcd on an empty directory and wipes the cluster.
     kc_node "$cp" '
       [ -f /etc/kubernetes/etcd.yaml.kc-orig ] || cp /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/etcd.yaml.kc-orig
       id=$(crictl ps --name "^etcd$" -q | head -1)
-      cp /run/containerd/io.containerd.runtime.v2.task/k8s.io/$id/rootfs/usr/local/bin/etcdctl-3.5.21 /usr/local/bin/etcdctl
+      cp /run/containerd/io.containerd.runtime.v2.task/k8s.io/$id/rootfs/usr/local/bin/etcdutl /usr/local/bin/etcdutl || exit 1
+      etcdutl version > /dev/null || exit 1
       mkdir -p /opt/kc-backup && rm -f /opt/kc-backup/etcd-snapshot.db'
 
     kubectl create configmap ledger -n "$KC_NS" --from-literal=balance=1337 --from-literal=owner=finance
@@ -61,7 +63,7 @@ setup:
     kubectl delete configmap ledger -n "$KC_NS"
 solution:
   notes: |
-    `etcdctl snapshot restore` builds a fresh data directory from the snapshot; the running etcd is untouched until
+    `etcdutl snapshot restore` builds a fresh data directory from the snapshot; the running etcd is untouched until
     you point its static Pod at that directory (the `etcd-data` hostPath in `etcd.yaml`). The kubelet restarts
     etcd, the API server reconnects, and the whole cluster is back at the moment the snapshot was taken, `ledger`
     included, with its original UID. Everything written after the snapshot is lost: that's what a restore means.
@@ -75,7 +77,9 @@ solution:
     cp=$(cat "$KC_WORKSPACE/.control-plane")
     kc_node "$cp" '
       new=/var/lib/etcd-restored-$(date +%s)
-      etcdctl snapshot restore /opt/kc-backup/etcd-snapshot.db --data-dir $new > /dev/null 2>&1
+      # Never point etcd at a directory the restore did not fill: it would start empty.
+      etcdutl snapshot restore /opt/kc-backup/etcd-snapshot.db --data-dir $new > /dev/null || exit 1
+      [ -d $new/member ] || exit 1
       sed -i "/hostPath:/,/name: etcd-data/ s#path: /var/lib/etcd.*#path: $new#" /etc/kubernetes/manifests/etcd.yaml
       # Wait for the kubelet to start etcd on the new data, then restart what caches cluster state.
       old=$(crictl ps --name "^etcd$" -q)
@@ -117,8 +121,9 @@ cleanup:
     ready() { [ "$(kubectl get --raw=/readyz 2>/dev/null)" = "ok" ]; }
     for _ in $(seq 1 30); do ready && break; sleep 2; done
     # A working etcd stays on whatever data it uses now: going back to the old directory would lose everything
-    # written since. Only a broken manifest is put back.
-    if ! ready; then
+    # written since. Only a broken manifest is put back, or one pointing at an empty directory (a failed restore:
+    # etcd starts empty, and even kubeadm's admin RBAC and kubeadm-config are gone).
+    if ! ready || ! kubectl get configmap kubeadm-config -n kube-system > /dev/null 2>&1; then
       kc_node "$cp" 'if [ -f /etc/kubernetes/etcd.yaml.kc-orig ]; then cat /etc/kubernetes/etcd.yaml.kc-orig > /etc/kubernetes/manifests/etcd.yaml; fi'
       sleep 20
       kc_node "$cp" 'for c in kube-apiserver kube-controller-manager kube-scheduler; do crictl stop $(crictl ps --name "^$c$" -q) > /dev/null 2>&1; done; true'
@@ -126,7 +131,7 @@ cleanup:
     fi
     # Remove restore directories etcd doesn't use.
     kc_node "$cp" '
-      rm -f /etc/kubernetes/etcd.yaml.kc-orig /usr/local/bin/etcdctl
+      rm -f /etc/kubernetes/etcd.yaml.kc-orig /usr/local/bin/etcdctl /usr/local/bin/etcdutl
       rm -rf /opt/kc-backup
       used=$(grep -A1 "hostPath:" /etc/kubernetes/manifests/etcd.yaml | grep -o "/var/lib/etcd[^ ]*" | head -1)
       for d in /var/lib/etcd-*; do
