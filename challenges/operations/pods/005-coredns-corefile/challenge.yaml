@@ -48,9 +48,17 @@ setup:
       | kubectl apply -f - > /dev/null
     rm -f /tmp/kc-corefile-$$
 
-    # Wait until CoreDNS loaded the broken Corefile.
-    for _ in $(seq 1 90); do
-      kubectl exec -n "$KC_NS" probe -- nslookup kubernetes.default.svc.cluster.local > /dev/null 2>&1 || break
+    # Each replica reloads on its own schedule: restart them so all of them start with the broken Corefile,
+    # then wait until every one of them fails the lookup.
+    kubectl rollout restart deployment coredns -n kube-system > /dev/null
+    kubectl rollout status deployment coredns -n kube-system --timeout=180s
+    for _ in $(seq 1 60); do
+      ok=0
+      for ip in $(kubectl get pods -n kube-system -l k8s-app=kube-dns --field-selector=status.phase=Running \
+        -o jsonpath='{.items[*].status.podIP}'); do
+        kubectl exec -n "$KC_NS" probe -- nslookup kubernetes.default.svc.cluster.local "$ip" > /dev/null 2>&1 && ok=1
+      done
+      [ "$ok" -eq 0 ] && break
       sleep 2
     done
 solution:
