@@ -56,8 +56,9 @@ Field on `Assertion`, a `case` in `op()` (`verify/assert.go`), rows in `assert_t
 
 ### Add a CLI command
 
-Add a `&cobra.Command{}` in `cli/commands.go` (use `withChallenge` for `<id>` commands and `signalCtx` for anything
-touching the cluster) and register it in `root.AddCommand(...)`. If the TUI should have it too, see
+Add a function `xxxCmd(app **App) *cobra.Command` in `cli/commands.go`, or in its own file when it's big (use
+`withChallenge` for `<id>` commands and `signalCtx` for anything touching the cluster), and register it in
+`root.AddCommand(...)` in `Execute`. If the TUI should have it too, see
 [tui.md](tui.md#adding-a-key-binding).
 
 ### Change scoring

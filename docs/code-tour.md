@@ -237,9 +237,13 @@ precedence "flag → env → config → default" in one line per setting.
 
 ### `commands.go`
 
-`Execute()` builds the cobra tree. Patterns worth knowing:
+`Execute()` builds the root command and registers the others. Every command has its own function,
+`xxxCmd(app **App) *cobra.Command` (`listCmd`, `verifyCmd`, and `nextCmd`, `examCmd`... in their own files). They
+get `**App` because the `App` is only built by `PersistentPreRunE`, after the flags are parsed. Patterns worth
+knowing:
 
-- `withChallenge(fn)` wraps commands taking `<id>`: it looks up the challenge and passes it in.
+- `withChallenge(app, fn)` wraps commands taking `<id>`: it looks up the challenge and passes the `App` and the
+  challenge to `fn`.
 - `signalCtx(timeout)` gives a context cancelled by Ctrl+C (and optionally by a timeout).
 - `verify --wait D` sets `MinTimeout` (each check retried for up to D), otherwise `NoWait`.
 - `solution` requires `--yes` before completion, because it costs points.

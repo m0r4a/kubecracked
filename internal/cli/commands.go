@@ -30,33 +30,30 @@ var version = "dev"
 // Execute runs the kc command line.
 func Execute() error {
 	var o options
+	// app is created by PersistentPreRunE, after the flags are parsed. The
+	// commands get a pointer to it because it doesn't exist yet when they're
+	// built.
 	var app *App
-	load := func(cmd *cobra.Command, _ []string) error {
-		var err error
-		app, err = newApp(o)
-		return err
-	}
 
 	root := &cobra.Command{
-		Use:               "kc",
-		Short:             "Learn Kubernetes by doing",
-		Long:              "kubecracked, hands-on Kubernetes challenges verified against your real cluster.\nRun without arguments to open the TUI.",
-		Version:           version,
-		SilenceUsage:      true,
-		SilenceErrors:     true,
-		PersistentPreRunE: load,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			r, err := app.Runner()
-			if errors.Is(err, ErrNoCluster) && confirm("No kubecracked cluster yet. Create it now with kind? (takes a few minutes)") {
-				if err := clusterUp(app, cluster.Options{}); err != nil {
-					return err
-				}
-				r, err = app.Runner()
+		Use:           "kc",
+		Short:         "Learn Kubernetes by doing",
+		Long:          "kubecracked, hands-on Kubernetes challenges verified against your real cluster.\nRun without arguments to open the TUI.",
+		Version:       version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRunE: func(*cobra.Command, []string) error {
+			var err error
+			app, err = newApp(o)
+			return err
+		},
+		RunE: func(*cobra.Command, []string) error {
+			return openTUI(app)
+		},
+		PersistentPostRun: func(*cobra.Command, []string) {
+			if app != nil && app.Store != nil {
+				app.Store.Close()
 			}
-			if err != nil {
-				return err
-			}
-			return tui.Run(r, app.Config)
 		},
 	}
 	root.PersistentFlags().StringVar(&o.configPath, "config", "", "config file (env KC_CONFIG, default ~/.config/kubecracked/config.yaml)")
@@ -65,101 +62,127 @@ func Execute() error {
 	root.PersistentFlags().StringVar(&o.challengesDir, "challenges", "", "load challenges from this directory instead of the embedded catalog (env KC_CHALLENGES)")
 	root.PersistentFlags().StringVar(&o.dbPath, "db", "", "progress database path (env KC_DB)")
 	root.PersistentFlags().StringVar(&o.wsRoot, "workspace", "", "workspace root (env KC_WORKSPACE, default ~/kubecracked/workspace)")
-	root.PersistentPostRun = func(*cobra.Command, []string) {
-		if app != nil && app.Store != nil {
-			app.Store.Close()
-		}
-	}
 
-	withChallenge := func(fn func(ch *challenge.Challenge, args []string) error) func(*cobra.Command, []string) error {
-		return func(_ *cobra.Command, args []string) error {
-			ch, err := app.Challenge(args[0])
-			if err != nil {
-				return err
-			}
-			return fn(ch, args[1:])
-		}
-	}
+	root.AddCommand(
+		configCmd(&app, &o), clusterCmd(&app),
+		listCmd(&app), showCmd(&app), startCmd(&app), verifyCmd(&app), hintCmd(&app), solutionCmd(&app),
+		resetCmd(&app), cleanedCmd(&app), pathCmd(&app), forgetCmd(&app), statsCmd(&app), doctorCmd(&app), lintCmd(&app),
+		nextCmd(&app), dailyCmd(&app), examCmd(&app), gcCmd(&app), devCmd(&app),
+	)
+	return root.Execute()
+}
 
-	// list
-	var listCat, listStatus, listType string
-	var listMin, listMax int
-	var listAll bool
-	list := &cobra.Command{
+// openTUI is plain `kc`: it offers to create the kind cluster on the first
+// run, then opens the TUI.
+func openTUI(a *App) error {
+	r, err := a.Runner()
+	if errors.Is(err, ErrNoCluster) && confirm("No kubecracked cluster yet. Create it now with kind? (takes a few minutes)") {
+		if err := clusterUp(a, cluster.Options{}); err != nil {
+			return err
+		}
+		r, err = a.Runner()
+	}
+	if err != nil {
+		return err
+	}
+	return tui.Run(r, a.Config)
+}
+
+// withChallenge turns fn into a RunE for commands that take a challenge id
+// as their only argument.
+func withChallenge(app **App, fn func(a *App, ch *challenge.Challenge) error) func(*cobra.Command, []string) error {
+	return func(_ *cobra.Command, args []string) error {
+		a := *app
+		ch, err := a.Challenge(args[0])
+		if err != nil {
+			return err
+		}
+		return fn(a, ch)
+	}
+}
+
+// listCmd is `kc list`: the catalog, filtered by the config and the flags.
+func listCmd(app **App) *cobra.Command {
+	var category, status, typ string
+	var minD, maxD int
+	var all bool
+	cmd := &cobra.Command{
 		Use:     "list",
 		Aliases: []string{"ls"},
 		Short:   "List challenges",
 		RunE: func(*cobra.Command, []string) error {
-			prog, err := app.Store.All()
+			a := *app
+			prog, err := a.Store.All()
 			if err != nil {
 				return err
 			}
-			f := app.Config.Filters
-			if listAll {
+			f := a.Config.Filters
+			if all {
 				f = config.Filters{}
 			}
-			if listMin > 0 {
-				f.MinDifficulty = listMin
+			if minD > 0 {
+				f.MinDifficulty = minD
 			}
-			if listMax > 0 {
-				f.MaxDifficulty = listMax
+			if maxD > 0 {
+				f.MaxDifficulty = maxD
 			}
-			active, err := app.Store.Active()
+			active, err := a.Store.Active()
 			if err != nil {
 				return err
 			}
 			lastCat := ""
 			shown := 0
-			for _, ch := range app.Catalog.Challenges {
+			for _, ch := range a.Catalog.Challenges {
 				p := prog[ch.ID]
 				// Availability needs the cluster; list stays offline.
 				if !f.Visible(ch, p.Done(), nil) {
 					continue
 				}
-				if listCat != "" && ch.Category != listCat {
+				if category != "" && ch.Category != category {
 					continue
 				}
-				if listType != "" && ch.Type != listType {
+				if typ != "" && ch.Type != typ {
 					continue
 				}
-				switch listStatus {
-				case "done":
-					if !p.Done() {
-						continue
-					}
-				case "todo":
-					if p.Done() {
-						continue
-					}
+				if status == "done" && !p.Done() {
+					continue
+				}
+				if status == "todo" && p.Done() {
+					continue
 				}
 				if ch.Category != lastCat {
 					lastCat = ch.Category
-					lipgloss.Println("\n" + theme.Accent.Render(app.Catalog.CategoryTitle(ch.Category)))
+					lipgloss.Println("\n" + theme.Accent.Render(a.Catalog.CategoryTitle(ch.Category)))
 				}
 				shown++
 				lipgloss.Printf("  %s %-26s %s %s %s\n", statusIcon(p, ch.ID == active), theme.Soft.Render(ch.ID), theme.Difficulty(ch.Difficulty),
 					theme.Dim.Render(fmt.Sprintf("%-12s", ch.Type)), ch.Title)
 			}
-			hidden := len(app.Catalog.Challenges) - shown
+			hidden := len(a.Catalog.Challenges) - shown
 			if hidden > 0 && f.Active() {
 				lipgloss.Println(theme.Dim.Render(fmt.Sprintf("\n%d shown, %d hidden by filters (--all to show everything)", shown, hidden)))
 			}
 			return nil
 		},
 	}
-	list.Flags().StringVarP(&listCat, "category", "c", "", "filter by category")
-	list.Flags().StringVarP(&listStatus, "status", "s", "", "done | todo")
-	list.Flags().StringVarP(&listType, "type", "t", "", "filter by challenge type")
-	list.Flags().IntVar(&listMin, "min", 0, "minimum difficulty")
-	list.Flags().IntVar(&listMax, "max", 0, "maximum difficulty")
-	list.Flags().BoolVarP(&listAll, "all", "a", false, "ignore filters from the config file")
+	cmd.Flags().StringVarP(&category, "category", "c", "", "filter by category")
+	cmd.Flags().StringVarP(&status, "status", "s", "", "done | todo")
+	cmd.Flags().StringVarP(&typ, "type", "t", "", "filter by challenge type")
+	cmd.Flags().IntVar(&minD, "min", 0, "minimum difficulty")
+	cmd.Flags().IntVar(&maxD, "max", 0, "maximum difficulty")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "ignore filters from the config file")
+	return cmd
+}
 
-	show := &cobra.Command{
+// showCmd is `kc show`: a challenge's description, with the hints and docs
+// already revealed.
+func showCmd(app **App) *cobra.Command {
+	return &cobra.Command{
 		Use:   "show <id>",
 		Short: "Show a challenge description",
 		Args:  cobra.ExactArgs(1),
-		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
-			p, _ := app.Store.Get(ch.ID)
+		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			p, _ := a.Store.Get(ch.ID)
 			task := p.Task
 			if p.Done() {
 				task = len(ch.Tasks)
@@ -170,29 +193,38 @@ func Execute() error {
 			return nil
 		}),
 	}
+}
 
+// startCmd is `kc start`.
+func startCmd(app **App) *cobra.Command {
 	var giveUp bool
-	start := &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "start <id>",
 		Short: "Set up a challenge in the cluster and create its workspace",
 		Args:  cobra.ExactArgs(1),
-		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
-			r, err := app.Runner()
+		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			r, err := a.Runner()
 			if err != nil {
 				return err
 			}
 			return startChallenge(r, ch, giveUp)
 		}),
 	}
+	cmd.Flags().BoolVar(&giveUp, "give-up", false, "reset the challenge in progress (even this one) before starting")
+	return cmd
+}
 
+// verifyCmd is `kc verify`: it runs the checks (of the current task) and
+// records the attempt.
+func verifyCmd(app **App) *cobra.Command {
 	var wait time.Duration
-	verifyCmd := &cobra.Command{
+	cmd := &cobra.Command{
 		Use:     "verify <id>",
 		Aliases: []string{"v", "check"},
 		Short:   "Verify a challenge against the cluster",
 		Args:    cobra.ExactArgs(1),
-		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
-			r, err := app.Runner()
+		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			r, err := a.Runner()
 			if err != nil {
 				return err
 			}
@@ -223,15 +255,20 @@ func Execute() error {
 			return nil
 		}),
 	}
-	verifyCmd.Flags().DurationVarP(&wait, "wait", "w", 0, "retry each check for up to this long")
+	cmd.Flags().DurationVarP(&wait, "wait", "w", 0, "retry each check for up to this long")
+	return cmd
+}
 
-	var hintYes bool
-	hint := &cobra.Command{
+// hintCmd is `kc hint`: it shows the hints already revealed, and reveals the
+// next one with --yes (it costs points).
+func hintCmd(app **App) *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
 		Use:   "hint <id>",
 		Short: "Reveal the next hint (costs points)",
 		Args:  cobra.ExactArgs(1),
-		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
-			p, err := app.Store.Get(ch.ID)
+		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			p, err := a.Store.Get(ch.ID)
 			if err != nil {
 				return err
 			}
@@ -241,7 +278,7 @@ func Execute() error {
 			}
 			n := min(p.HintsUsed+1, len(ch.Hints))
 			var costErr error
-			if n > p.HintsUsed && !p.Done() && !hintYes {
+			if n > p.HintsUsed && !p.Done() && !yes {
 				// Show the hints already paid for, and what the next one costs.
 				next := p
 				next.HintsUsed = n
@@ -249,7 +286,7 @@ func Execute() error {
 					n, runner.Points(ch, next), ch.Points())
 				n = p.HintsUsed
 			}
-			if err := app.Store.UseHint(ch.ID, n); err != nil {
+			if err := a.Store.UseHint(ch.ID, n); err != nil {
 				return err
 			}
 			for i := range n {
@@ -258,21 +295,25 @@ func Execute() error {
 			return costErr
 		}),
 	}
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "I know it costs points")
+	return cmd
+}
 
-	hint.Flags().BoolVarP(&hintYes, "yes", "y", false, "I know it costs points")
-
+// solutionCmd is `kc solution`: the reference solution, with --yes before
+// completion (it costs points).
+func solutionCmd(app **App) *cobra.Command {
 	var yes bool
-	solution := &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "solution <id>",
 		Short: "Show the reference solution (reduces points)",
 		Args:  cobra.ExactArgs(1),
-		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
-			p, _ := app.Store.Get(ch.ID)
+		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			p, _ := a.Store.Get(ch.ID)
 			if !yes && !p.Done() {
 				return errors.New("this lowers the points for this challenge to 20%; re-run with --yes")
 			}
 			if !p.Done() {
-				if err := app.Store.ViewSolution(ch.ID); err != nil {
+				if err := a.Store.ViewSolution(ch.ID); err != nil {
 					return err
 				}
 			}
@@ -280,21 +321,26 @@ func Execute() error {
 			return nil
 		}),
 	}
-	solution.Flags().BoolVarP(&yes, "yes", "y", false, "I know it costs points")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "I know it costs points")
+	return cmd
+}
 
+// resetCmd is `kc reset`: on the challenge in progress it starts it over, on
+// any other it deletes what the challenge left.
+func resetCmd(app **App) *cobra.Command {
 	var wipe bool
-	reset := &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "reset <id>",
 		Short: "Start the challenge in progress over, or delete what another one left",
 		Long: "On the challenge in progress, reset deletes everything it created and sets it up again: same challenge,\n" +
 			"fresh start. On any other challenge it only deletes what it created (namespace, cluster objects, releases).",
 		Args: cobra.ExactArgs(1),
-		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
-			r, err := app.Runner()
+		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			r, err := a.Runner()
 			if err != nil {
 				return err
 			}
-			active, err := app.Store.Active()
+			active, err := a.Store.Active()
 			if err != nil {
 				return err
 			}
@@ -314,15 +360,19 @@ func Execute() error {
 			return nil
 		}),
 	}
-	reset.Flags().BoolVar(&wipe, "wipe-workspace", false, "also delete the workspace directory")
+	cmd.Flags().BoolVar(&wipe, "wipe-workspace", false, "also delete the workspace directory")
+	return cmd
+}
 
-	cleaned := &cobra.Command{
+// cleanedCmd is `kc cleaned`: it checks the cleanup and awards its bonus.
+func cleanedCmd(app **App) *cobra.Command {
+	return &cobra.Command{
 		Use:     "cleaned <id>",
 		Aliases: []string{"clean-check"},
 		Short:   "Verify you cleaned up after a completed challenge (bonus points)",
 		Args:    cobra.ExactArgs(1),
-		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
-			r, err := app.Runner()
+		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			r, err := a.Runner()
 			if err != nil {
 				return err
 			}
@@ -344,53 +394,68 @@ func Execute() error {
 			return nil
 		}),
 	}
+}
 
-	path := &cobra.Command{
+// pathCmd is `kc path`: the workspace directory, for cd $(kc path <id>).
+func pathCmd(app **App) *cobra.Command {
+	return &cobra.Command{
 		Use:   "path <id>",
 		Short: "Print the workspace directory of a challenge (cd $(kc path <id>))",
 		Args:  cobra.ExactArgs(1),
-		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
-			fmt.Println(filepath.Join(app.WSRoot, ch.ID))
+		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			fmt.Println(filepath.Join(a.WSRoot, ch.ID))
 			return nil
 		}),
 	}
+}
 
-	forget := &cobra.Command{
+// forgetCmd is `kc forget`: it erases a challenge's progress.
+func forgetCmd(app **App) *cobra.Command {
+	return &cobra.Command{
 		Use:   "forget <id>",
 		Short: "Erase recorded progress for a challenge",
 		Args:  cobra.ExactArgs(1),
-		RunE: withChallenge(func(ch *challenge.Challenge, _ []string) error {
-			return app.Store.ResetProgress(ch.ID)
+		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			return a.Store.ResetProgress(ch.ID)
 		}),
 	}
+}
 
-	var statsJSON bool
-	stats := &cobra.Command{
+// statsCmd is `kc stats`: the progress dashboard, or JSON with --json.
+func statsCmd(app **App) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "stats",
 		Short: "Show your progress (--json for scripts)",
 		RunE: func(*cobra.Command, []string) error {
-			prog, err := app.Store.All()
+			a := *app
+			prog, err := a.Store.All()
 			if err != nil {
 				return err
 			}
-			st, err := app.Store.Stats()
+			st, err := a.Store.Stats()
 			if err != nil {
 				return err
 			}
-			if statsJSON {
-				return printStatsJSON(app.Catalog, prog, st)
+			if asJSON {
+				return printStatsJSON(a.Catalog, prog, st)
 			}
-			lipgloss.Println(tui.RenderStats(app.Catalog, prog, st, termWidth()))
+			lipgloss.Println(tui.RenderStats(a.Catalog, prog, st, termWidth()))
 			return nil
 		},
 	}
-	stats.Flags().BoolVar(&statsJSON, "json", false, "print progress as JSON")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print progress as JSON")
+	return cmd
+}
 
-	doctor := &cobra.Command{
+// doctorCmd is `kc doctor`: the cluster, and which requirements it meets.
+func doctorCmd(app **App) *cobra.Command {
+	return &cobra.Command{
 		Use:   "doctor",
 		Short: "Check the cluster and tools",
 		RunE: func(*cobra.Command, []string) error {
-			k, err := app.Kube()
+			a := *app
+			k, err := a.Kube()
 			if err != nil {
 				return err
 			}
@@ -401,8 +466,8 @@ func Execute() error {
 				return fmt.Errorf("cluster unreachable: %w", env.Err)
 			}
 			mode := "existing cluster"
-			if app.KindName != "" {
-				mode = "kind cluster " + app.KindName + " (managed by kc)"
+			if a.KindName != "" {
+				mode = "kind cluster " + a.KindName + " (managed by kc)"
 			}
 			lipgloss.Printf("%s %s\n", theme.Accent.Render("mode"), mode)
 			lipgloss.Printf("%s %s  %s\n", theme.Accent.Render("context"), env.Context, theme.Dim.Render(env.Server))
@@ -413,7 +478,7 @@ func Execute() error {
 					icon = theme.Ok.Render(theme.IconPass)
 				}
 				n := 0
-				for _, ch := range app.Catalog.Challenges {
+				for _, ch := range a.Catalog.Challenges {
 					if slices.Contains(ch.Requires, req) {
 						n++
 					}
@@ -426,20 +491,24 @@ func Execute() error {
 			return nil
 		},
 	}
+}
 
-	lint := &cobra.Command{
+// lintCmd is `kc lint`: it validates the catalog.
+func lintCmd(app **App) *cobra.Command {
+	return &cobra.Command{
 		Use:   "lint",
 		Short: "Validate the challenge catalog",
 		RunE: func(*cobra.Command, []string) error {
-			errs := app.Catalog.Lint()
+			a := *app
+			errs := a.Catalog.Lint()
 			for _, e := range errs {
 				lipgloss.Println(theme.Bad.Render(theme.IconFail+" ") + e.Error())
 			}
 			byType := map[string]int{}
-			for _, ch := range app.Catalog.Challenges {
+			for _, ch := range a.Catalog.Challenges {
 				byType[ch.Type]++
 			}
-			lipgloss.Printf("%d challenges, %d problems\n", len(app.Catalog.Challenges), len(errs))
+			lipgloss.Printf("%d challenges, %d problems\n", len(a.Catalog.Challenges), len(errs))
 			for _, t := range challenge.KnownTypes {
 				lipgloss.Printf("  %-13s %d\n", t, byType[t])
 			}
@@ -449,12 +518,6 @@ func Execute() error {
 			return nil
 		},
 	}
-
-	start.Flags().BoolVar(&giveUp, "give-up", false, "reset the challenge in progress (even this one) before starting")
-
-	root.AddCommand(configCmd(&app, &o), clusterCmd(&app), list, show, start, verifyCmd, hint, solution, reset, cleaned, path, forget, stats, doctor, lint,
-		nextCmd(&app), dailyCmd(&app), examCmd(&app), gcCmd(&app), devCmd(&app))
-	return root.Execute()
 }
 
 func statusIcon(p store.Progress, active bool) string {
