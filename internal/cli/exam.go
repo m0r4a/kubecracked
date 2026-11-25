@@ -204,12 +204,16 @@ func examStatus(a *App) error {
 func pickExam(all []*challenge.Challenge, prog map[string]store.Progress, env kube.Env, tag string, minD, maxD, count int) []*challenge.Challenge {
 	var fresh, done []*challenge.Challenge
 	for _, ch := range all {
-		switch {
-		case tag != "" && !slices.Contains(ch.Tags, tag),
-			ch.Difficulty < minD || ch.Difficulty > maxD,
-			len(env.Missing(ch.Requires)) > 0,
-			slices.Contains(ch.Requires, challenge.ReqNodeAccess),
-			slices.Contains(ch.Requires, challenge.ReqNodeChanges):
+		if tag != "" && !slices.Contains(ch.Tags, tag) {
+			continue
+		}
+		if ch.Difficulty < minD || ch.Difficulty > maxD {
+			continue
+		}
+		if len(env.Missing(ch.Requires)) > 0 {
+			continue
+		}
+		if slices.Contains(ch.Requires, challenge.ReqNodeAccess) || slices.Contains(ch.Requires, challenge.ReqNodeChanges) {
 			continue
 		}
 		if prog[ch.ID].Done() {

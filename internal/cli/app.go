@@ -63,14 +63,15 @@ func newApp(o options) (*App, error) {
 	// existing cluster", whatever the config says.
 	kindName := ""
 	var ks kube.Settings
-	if cfg.KindMode() && o.kubeconfig == "" && o.context == "" {
+	switch {
+	case cfg.KindMode() && o.kubeconfig == "" && o.context == "":
 		kindName = first(cfg.Cluster.Name, cluster.DefaultName)
 		ks = kube.Settings{Kubeconfig: cluster.KubeconfigPath(kindName), Context: cluster.Context(kindName)}
-	} else if o.kubeconfig != "" {
+	case o.kubeconfig != "":
 		// The config's context belongs to the config's kubeconfig, not to
 		// the file given on the command line.
 		ks = kube.Settings{Kubeconfig: o.kubeconfig, Context: o.context}
-	} else {
+	default:
 		ks = kube.Settings{Kubeconfig: cfg.Kubeconfig, Context: first(o.context, cfg.Context)}
 	}
 	// Scripts and the TUI shell run in the workspace, where a relative path
