@@ -193,8 +193,8 @@ filters, search, cluster env):
    category; space checks one and the list updates at once. Inside a group any checked option matches (none
    checked means all), and every group must match. "todo" is any challenge not done, including the one in
    progress. `filterColumns` lays the groups out in as many columns about 30 cells wide as fit, never splitting a
-   group: it tries every way to put the 6 groups in the columns and keeps the one with the shortest tallest
-   column. `j/k` walk the options column by column, `h/l` jump to the nearest option in the next column, and on
+   group: biggest group first, each one goes into the column that is shortest so far, and the columns are then
+   ordered by their first group. `j/k` walk the options column by column, `h/l` jump to the nearest option in the next column, and on
    a short terminal the window scrolls with the cursor. The checked options are
    saved in the progress DB (`store.Setting`, key `tui.filters`) on every change and loaded at start, and the
    window reopens where its cursor was.
