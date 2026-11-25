@@ -27,8 +27,9 @@ description: |
   > Gateways need a Gateway API controller. kc's kind cluster has Cilium's (`kubectl get gatewayclass`)
   > and gives every Gateway an address that Pods in the cluster can reach.
 hints:
-  - "Compare the matches of `promo` with the `/cart` rule of `shop`. When two routes match a request equally well, which one wins?"
-  - "Ties between routes go to the oldest route. A rule wins on merit only by being more specific: add the header match to `promo`'s rule."
+  - "Compare the matches of `promo` with the cart rule of `shop`, for `/cart` and for `/cart/items`. When several routes match a request, which one wins?"
+  - "The path decides first: an `Exact` match beats a prefix, and a longer prefix beats a shorter one. Only between equally specific paths do headers count."
+  - "Give `promo` the same paths as `shop` (`Exact /cart` and `PathPrefix /cart/`), each with the header match `x-promo: yes`."
 docs:
   - title: "HTTPRoute: matches and precedence"
     url: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#matches
@@ -170,7 +171,8 @@ setup:
       hostnames: [shop.kubecracked.local]
       rules:
         - matches:
-            - path: {type: PathPrefix, value: /cart}
+            - path: {type: Exact, value: /cart}
+            - path: {type: PathPrefix, value: /cart/}
           backendRefs:
             - name: cart
               port: 80
@@ -189,7 +191,17 @@ setup:
           command: [sleep, "86400"]
   waitFor: [deployment/web, deployment/cart, deployment/promo, pod/client]
   script: |
-    # promo comes later than shop, as it did in real life.
+    cart() {
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || return 0
+      kubectl exec client -n "$KC_NS" -- curl -s -m 3 -H 'x-promo: yes' --resolve shop.kubecracked.local:80:$ip http://shop.kubecracked.local/cart || true
+    }
+    # promo comes later than shop, as it did in real life: wait until shop really serves /cart.
+    for _ in $(seq 1 60); do
+      case "$(cart)" in cart-*) break ;; esac
+      sleep 2
+    done
+    case "$(cart)" in cart-*) ;; *) echo "shop-gw doesn't serve /cart from cart yet"; exit 1 ;; esac
     sleep 2
     kubectl apply -n "$KC_NS" -f - <<'YAML'
     apiVersion: gateway.networking.k8s.io/v1
@@ -207,16 +219,23 @@ setup:
             - name: promo
               port: 80
     YAML
+    # shop's more specific rules must keep all of the cart traffic, or there's nothing to fix.
+    for _ in $(seq 1 15); do
+      st=$(kubectl get httproute promo -n "$KC_NS" -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')
+      [ "$st" = True ] && break
+      sleep 2
+    done
+    sleep 5
+    case "$(cart)" in cart-*) ;; *) echo "promo is getting traffic before the fix: $(cart)"; exit 1 ;; esac
 solution:
   notes: |
-    Both routes had a rule matching `PathPrefix /cart` with nothing else, an exact tie. Gateway API breaks ties
-    between routes by age (the oldest `creationTimestamp` wins, then the name in alphabetical order), so `shop`
-    took every `/cart` request and `promo` was Accepted but useless. The header the marketing team meant to
-    match was never written into the rule.
-
-    Within the same path, a match with more headers is more specific and wins regardless of age, so adding
-    `x-promo: yes` to `promo`'s rule makes it win for exactly those requests. Precedence goes: exact path,
-    longest prefix, method, number of headers, number of query parameters, then age and name.
+    When several rules, from any routes on the same Gateway and host, match a request, the most specific wins,
+    in this order: an exact path, then the longest prefix, then a method match, then the number of header
+    matches, then query parameters. `shop` serves the cart with `Exact /cart` and `PathPrefix /cart/`; `promo`
+    only had `PathPrefix /cart`, less specific for both, so it never won, and the header the marketing team meant
+    to match wasn't even in the rule. Adding the header alone isn't enough: the path is compared first. With the
+    same paths as `shop` plus `x-promo: yes`, `promo` is more specific exactly for the requests carrying it.
+    (Only a perfect tie falls back to the routes' age; don't build on that.)
   script: |
     kubectl apply -n "$KC_NS" -f - <<'YAML'
     apiVersion: gateway.networking.k8s.io/v1
@@ -229,7 +248,11 @@ solution:
       hostnames: [shop.kubecracked.local]
       rules:
         - matches:
-            - path: {type: PathPrefix, value: /cart}
+            - path: {type: Exact, value: /cart}
+              headers:
+                - name: x-promo
+                  value: "yes"
+            - path: {type: PathPrefix, value: /cart/}
               headers:
                 - name: x-promo
                   value: "yes"

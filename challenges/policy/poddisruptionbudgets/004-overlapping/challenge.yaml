@@ -44,7 +44,12 @@ setup:
           containers:
             - name: web
               image: nginx:1.27-alpine
-    ---
+  waitFor: [deployment/web]
+  script: |
+    # The budgets come after every Pod is Ready. A Pod covered by two budgets only
+    # updates one of them (picked at random) when it changes, so a budget created
+    # earlier could keep counting a Pod as unhealthy for good.
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
     apiVersion: policy/v1
     kind: PodDisruptionBudget
     metadata:
@@ -62,7 +67,7 @@ setup:
       maxUnavailable: 1
       selector:
         matchLabels: {tier: frontend}
-  waitFor: [deployment/web]
+    YAML
 solution:
   notes: |
     Both `web-pdb` (`app=web`) and an old `frontend-pdb` (`tier=frontend`) selected the `web` Pods. The Eviction
