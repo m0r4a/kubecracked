@@ -5,7 +5,7 @@ Source: `internal/verify/engine.go` and `internal/verify/assert.go`.
 ## Flow
 
 ```
-Engine.Verify(ctx, ch, opts)
+Engine.VerifyChecks(ctx, ch, checks, opts)
   └─ run(checks)
        for each check:
          timeout = max(check.timeout, opts.MinTimeout)   (0 if opts.NoWait)

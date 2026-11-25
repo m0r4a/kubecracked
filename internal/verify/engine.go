@@ -77,12 +77,7 @@ type Engine struct {
 	Workspace func(ch *challenge.Challenge) string
 }
 
-// Verify runs ch.Checks.
-func (e *Engine) Verify(ctx context.Context, ch *challenge.Challenge, opts Options) Report {
-	return e.run(ctx, ch, ch.Checks, opts)
-}
-
-// VerifyChecks runs the given checks of ch, such as one task's.
+// VerifyChecks runs the given checks of ch: its own, or one task's.
 func (e *Engine) VerifyChecks(ctx context.Context, ch *challenge.Challenge, checks []challenge.Check, opts Options) Report {
 	return e.run(ctx, ch, checks, opts)
 }

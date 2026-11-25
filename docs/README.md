@@ -18,7 +18,7 @@ green check mark in the TUI, and how to extend it. Read them alongside the code.
 | 9 | [../TODO.md](../TODO.md) | Prioritized bugs, refactors, missing tests and security notes |
 
 A good way to learn the code: read 1 and 2, then follow one command end to end with the code open. `kc verify
-pods-001` is a good one: `cli/commands.go` → `runner.Verify` → `verify.Engine.Verify` → `checkResource` →
+pods-001` is a good one: `cli/commands.go` → `runner.Verify` → `verify.Engine.VerifyChecks` → `checkResource` →
 `Evaluate` → `store.RecordAttempt`.
 
 ## Glossary

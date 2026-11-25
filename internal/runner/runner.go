@@ -561,7 +561,7 @@ func (r *Runner) solveAndVerify(ctx context.Context, ch *challenge.Challenge) (v
 		if err := r.ApplySolution(ctx, ch); err != nil {
 			return verify.Report{}, err
 		}
-		return r.Engine.Verify(ctx, ch, opts), nil
+		return r.Engine.VerifyChecks(ctx, ch, ch.Checks, opts), nil
 	}
 	all := verify.Report{ChallengeID: ch.ID}
 	for i, t := range ch.Tasks {

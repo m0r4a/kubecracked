@@ -177,12 +177,12 @@ func TestVerifyStopsOnFail(t *testing.T) {
 		{Name: "api", Resource: "pods", ObjName: "api"},
 		{Name: "db", Resource: "pods", ObjName: "db"},
 	}}
-	rep := e.Verify(context.Background(), ch, Options{NoWait: true})
+	rep := e.VerifyChecks(context.Background(), ch, ch.Checks, Options{NoWait: true})
 	if rep.Passed() || rep.Failed() != 1 || len(rep.Results) != 3 {
-		t.Errorf("Verify() = %d results, %d failed; want 3 results, 1 failed", len(rep.Results), rep.Failed())
+		t.Errorf("VerifyChecks() = %d results, %d failed; want 3 results, 1 failed", len(rep.Results), rep.Failed())
 	}
-	rep = e.Verify(context.Background(), ch, Options{NoWait: true, StopOnFail: true})
+	rep = e.VerifyChecks(context.Background(), ch, ch.Checks, Options{NoWait: true, StopOnFail: true})
 	if len(rep.Results) != 2 {
-		t.Errorf("Verify(StopOnFail) = %d results; want 2", len(rep.Results))
+		t.Errorf("VerifyChecks(StopOnFail) = %d results; want 2", len(rep.Results))
 	}
 }
