@@ -1,0 +1,106 @@
+id: pods-040
+title: Fix one, find the next
+category: workloads
+resource: pods
+resources: [deployments, configmaps]
+type: troubleshoot
+difficulty: 6
+tags: [ckad, cka]
+prereqs: [pods-010, pods-012, pods-015]
+description: |
+  Deployment `reporter` in `kc-pods-040` was written in a hurry and has never run. Each time someone fixed what
+  they saw, the next problem showed up.
+
+  Get `reporter` to **1 available replica** that logs `report ready for <region>`, where `<region>` comes from the
+  `region` key of ConfigMap `reporter-config` (it says `eu-west`). Keep the image `busybox:1.37` and keep reading
+  the region from that ConfigMap as a file. The container really uses about 16Mi of memory.
+hints:
+  - "Start with `kubectl get pods` and `kubectl describe pod`: Pending, then ContainerCreating or ImagePull errors, then crashes. Each state has a different place to look."
+  - "Pending: compare the container's requests with what a node can allocate. Once it's scheduled, read the events again: the image has a problem too."
+  - "Once it starts, `kubectl logs`: does the file it reads exist where it looks? Compare the ConfigMap's keys with the volume's `items`."
+docs:
+  - title: Debug Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+    summary: Pending, waiting and crashing Pods, and where each one tells you why
+  - title: Configure a Pod to use a ConfigMap
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+    summary: Mounting ConfigMap keys as files, with items and paths
+    explain: pods.spec.volumes.configMap.items
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: reporter-config
+    data:
+      region: eu-west
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: reporter
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: reporter}
+      template:
+        metadata:
+          labels: {app: reporter}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: reporter
+              image: busybox:1.37-glibcc
+              command: [sh, -c, 'test -f /etc/reporter/region || { echo "no /etc/reporter/region"; exit 1; }; echo "report ready for $(cat /etc/reporter/region)"; sleep 86400']
+              resources:
+                requests: {memory: 64Gi}
+              volumeMounts:
+                - {name: config, mountPath: /etc/reporter}
+          volumes:
+            - name: config
+              configMap:
+                name: reporter-config
+                items:
+                  - {key: region, path: zone}
+solution:
+  notes: |
+    Three faults, each hidden behind the previous one:
+
+    1. **Pending**: the container requests 64Gi of memory (someone meant 64Mi), more than any node has. The
+       scheduler says `Insufficient memory`.
+    2. **ImagePullBackOff**: the tag `1.37-glibcc` doesn't exist (`1.37-glibc` does, but the task says `1.37`).
+    3. **CrashLoopBackOff**: the volume maps key `region` to the file `zone`, while the app reads `region`. The
+       logs say so.
+
+    Fixing them one by one is normal; reading `describe` and the logs carefully at each step is the skill.
+  script: |
+    kubectl patch deployment reporter -n "$KC_NS" --type json -p '[
+      {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.37"},
+      {"op":"replace","path":"/spec/template/spec/containers/0/resources/requests/memory","value":"16Mi"},
+      {"op":"replace","path":"/spec/template/spec/volumes/0/configMap/items/0/path","value":"region"}]'
+    kubectl rollout status deployment/reporter -n "$KC_NS" --timeout=120s
+checks:
+  - name: reporter has 1 available replica running busybox:1.37
+    resource: deployments
+    objName: reporter
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+      - path: .status.replicas
+        equals: 1
+      - path: '.spec.template.spec.containers[0].image'
+        equals: busybox:1.37
+  - name: it logs the region from the ConfigMap
+    type: script
+    timeout: 30s
+    run: |
+      logs=$(kubectl logs deployment/reporter -n "$KC_NS" 2>&1 | tail -5)
+      echo "$logs" | grep -q "report ready for eu-west" || { echo "reporter logs: $(echo "$logs" | tail -1)"; exit 1; }
+  - name: the region still comes from reporter-config, as a file
+    type: script
+    run: |
+      cm=$(kubectl get deployment reporter -n "$KC_NS" -o jsonpath='{.spec.template.spec.volumes[*].configMap.name}')
+      [ "$cm" = reporter-config ] || { echo "reporter doesn't mount ConfigMap reporter-config"; exit 1; }
+      v=$(kubectl get configmap reporter-config -n "$KC_NS" -o jsonpath='{.data.region}')
+      [ "$v" = eu-west ] || { echo "ConfigMap reporter-config was changed"; exit 1; }

@@ -1,0 +1,96 @@
+id: ds-009
+title: The new agent can't find a free port
+category: workloads
+resource: daemonsets
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+prereqs: [ds-006]
+description: |
+  DaemonSet `metrics-agent` in `kc-ds-009` exposes its metrics on **host port 9100** of every node it runs on. Its
+  update to `nginx:1.27-alpine` started an hour ago and is stuck: on every node the old agent still runs and the
+  new one stays `Pending`.
+
+  Finish the update: every `metrics-agent` Pod runs `nginx:1.27-alpine`, one per node as before, still on host
+  port 9100. Make sure **future updates** of `metrics-agent` can't get stuck the same way. Don't delete or recreate
+  the DaemonSet.
+hints:
+  - "`kubectl describe pod` on a Pending one: what does the scheduler say it's missing?"
+  - "Look at `spec.updateStrategy`. With a surge, the new Pod starts on the node before the old one stops. Can two Pods hold the same host port on one node?"
+  - "`maxSurge: 0` with `maxUnavailable: 1` replaces Pods one node at a time: the old one stops first."
+docs:
+  - title: Perform a rolling update on a DaemonSet
+    url: https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/
+    summary: maxSurge and maxUnavailable for DaemonSets, and when a surge can't work
+    explain: daemonsets.spec.updateStrategy.rollingUpdate.maxSurge
+  - title: DaemonSet
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+    summary: One Pod per node, and how DaemonSet Pods are scheduled and updated
+    explain: pods.spec.containers.ports.hostPort
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: metrics-agent
+    spec:
+      selector:
+        matchLabels: {app: metrics-agent}
+      updateStrategy:
+        type: RollingUpdate
+        rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+      template:
+        metadata:
+          labels: {app: metrics-agent}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: agent
+              image: nginx:1.26-alpine
+              ports:
+                - {containerPort: 80, hostPort: 9100}
+  waitFor: [daemonset/metrics-agent]
+  script: |
+    kubectl get daemonset metrics-agent -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.uid"
+    kubectl set image daemonset/metrics-agent -n "$KC_NS" agent=nginx:1.27-alpine
+    for _ in $(seq 1 30); do
+      n=$(kubectl get pods -n "$KC_NS" -l app=metrics-agent --field-selector status.phase=Pending -o name | grep -c . || true)
+      [ "$n" -ge 1 ] && break
+      sleep 2
+    done
+    [ "$n" -ge 1 ] || { echo "the new agent isn't Pending"; exit 1; }
+solution:
+  notes: |
+    With `maxSurge: 1`, the DaemonSet controller starts the new Pod on a node **before** stopping the old one, so
+    for a moment two agents would need host port 9100 on the same node. The scheduler refuses (`didn't have free
+    ports for the requested pod ports`), the new Pod stays Pending and the old one is never removed. Surge only
+    works for Pods that don't hold a node-wide resource. `maxSurge: 0` and `maxUnavailable: 1` stop the old Pod
+    first: a short gap in metrics on each node, but the update finishes.
+  script: |
+    kubectl patch daemonset metrics-agent -n "$KC_NS" --type merge -p '{"spec":{"updateStrategy":{"rollingUpdate":{"maxSurge":0,"maxUnavailable":1}}}}'
+    kubectl rollout status daemonset/metrics-agent -n "$KC_NS" --timeout=180s
+checks:
+  - name: every metrics-agent Pod runs nginx:1.27-alpine on host port 9100
+    type: script
+    timeout: 90s
+    run: |
+      s=$(kubectl get daemonset metrics-agent -n "$KC_NS" -o jsonpath='{.status.desiredNumberScheduled} {.status.updatedNumberScheduled} {.status.numberAvailable} {.status.currentNumberScheduled}')
+      set -- $s
+      [ "$1" -ge 1 ] && [ "$1" = "$2" ] && [ "$1" = "$3" ] && [ "$1" = "$4" ] || { echo "desired, updated, available, scheduled: $s"; exit 1; }
+      pending=$(kubectl get pods -n "$KC_NS" -l app=metrics-agent --field-selector status.phase=Pending -o name | grep -c . || true)
+      [ "$pending" = 0 ] || { echo "$pending metrics-agent Pods are still Pending"; exit 1; }
+      t=$(kubectl get daemonset metrics-agent -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].image} {.spec.template.spec.containers[0].ports[0].hostPort}')
+      [ "$t" = "nginx:1.27-alpine 9100" ] || { echo "metrics-agent must run nginx:1.27-alpine on host port 9100 (now: $t)"; exit 1; }
+  - name: future updates stop the old agent first
+    type: script
+    run: |
+      surge=$(kubectl get daemonset metrics-agent -n "$KC_NS" -o jsonpath='{.spec.updateStrategy.type} {.spec.updateStrategy.rollingUpdate.maxSurge}')
+      case "$surge" in
+        "RollingUpdate 0"|"RollingUpdate 0%"|OnDelete*) ;;
+        *) echo "the update strategy is \"$surge\": the next update starts a second agent on a busy port again"; exit 1 ;;
+      esac
+  - name: metrics-agent is the original DaemonSet
+    type: script
+    run: |
+      uid=$(kubectl get daemonset metrics-agent -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "DaemonSet metrics-agent is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.uid")" ] || { echo "DaemonSet metrics-agent was deleted and recreated"; exit 1; }

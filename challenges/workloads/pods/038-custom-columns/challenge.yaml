@@ -1,0 +1,102 @@
+id: pods-038
+title: A report kubectl can print by itself
+category: workloads
+resource: pods
+type: imperative
+difficulty: 3
+tags: [cka, ckad]
+prereqs: [pods-002]
+description: |
+  The capacity team wants a plain text report of the Pods in `kc-pods-038`, and they don't want a script: just
+  one `kubectl get` command whose output goes into a file.
+
+  Write `report.txt` in the workspace with exactly these columns, in this order, with this header line:
+
+  ```
+  NAME   NODE   QOS   IMAGE
+  ```
+
+  - one line per Pod in `kc-pods-038`, **sorted by Pod name**
+  - `NODE` is the node the Pod runs on, `QOS` its QoS class (`Guaranteed`, `Burstable`, `BestEffort`), `IMAGE`
+    the image of its first container
+
+  Spacing between columns doesn't matter.
+hints:
+  - "`kubectl get pods -o custom-columns=HEADER:.json.path,...` prints any fields as columns, with your own headers."
+  - "The QoS class is in the Pod's status. `--sort-by` takes a JSONPath too."
+  - "`kubectl get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,QOS:.status.qosClass,IMAGE:.spec.containers[0].image --sort-by=.metadata.name > report.txt`"
+docs:
+  - title: kubectl quick reference, formatting output
+    url: https://kubernetes.io/docs/reference/kubectl/quick-reference/#formatting-output
+    summary: Output formats, custom-columns and sorting
+  - title: JSONPath support
+    url: https://kubernetes.io/docs/reference/kubectl/jsonpath/
+    summary: The JSONPath syntax kubectl uses in custom-columns, jsonpath and --sort-by
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 50m, memory: 32Mi}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: cache
+    spec:
+      containers:
+        - name: cache
+          image: redis:7.4-alpine
+          resources:
+            requests: {cpu: 50m}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: batch
+    spec:
+      containers:
+        - name: batch
+          image: busybox:1.37
+          command: [sleep, "86400"]
+        - name: helper
+          image: busybox:1.36
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: api
+    spec:
+      containers:
+        - name: api
+          image: nginx:1.26-alpine
+          resources:
+            requests: {memory: 16Mi}
+            limits: {memory: 64Mi}
+  waitFor: [pod/web, pod/cache, pod/batch, pod/api]
+solution:
+  notes: |
+    `-o custom-columns` takes `HEADER:jsonpath` pairs and prints one row per object, and `--sort-by` sorts by any
+    JSONPath. `-o jsonpath` with a `range` would also work, but custom-columns gives the header and the alignment
+    for free. The QoS class is computed by the API server from requests and limits: `status.qosClass`.
+  script: |
+    kubectl get pods -n "$KC_NS" -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,QOS:.status.qosClass,IMAGE:.spec.containers[0].image --sort-by=.metadata.name > report.txt
+checks:
+  - name: report.txt lists every Pod with its node, QoS class and image, sorted by name
+    type: script
+    run: |
+      [ -f report.txt ] || { echo "report.txt doesn't exist in the workspace"; exit 1; }
+      want=$( { echo "NAME NODE QOS IMAGE"
+                kubectl get pods -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName} {.status.qosClass} {.spec.containers[0].image}{"\n"}{end}' | sort
+              } | tr -s ' \t' ' ' | sed 's/ *$//')
+      got=$(grep -v '^[[:space:]]*$' report.txt | tr -s ' \t' ' ' | sed 's/^ //; s/ *$//')
+      [ "$(echo "$got" | head -1)" = "NAME NODE QOS IMAGE" ] || { echo "the first line must be the header NAME NODE QOS IMAGE"; exit 1; }
+      [ "$got" = "$want" ] || { echo "report.txt doesn't match the Pods in kc-pods-038 (columns, values or order)"; exit 1; }

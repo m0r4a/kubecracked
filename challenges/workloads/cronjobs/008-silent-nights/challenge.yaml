@@ -1,0 +1,112 @@
+id: cj-008
+title: Three nights without a report
+category: workloads
+resource: cronjobs
+resources: [jobs, configmaps]
+type: troubleshoot
+difficulty: 6
+tags: [ckad, cka]
+prereqs: [cj-002, cj-003]
+description: |
+  CronJob `nightly-report` in `kc-cj-008` should send a report every night at 02:30. Nobody has received one for
+  three nights, and there are no Jobs in the namespace to look at.
+
+  Make it work again, **keeping its schedule**:
+
+  - it creates Jobs on schedule again
+  - a run that starts **up to 5 minutes late** (the controller was busy, the cluster was upgrading) still runs
+  - a run completes: the report takes about 5 seconds and logs `report sent to <recipient>`, the recipient coming
+    from ConfigMap `report-settings` (key `recipient`)
+
+  kc proves it by starting a Job from the CronJob (`kubectl create job --from`) and waiting for it to complete.
+hints:
+  - "`kubectl get cronjob nightly-report -o yaml`: read every field of the spec and the jobTemplate, not just the schedule."
+  - "There's no way to wait for 02:30: `kubectl create job test --from=cronjob/nightly-report` runs the template now. Then describe the Job and its Pod."
+  - "Four things to look at: `suspend`, `startingDeadlineSeconds`, the Job's `activeDeadlineSeconds`, and the name of the ConfigMap the Pod reads."
+docs:
+  - title: CronJob
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+    summary: Schedules, suspend, the starting deadline and missed runs
+    explain: cronjobs.spec.startingDeadlineSeconds
+  - title: Jobs, termination and cleanup
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#job-termination-and-cleanup
+    summary: activeDeadlineSeconds and backoffLimit, and how a Job is declared failed
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: report-settings
+    data:
+      recipient: ops@kubecracked.dev
+    ---
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: nightly-report
+    spec:
+      schedule: "30 2 * * *"
+      suspend: true
+      startingDeadlineSeconds: 10
+      concurrencyPolicy: Forbid
+      jobTemplate:
+        spec:
+          backoffLimit: 1
+          activeDeadlineSeconds: 2
+          template:
+            spec:
+              restartPolicy: Never
+              containers:
+                - name: report
+                  image: busybox:1.37
+                  command: [sh, -c, 'echo "building report"; sleep 5; echo "report sent to $RECIPIENT"']
+                  env:
+                    - name: RECIPIENT
+                      valueFrom:
+                        configMapKeyRef: {name: report-config, key: recipient}
+solution:
+  notes: |
+    Four problems, none visible in `kubectl get cronjob` except the first:
+
+    1. `suspend: true`: no Jobs are created at all.
+    2. `startingDeadlineSeconds: 10`: a run that can't start within 10 seconds of its time is skipped. 300 (or
+       leaving it unset) lets a late run still happen.
+    3. `activeDeadlineSeconds: 2`: the Job is killed after 2 seconds, before the 5 second report is done.
+    4. The Pod reads ConfigMap `report-config`, which doesn't exist (`report-settings` does): the container
+       never starts (`CreateContainerConfigError`).
+
+    `kubectl create job --from=cronjob/...` is the way to test a CronJob's template without waiting for the
+    schedule.
+  script: |
+    kubectl patch cronjob nightly-report -n "$KC_NS" --type json -p '[
+      {"op":"replace","path":"/spec/suspend","value":false},
+      {"op":"replace","path":"/spec/startingDeadlineSeconds","value":300},
+      {"op":"replace","path":"/spec/jobTemplate/spec/activeDeadlineSeconds","value":120},
+      {"op":"replace","path":"/spec/jobTemplate/spec/template/spec/containers/0/env/0/valueFrom/configMapKeyRef/name","value":"report-settings"}]'
+checks:
+  - name: nightly-report keeps its schedule and creates Jobs on it
+    resource: cronjobs
+    objName: nightly-report
+    assert:
+      - path: .spec.schedule
+        equals: "30 2 * * *"
+      - path: .spec.suspend
+        notEquals: "true"
+        message: nightly-report is suspended, it creates no Jobs
+  - name: a run up to 5 minutes late still runs
+    type: script
+    run: |
+      d=$(kubectl get cronjob nightly-report -n "$KC_NS" -o jsonpath='{.spec.startingDeadlineSeconds}')
+      [ -z "$d" ] || [ "$d" -ge 300 ] || { echo "a run more than ${d}s late is skipped"; exit 1; }
+  - name: a run completes and sends the report
+    type: script
+    run: |
+      job="kc-check-$RANDOM"
+      kubectl create job "$job" -n "$KC_NS" --from=cronjob/nightly-report >/dev/null
+      trap 'kubectl delete job "$job" -n "$KC_NS" --wait=false >/dev/null 2>&1' EXIT
+      if ! kubectl wait job/"$job" -n "$KC_NS" --for=condition=Complete --timeout=22s >/dev/null 2>&1; then
+        why=$(kubectl get pods -n "$KC_NS" -l job-name="$job" -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null || true)
+        echo "a Job started from nightly-report didn't complete within 22 seconds${why:+ (its Pod: $why)}"
+        exit 1
+      fi
+      kubectl logs job/"$job" -n "$KC_NS" | grep -q "report sent to ops@kubecracked.dev" || { echo "the run didn't log the report for the recipient in report-settings"; exit 1; }

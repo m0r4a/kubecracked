@@ -1,0 +1,84 @@
+id: pods-039
+title: Who is eating the memory?
+category: workloads
+resource: pods
+resources: [nodes]
+type: troubleshoot
+difficulty: 3
+tags: [cka, ckad]
+requires: [metrics]
+prereqs: [pods-004]
+description: |
+  The node running the workers of `kc-pods-039` is short on memory. Five worker Pods run there, all from the same
+  image, none of them with limits.
+
+  Find the worker that **uses the most memory right now** and write its name into `answer.txt` in the
+  workspace. Don't change or delete any Pod.
+hints:
+  - "Requests and limits say what a Pod asked for, not what it uses. Live usage comes from the metrics pipeline."
+  - "`kubectl top pods` (it needs metrics-server; values refresh about every 15 seconds). `--sort-by=memory` helps."
+docs:
+  - title: Resource metrics pipeline
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/
+    summary: metrics-server, the Metrics API and what kubectl top shows
+  - title: kubectl top pod
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_top/kubectl_top_pod/
+    summary: Live CPU and memory usage of Pods, sortable
+files:
+  answer.txt: ""
+setup:
+  script: |
+    hog=$(shuf -n1 -e worker-amber worker-basil worker-cedar worker-delta worker-ember)
+    for w in worker-amber worker-basil worker-cedar worker-delta worker-ember; do
+      mb=4
+      [ "$w" = "$hog" ] && mb=96
+      kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: $w
+      labels: {app: worker}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: worker
+          image: busybox:1.37
+          command: [sh, -c, "dd if=/dev/zero of=/cache/blob bs=1M count=${mb} 2>/dev/null; sleep 86400"]
+          volumeMounts:
+            - {name: cache, mountPath: /cache}
+      volumes:
+        - name: cache
+          emptyDir: {medium: Memory}
+    YAML
+    done
+    kubectl wait pod -n "$KC_NS" -l app=worker --for=condition=Ready --timeout=120s
+    echo "$hog" > "$KC_WORKSPACE/.hog"
+    # Wait until metrics-server reports every worker, and the big one as big.
+    for _ in $(seq 1 60); do
+      n=$(kubectl top pods -n "$KC_NS" --no-headers 2>/dev/null | grep -c worker || true)
+      top=$(kubectl top pods -n "$KC_NS" --no-headers --sort-by=memory 2>/dev/null | head -1 | awk '{print $1}' || true)
+      [ "$n" = 5 ] && [ "$top" = "$hog" ] && break
+      sleep 3
+    done
+    [ "$n" = 5 ] && [ "$top" = "$hog" ] || { echo "metrics-server doesn't report the workers' usage yet"; exit 1; }
+solution:
+  notes: |
+    Usage isn't in the Pod's spec or status: metrics-server scrapes the kubelets and serves it through the Metrics
+    API, which `kubectl top` reads. `kubectl top pods --sort-by=memory` puts the biggest one first. Without limits,
+    nothing stops that Pod from growing until the node runs out of memory.
+  script: |
+    kubectl top pods -n "$KC_NS" --sort-by=memory --no-headers | head -1 | awk '{print $1}' >> answer.txt
+checks:
+  - name: answer.txt names the worker using the most memory
+    type: script
+    run: |
+      got=$(grep -v '^[[:space:]]*#' answer.txt | tr -d '[:space:]')
+      [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+      [ "$got" = "$(cat "$KC_WORKSPACE/.hog")" ] || { echo "that is not the worker using the most memory"; exit 1; }
+  - name: the workers are untouched
+    resource: pods
+    selector: app=worker
+    count: {equals: 5}
+    assert:
+      - path: '.status.containerStatuses[0].restartCount'
+        equals: 0

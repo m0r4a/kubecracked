@@ -1,0 +1,102 @@
+id: sts-012
+title: Members 3, 4 and 5
+category: workloads
+resource: statefulsets
+resources: [services, pods]
+type: build
+difficulty: 5
+tags: [ckad, cka]
+prereqs: [sts-001]
+description: |
+  A 6-member ring of `shard` servers is moving between clusters, half at a time. Members 0, 1 and 2 stay in the old
+  cluster; members **3, 4 and 5** must start here, in `kc-sts-012`, with exactly those numbers: peers find each
+  other by name.
+
+  Create:
+
+  - a headless Service **`shard`** (port 80) selecting `app=shard`
+  - a StatefulSet **`shard`** with **3 replicas** of `nginx:1.27-alpine` (label `app=shard`), whose Pods are
+    named **`shard-3`, `shard-4` and `shard-5`**
+
+  From Pod `client`, `shard-5.shard.kc-sts-012.svc.cluster.local` must answer HTTP.
+hints:
+  - "A StatefulSet names its Pods `<name>-<ordinal>`. Look at `kubectl explain statefulset.spec` for a field that changes where the ordinals start."
+  - "`spec.ordinals.start: 3` with `replicas: 3` gives ordinals 3, 4 and 5."
+docs:
+  - title: StatefulSets, start ordinal
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#start-ordinal
+    summary: Starting a StatefulSet's ordinals at a number other than 0, for migrations between clusters
+    explain: statefulsets.spec.ordinals
+  - title: StatefulSets, stable network ID
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-network-id
+    summary: How the headless Service gives each member a DNS name
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [pod/client]
+solution:
+  notes: |
+    `spec.ordinals.start` sets the first ordinal (GA since Kubernetes 1.31): with `start: 3` and 3 replicas, the
+    Pods are `shard-3` to `shard-5`, and scaling to 4 adds `shard-6`. It exists for exactly this: moving a
+    StatefulSet between clusters or namespaces a few members at a time while names stay unique across both.
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shard
+    spec:
+      clusterIP: None
+      selector: {app: shard}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: shard
+    spec:
+      serviceName: shard
+      replicas: 3
+      ordinals:
+        start: 3
+      selector:
+        matchLabels: {app: shard}
+      template:
+        metadata:
+          labels: {app: shard}
+        spec:
+          containers:
+            - name: shard
+              image: nginx:1.27-alpine
+checks:
+  - name: StatefulSet shard has 3 ready replicas
+    resource: statefulsets
+    objName: shard
+    timeout: 120s
+    assert:
+      - path: .status.readyReplicas
+        equals: 3
+  - name: the members are shard-3, shard-4 and shard-5
+    type: script
+    run: |
+      got=$(kubectl get pods -n "$KC_NS" -l app=shard -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort | tr '\n' ' ')
+      [ "$got" = "shard-3 shard-4 shard-5 " ] || { echo "the shard Pods are: $got"; exit 1; }
+  - name: shard is a headless Service
+    resource: services
+    objName: shard
+    assert:
+      - path: .spec.clusterIP
+        equals: None
+  - name: shard-5 answers by its name
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", http://shard-5.shard.kc-sts-012.svc.cluster.local]
+    output: {contains: nginx}

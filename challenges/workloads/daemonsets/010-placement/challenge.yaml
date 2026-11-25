@@ -1,0 +1,102 @@
+id: ds-010
+title: Every node but the edge
+category: workloads
+resource: daemonsets
+resources: [nodes]
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+requires: [node-changes, multi-worker]
+prereqs: [ds-002, node-003]
+description: |
+  DaemonSet `node-exporter` in `kc-ds-010` must run on **every node except the edge nodes** (label
+  `kubecracked.dev/edge=true`), which have their own monitoring. That includes the control plane and the GPU
+  nodes, which are tainted (`kubecracked.dev/gpu=true:NoSchedule`) to keep ordinary workloads away.
+
+  Right now it does the opposite: it runs on the edge node and skips the GPU node and the control plane. Fix the
+  DaemonSet so that exactly the right nodes run a ready `node-exporter` Pod. Don't change the nodes' labels or
+  taints.
+hints:
+  - "`kubectl get nodes -L kubecracked.dev/edge` and `kubectl describe nodes | grep Taints`: which nodes should run it, and what keeps it off them?"
+  - "A DaemonSet's Pods honour taints and node affinity like any Pod. To run everywhere a toleration with `operator: Exists` and no key matches every taint."
+  - "Keep it off the edge nodes with node affinity: `kubecracked.dev/edge` `DoesNotExist` (or `NotIn [\"true\"]`)."
+docs:
+  - title: DaemonSet, how daemon Pods are scheduled
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/#how-daemon-pods-are-scheduled
+    summary: Node affinity and taints for DaemonSet Pods, and the tolerations they get automatically
+    explain: daemonsets.spec.template.spec.tolerations
+  - title: Taints and tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    summary: How tolerations match taints, including operator Exists without a key
+setup:
+  script: |
+    workers=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    edge=$(echo $workers | cut -d' ' -f1)
+    gpu=$(echo $workers | cut -d' ' -f2)
+    kubectl label node "$edge" kubecracked.dev/edge=true --overwrite
+    kubectl taint node "$gpu" kubecracked.dev/gpu=true:NoSchedule --overwrite
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: node-exporter
+    spec:
+      selector:
+        matchLabels: {app: node-exporter}
+      template:
+        metadata:
+          labels: {app: node-exporter}
+        spec:
+          terminationGracePeriodSeconds: 1
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - {key: kubecracked.dev/edge, operator: In, values: ["true"]}
+          containers:
+            - name: exporter
+              image: busybox:1.37
+              command: [sleep, "86400"]
+    YAML
+    kubectl rollout status daemonset/node-exporter -n "$KC_NS" --timeout=120s
+solution:
+  notes: |
+    DaemonSet Pods are scheduled like any other Pod: node affinity picks the eligible nodes and taints keep them
+    off unless they tolerate them. The affinity had the operator backwards (`In` instead of `DoesNotExist`), and
+    nothing tolerated the GPU or control-plane taints. A toleration with only `operator: Exists` matches every
+    taint, which is what a node agent usually wants. The DaemonSet controller adds the `not-ready`/`unreachable`
+    tolerations by itself, but never the ones for your own taints.
+  script: |
+    kubectl patch daemonset node-exporter -n "$KC_NS" --type merge -p '{"spec":{"template":{"spec":{
+      "tolerations":[{"operator":"Exists"}],
+      "affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[
+        {"matchExpressions":[{"key":"kubecracked.dev/edge","operator":"DoesNotExist"}]}]}}}}}}}'
+    kubectl rollout status daemonset/node-exporter -n "$KC_NS" --timeout=120s
+checks:
+  - name: node-exporter runs, ready, on exactly the nodes without the edge label
+    type: script
+    timeout: 90s
+    run: |
+      want=$(kubectl get nodes -l '!kubecracked.dev/edge' -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort)
+      got=$(kubectl get pods -n "$KC_NS" -l app=node-exporter -o jsonpath='{range .items[?(@.status.phase=="Running")]}{.spec.nodeName} {.status.containerStatuses[0].ready}{"\n"}{end}' | awk '$2 == "true" {print $1}' | sort)
+      [ "$got" = "$want" ] || { echo "node-exporter is ready on [$(echo $got)], expected [$(echo $want)]"; exit 1; }
+      extra=$(kubectl get pods -n "$KC_NS" -l app=node-exporter -o name | grep -c . || true)
+      [ "$extra" = "$(echo "$want" | grep -c .)" ] || { echo "there are $extra node-exporter Pods, some aren't on the right nodes yet"; exit 1; }
+  - name: the nodes keep their labels and taints
+    type: script
+    run: |
+      edge=$(kubectl get nodes -l kubecracked.dev/edge=true -o name | grep -c . || true)
+      gpu=$(kubectl get nodes -o jsonpath='{range .items[*]}{.spec.taints[*].key}{"\n"}{end}' | grep -c kubecracked.dev/gpu || true)
+      [ "$edge" = 1 ] && [ "$gpu" = 1 ] || { echo "the edge label or the GPU taint was removed from a node"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl label node "$n" kubecracked.dev/edge- >/dev/null 2>&1 || true
+      kubectl taint node "$n" kubecracked.dev/gpu- >/dev/null 2>&1 || true
+    done
+  checks:
+    - name: no node keeps the edge label or the GPU taint
+      type: script
+      run: |
+        ! kubectl get nodes -o json | grep -q 'kubecracked.dev/edge\|kubecracked.dev/gpu' || { echo "a node still has kubecracked.dev/edge or kubecracked.dev/gpu"; exit 1; }

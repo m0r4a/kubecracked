@@ -1,0 +1,122 @@
+id: job-014
+title: The export finished, the Job didn't
+category: workloads
+resource: jobs
+resources: [pods]
+type: troubleshoot
+difficulty: 5
+tags: [ckad, cka]
+prereqs: [job-001, pods-018]
+description: |
+  Job `export` in `kc-job-014` exports a table and writes its progress to a log file; a second container,
+  `log-shipper`, follows that file and prints it to its own stdout for the log collector. The export finishes in
+  a few seconds, but the Job has been `Running` for an hour and never completes.
+
+  Get Job `export` to **complete**, with `log-shipper` still running next to the export for its whole run and
+  printing the export's log lines (including `exported 1000 rows`). Keep the images and commands of both
+  containers.
+hints:
+  - "`kubectl get pod -l job-name=export`: how many containers are ready? A Job's Pod only succeeds when all its regular containers have exited."
+  - "`log-shipper` never exits by design. Kubernetes has a kind of container that runs alongside the main ones and is stopped when they finish."
+  - "A native sidecar is an init container with `restartPolicy: Always`. A Job's Pod template is immutable: delete the Job and create it again."
+docs:
+  - title: Sidecar containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+    summary: Native sidecars, how they start before and stop after the main containers, and Jobs with sidecars
+    explain: pods.spec.initContainers.restartPolicy
+  - title: Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+    summary: When a Job counts as complete, and which fields can't change
+setup:
+  manifests: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: export
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: export
+              image: busybox:1.37
+              command: [sh, -c, 'for i in 1 2 3 4; do echo "exported $((i * 250)) rows" >> /logs/export.log; sleep 1; done']
+              volumeMounts:
+                - {name: logs, mountPath: /logs}
+            - name: log-shipper
+              image: busybox:1.37
+              command: [sh, -c, 'touch /logs/export.log; tail -F /logs/export.log']
+              volumeMounts:
+                - {name: logs, mountPath: /logs}
+          volumes:
+            - name: logs
+              emptyDir: {}
+  script: |
+    for _ in $(seq 1 45); do
+      s=$(kubectl get pods -n "$KC_NS" -l job-name=export -o jsonpath='{.items[0].status.containerStatuses[?(@.name=="export")].state.terminated.reason}' 2>/dev/null || true)
+      [ "$s" = Completed ] && break
+      sleep 2
+    done
+    [ "$s" = Completed ] || { echo "the export container didn't finish"; exit 1; }
+solution:
+  notes: |
+    A Pod succeeds only when **all** its regular containers have exited, and `log-shipper` runs `tail -F` forever,
+    so the Job never completes. A native sidecar (an init container with `restartPolicy: Always`) starts before the
+    main containers, keeps running next to them, and is stopped by the kubelet once they're done, so the Pod and
+    the Job can complete. The Job's Pod template can't be changed: delete the Job and create it again.
+  script: |
+    kubectl delete job export -n "$KC_NS" --wait=true
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: export
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 1
+          initContainers:
+            - name: log-shipper
+              image: busybox:1.37
+              restartPolicy: Always
+              command: [sh, -c, 'touch /logs/export.log; tail -F /logs/export.log']
+              volumeMounts:
+                - {name: logs, mountPath: /logs}
+          containers:
+            - name: export
+              image: busybox:1.37
+              command: [sh, -c, 'for i in 1 2 3 4; do echo "exported $((i * 250)) rows" >> /logs/export.log; sleep 1; done']
+              volumeMounts:
+                - {name: logs, mountPath: /logs}
+          volumes:
+            - name: logs
+              emptyDir: {}
+    YAML
+    kubectl wait job/export -n "$KC_NS" --for=condition=Complete --timeout=90s
+checks:
+  - name: Job export completed
+    resource: jobs
+    objName: export
+    timeout: 90s
+    assert:
+      - path: '.status.conditions[?(@.type=="Complete")].status'
+        equals: "True"
+        message: Job export hasn't completed
+  - name: log-shipper ran next to the export and shipped its lines
+    type: script
+    run: |
+      pod=$(kubectl get pods -n "$KC_NS" -l job-name=export -o jsonpath='{range .items[?(@.status.phase=="Succeeded")]}{.metadata.name}{"\n"}{end}' | head -1)
+      [ -n "$pod" ] || { echo "no succeeded Pod of Job export"; exit 1; }
+      kind=$(kubectl get pod "$pod" -n "$KC_NS" -o jsonpath='{.spec.initContainers[?(@.name=="log-shipper")].restartPolicy}')
+      [ "$kind" = Always ] || { echo "log-shipper doesn't run next to the export for its whole run"; exit 1; }
+      kubectl logs "$pod" -n "$KC_NS" -c log-shipper 2>/dev/null | grep -q "exported 1000 rows" || { echo "log-shipper didn't print the export's lines"; exit 1; }
+  - name: the containers keep their images and commands
+    type: script
+    run: |
+      pod=$(kubectl get pods -n "$KC_NS" -l job-name=export -o jsonpath='{.items[0].metadata.name}')
+      cmds=$(kubectl get pod "$pod" -n "$KC_NS" -o jsonpath='{.spec.initContainers[*].command[2]}{.spec.containers[*].command[2]}')
+      echo "$cmds" | grep -q 'tail -F /logs/export.log' && echo "$cmds" | grep -q 'exported $((i \* 250)) rows' || { echo "a container's command was changed"; exit 1; }

@@ -1,0 +1,148 @@
+id: deploy-032
+title: Look before you apply
+category: workloads
+resource: deployments
+type: fix
+difficulty: 4
+tags: [ckad, cka]
+prereqs: [deploy-002]
+description: |
+  You're about to ship a small change to Deployment `web` in `kc-deploy-032`: `web.yaml` in your workspace now
+  asks for **3 replicas** instead of 2. That's the only change you made.
+
+  Last night the on-call engineer fixed an incident **directly in the cluster**, without touching `web.yaml`.
+  Applying the file as it is would quietly undo their fix.
+
+  Find out what applying `web.yaml` would change, keep the on-call fix by putting it into `web.yaml`, and apply
+  it. When you're done, `web` runs 3 replicas with the on-call fix still in place, and applying `web.yaml` again
+  changes nothing in the cluster.
+hints:
+  - "There's a command that shows what `kubectl apply -f web.yaml` would change, as a diff against the live object, without changing anything."
+  - "`kubectl diff -f web.yaml`: every `-` line is something live that the file would remove."
+  - "Copy the on-call changes (an environment variable and a memory limit) into `web.yaml`, run `kubectl diff` again until only the replica count differs, then apply."
+docs:
+  - title: Declarative management, kubectl diff
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/#how-to-create-objects
+    summary: Creating and updating objects with apply, and previewing the change with kubectl diff first
+  - title: kubectl diff
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/
+    summary: Diff the live object against what apply would produce, with a server-side dry run
+files:
+  web.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              env:
+                - name: LOG_LEVEL
+                  value: info
+              resources:
+                requests: {cpu: 20m, memory: 32Mi}
+                limits: {memory: 64Mi}
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              env:
+                - name: LOG_LEVEL
+                  value: info
+              resources:
+                requests: {cpu: 20m, memory: 32Mi}
+                limits: {memory: 64Mi}
+  waitFor: [deployment/web]
+  script: |
+    # The on-call fix, straight into the cluster.
+    kubectl set env deployment/web -n "$KC_NS" CHECKOUT_V2=off
+    kubectl set resources deployment/web -n "$KC_NS" -c web --limits=memory=256Mi
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+solution:
+  notes: |
+    `kubectl diff -f web.yaml` runs the apply as a server-side dry run and diffs the result against the live object.
+    Besides the replica count, it shows that the apply would drop `CHECKOUT_V2=off` (the on-call kill switch) and
+    put the memory limit back to 64Mi. Changes made with `kubectl set`, `edit` or `patch` don't update the file,
+    so diff before you apply when the cluster may have drifted. Once the file has them, the diff shows only your
+    change; after the apply it shows nothing.
+  script: |
+    cat > web.yaml <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              env:
+                - name: LOG_LEVEL
+                  value: info
+                - name: CHECKOUT_V2
+                  value: "off"
+              resources:
+                requests: {cpu: 20m, memory: 32Mi}
+                limits: {memory: 256Mi}
+    YAML
+    kubectl apply -n "$KC_NS" -f web.yaml
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+checks:
+  - name: web runs 3 available replicas
+    resource: deployments
+    objName: web
+    timeout: 90s
+    assert:
+      - path: .spec.replicas
+        equals: 3
+      - path: .status.availableReplicas
+        equals: 3
+  - name: the on-call fix is still in place
+    resource: deployments
+    objName: web
+    assert:
+      - path: '.spec.template.spec.containers[0].env[?(@.name=="CHECKOUT_V2")].value'
+        equals: "off"
+        message: the on-call kill switch is gone
+      - path: '.spec.template.spec.containers[0].resources.limits.memory'
+        equals: 256Mi
+        message: the on-call memory limit is gone
+  - name: applying web.yaml changes nothing
+    type: script
+    run: |
+      [ -f web.yaml ] || { echo "web.yaml is missing from the workspace"; exit 1; }
+      set +e
+      out=$(kubectl diff -n "$KC_NS" -f web.yaml 2>&1)
+      rc=$?
+      set -e
+      [ "$rc" = 0 ] && exit 0
+      [ "$rc" = 1 ] || { echo "kubectl diff failed: $(echo "$out" | tail -1)"; exit 1; }
+      echo "kubectl diff -f web.yaml still shows changes: $(echo "$out" | grep '^[-+] ' | grep -v 'generation' | head -2 | tr '\n' ' ')"
+      exit 1

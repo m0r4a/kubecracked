@@ -1,0 +1,85 @@
+id: pods-035
+title: The evidence died with the container
+category: workloads
+resource: pods
+type: troubleshoot
+difficulty: 3
+tags: [ckad, cka]
+prereqs: [pods-010]
+description: |
+  Pod `billing` in `kc-pods-035` crashed once a few minutes ago and has been running fine since. The on-call
+  engineer wants the **error code** the crash printed (it looks like `E-` followed by 8 hex digits, e.g.
+  `E-1a2b3c4d`), but `kubectl logs billing` only shows the healthy run.
+
+  Write that error code into `answer.txt` in the workspace. Don't restart or delete the Pod: that would lose the
+  evidence for good.
+hints:
+  - "`kubectl get pod billing`: the RESTARTS column says the container you see isn't the one that crashed."
+  - "The kubelet keeps the logs of the previous container instance. `kubectl logs --help` has a flag for it."
+docs:
+  - title: kubectl logs
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/
+    summary: Every way to read container logs, including the previous instance of a restarted container
+  - title: Debug running Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+    summary: Logs, events and exec to find out what happened to a Pod
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: billing
+    spec:
+      containers:
+        - name: billing
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - |
+              if [ ! -f /state/crashed ]; then
+                code="E-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+                echo "$code" > /state/.code
+                touch /state/crashed
+                echo "loading invoices"
+                echo "FATAL: ledger checksum mismatch, error code $code"
+                exit 1
+              fi
+              echo "billing started"
+              while true; do echo "processed batch"; sleep 10; done
+          volumeMounts:
+            - {name: state, mountPath: /state}
+      volumes:
+        - name: state
+          emptyDir: {}
+  script: |
+    for _ in $(seq 1 45); do
+      r=$(kubectl get pod billing -n "$KC_NS" -o jsonpath='{.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].ready}')
+      [ "$r" = "1 true" ] && break
+      sleep 2
+    done
+    [ "$r" = "1 true" ] || { echo "billing didn't crash and come back (restarts, ready: $r)"; exit 1; }
+    kubectl get pod billing -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.pod-uid"
+solution:
+  notes: |
+    `kubectl logs` shows the current container. After a restart, `kubectl logs billing --previous` (`-p`) shows the
+    last lines of the instance that died, which is where the reason for a crash usually is. Only one previous
+    instance is kept, and deleting the Pod loses it.
+  script: |
+    code=$(kubectl logs billing -n "$KC_NS" --previous | grep -o 'E-[0-9a-f]\{8\}')
+    printf '%s\n' "$code" >> answer.txt
+checks:
+  - name: answer.txt has the error code of the crash
+    type: script
+    run: |
+      want=$(kubectl exec billing -n "$KC_NS" -- cat /state/.code 2>/dev/null) || { echo "can't read the reference value: is billing still running?"; exit 1; }
+      got=$(grep -v '^[[:space:]]*#' answer.txt | tr -d '[:space:]')
+      [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+      [ "$got" = "$want" ] || { echo "that is not the error code of the crash"; exit 1; }
+  - name: billing is the same Pod
+    type: script
+    run: |
+      uid=$(kubectl get pod billing -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Pod billing is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.pod-uid")" ] || { echo "Pod billing was recreated: the evidence is gone"; exit 1; }
