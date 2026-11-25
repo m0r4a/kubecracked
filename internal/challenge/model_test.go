@@ -89,3 +89,14 @@ func TestQuoteInNodeComment(t *testing.T) {
 		t.Errorf("quoteInNodeComment(bad) = %q", got)
 	}
 }
+
+func TestGrepQAfterLogs(t *testing.T) {
+	ok := "kubectl logs web | grep ready > /dev/null || exit 1\nkubectl get pods | grep -q web\n"
+	bad := "x=1\n  kubectl logs deploy/web -c app 2>/dev/null | grep -qx ready || exit 1\n"
+	if got := grepQAfterLogs(ok); got != "" {
+		t.Errorf("grepQAfterLogs(ok) = %q; want none", got)
+	}
+	if got := grepQAfterLogs(bad); got != "kubectl logs deploy/web -c app 2>/dev/null | grep -qx ready || exit 1" {
+		t.Errorf("grepQAfterLogs(bad) = %q", got)
+	}
+}

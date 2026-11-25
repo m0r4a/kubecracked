@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -401,6 +402,9 @@ func (c *Challenge) Validate() []error {
 		if line := quoteInNodeComment(script); line != "" {
 			add("%s: an apostrophe in a comment ends the single-quoted kc_node command early: %q", where, line)
 		}
+		if line := grepQAfterLogs(script); line != "" {
+			add("%s: grep -q after kubectl logs fails under pipefail once the log is long (SIGPIPE); use grep PATTERN > /dev/null: %q", where, line)
+		}
 	}
 	for i, ck := range slices.Concat(c.AllChecks(), c.Cleanup.Checks) {
 		if ck.Name == "" {
@@ -427,6 +431,21 @@ func quoteInNodeComment(script string) string {
 		}
 		if strings.Count(line, "'")%2 == 1 {
 			inQuote = !inQuote
+		}
+	}
+	return ""
+}
+
+// logsIntoGrepQ matches `kubectl logs ... | grep -q` on one line.
+var logsIntoGrepQ = regexp.MustCompile(`kubectl logs[^|]*\|\s*grep\s+-[a-zA-Z]*q`)
+
+// grepQAfterLogs returns the first line that pipes kubectl logs into grep -q.
+// Scripts run with pipefail: grep -q exits at the first match, kubectl gets
+// SIGPIPE writing the rest, and the pipe fails with 141 once the log is long.
+func grepQAfterLogs(script string) string {
+	for _, line := range strings.Split(script, "\n") {
+		if logsIntoGrepQ.MatchString(line) {
+			return strings.TrimSpace(line)
 		}
 	}
 	return ""

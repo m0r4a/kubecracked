@@ -45,8 +45,10 @@ cluster. After an intended UI change: `go test ./internal/tui -run InitialScreen
 `kc lint` (`just lint`) loads every `challenge.yaml` strictly and runs `Validate()` + prereq checks. It catches typos
 in field names, unknown types/requirements, missing solutions, checks without required fields, bad timeouts,
 `files:` paths outside the workspace, and an apostrophe in a comment inside a single-quoted `kc_node '...'` command
-(it ends the quote early, so the rest runs on the host or not at all). It
-also prints how many challenges exist per type.
+(it ends the quote early, so the rest runs on the host or not at all), and `kubectl logs ... | grep -q` in a script
+(under `pipefail`, `grep -q` stops reading at the first match and kubectl dies of SIGPIPE once the log is long, so
+the check fails at random; `grep PATTERN > /dev/null` reads everything). It also prints how many challenges exist
+per type.
 
 ## The test cluster
 
