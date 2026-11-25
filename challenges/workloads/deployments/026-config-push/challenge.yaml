@@ -1,0 +1,218 @@
+id: deploy-026
+title: A config push took everything down
+category: workloads
+resource: deployments
+resources:
+- configmaps
+type: incident
+difficulty: 7
+tags:
+- cka
+- ckad
+prereqs:
+- deploy-002
+description: |
+  Twenty minutes ago someone edited ConfigMap `app-config` in `kc-deploy-026` and restarted Deployment `web` to pick
+  it up. Every `web` Pod has been crashing since, and the site is down. Luckily the previous configuration was saved
+  in ConfigMap `app-config-backup`.
+
+  This incident has two tasks: restore the site, then make sure a bad config can't do this again.
+tasks:
+- title: Restore the site
+  description: 'Get `web` serving the previous configuration (`web v1`) again from 3 available replicas: every request from Pod `client` to `http://web` must succeed. Don''t delete or recreate the Deployment.'
+  solution:
+    notes: '`kubectl rollout undo` doesn''t help: the template didn''t change, the ConfigMap did. Put the backup back into `app-config` and restart.'
+    script: |
+      conf=$(kubectl get configmap app-config-backup -n "$KC_NS" -o jsonpath='{.data.default\.conf}')
+      kubectl create configmap app-config -n "$KC_NS" --from-literal=default.conf="$conf" --dry-run=client -o yaml | kubectl apply -f -
+      kubectl rollout restart deployment/web -n "$KC_NS"
+      kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+  checks:
+  - name: every request gets web v1
+    type: script
+    timeout: 90s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://web || echo failed; done' | sort -u | tr '\n' ' ')
+      [ "$got" = "web v1 " ] || { echo "answers: $got"; exit 1; }
+  - name: web has 3 available replicas
+    resource: deployments
+    objName: web
+    timeout: 60s
+    assert:
+    - path: .status.availableReplicas
+      equals: 3
+  - name: Deployment web is the original one
+    type: script
+    run: |
+      uid=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment web is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.web-uid")" ] || { echo "Deployment web was deleted and recreated"; exit 1; }
+- title: Never again
+  description: |
+    Make config changes safe:
+
+    - `web` reads its configuration from an **immutable** ConfigMap with a versioned name (not `app-config`), so a config
+      change is a new ConfigMap and a template change: it goes through a rollout, and `kubectl rollout undo` brings the
+      old config back;
+    - a broken rollout must never take every Pod down: use a rolling update that removes no Pod before its replacement is
+      Ready.
+
+    The site keeps serving `web v1` from 3 replicas.
+  solution:
+    notes: 'Versioned immutable ConfigMaps make the config part of the Pod template''s history; `maxUnavailable: 0` makes a broken new version stall instead of replacing working Pods.'
+    script: |
+      conf=$(kubectl get configmap app-config-backup -n "$KC_NS" -o jsonpath='{.data.default\.conf}')
+      kubectl create configmap app-config-v1 -n "$KC_NS" --from-literal=default.conf="$conf" --dry-run=client -o yaml \
+        | sed 's/^metadata:/immutable: true\nmetadata:/' | kubectl apply -f -
+      kubectl apply -n "$KC_NS" -f - <<'YAML'
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: web
+      spec:
+        replicas: 3
+        strategy:
+          rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+        selector:
+          matchLabels: {app: web}
+        template:
+          metadata:
+            labels: {app: web}
+          spec:
+            containers:
+              - name: web
+                image: nginx:1.27-alpine
+                readinessProbe:
+                  tcpSocket: {port: 80}
+                  periodSeconds: 2
+                volumeMounts:
+                  - name: conf
+                    mountPath: /etc/nginx/conf.d
+            volumes:
+              - name: conf
+                configMap:
+                  name: app-config-v1
+      YAML
+      kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+  checks:
+  - name: web reads an immutable, versioned ConfigMap
+    type: script
+    run: |
+      name=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.template.spec.volumes[*].configMap.name}')
+      case "$name" in ""|app-config|app-config-backup) echo "web reads ConfigMap '$name'"; exit 1;; esac
+      [ "$(kubectl get configmap "$name" -n "$KC_NS" -o jsonpath='{.immutable}')" = true ] || { echo "ConfigMap $name isn't immutable"; exit 1; }
+  - name: a rollout never removes a Pod before its replacement is Ready
+    resource: deployments
+    objName: web
+    assert:
+    - path: .spec.strategy.type
+      equals: RollingUpdate
+    - path: .spec.strategy.rollingUpdate.maxUnavailable
+      matches: ^0%?$
+  - name: every request still gets web v1
+    type: script
+    timeout: 90s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://web || echo failed; done' | sort -u | tr '\n' ' ')
+      [ "$got" = "web v1 " ] || { echo "answers: $got"; exit 1; }
+  - name: Deployment web is the original one
+    type: script
+    run: |
+      uid=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment web is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.web-uid")" ] || { echo "Deployment web was deleted and recreated"; exit 1; }
+hints:
+- '`kubectl logs` on a crashing Pod says what nginx dislikes. Compare `app-config` with `app-config-backup`.'
+- 'Task 1: copy the backup''s `default.conf` into `app-config`, then `kubectl rollout restart`. Task 2: `immutable: true` on a new ConfigMap like `app-config-v1`, and `rollingUpdate: {maxUnavailable: 0}`.'
+docs:
+- title: 'ConfigMaps: immutable ConfigMaps'
+  url: https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-immutable
+  summary: Why versioned, immutable ConfigMaps make changes safer
+  explain: configmaps.immutable
+- title: 'Deployments: rolling update'
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment
+  summary: maxSurge and maxUnavailable
+  explain: deployments.spec.strategy.rollingUpdate
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: app-config
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "web v1\n"; }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: app-config-backup
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "web v1\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: app-config
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - deployment/web
+  - pod/client
+  script: |
+    kubectl get deployment web -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.web-uid"
+    kubectl create configmap app-config -n "$KC_NS" --from-literal=default.conf='server { listen 80; default_type text/plain; return 200 "web v2\n" }' --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl rollout restart deployment/web -n "$KC_NS" > /dev/null
+    for _ in $(seq 1 60); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{range .items[*]}{.status.containerStatuses[0].restartCount}{"\n"}{end}' | sort -n | head -1)
+      [ "${r:-0}" -ge 1 ] && break
+      sleep 2
+    done
+    [ "${r:-0}" -ge 1 ] || { echo "web isn't crashing"; exit 1; }
+solution:
+  notes: |
+    Two lessons. Mitigation: a mutable ConfigMap has no history, so the only fast way back was the backup. Prevention:
+    treat configuration like code, with immutable versioned ConfigMaps referenced from the Pod template, so a config
+    change is a rollout that `kubectl rollout undo` can revert, and a rollout strategy that keeps old Pods until new ones
+    are Ready.

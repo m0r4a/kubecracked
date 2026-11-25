@@ -1,0 +1,114 @@
+id: deploy-028
+title: A rollout stuck three ways
+category: workloads
+resource: deployments
+resources:
+- limitranges
+type: troubleshoot
+difficulty: 7
+tags:
+- cka
+- ckad
+prereqs:
+- deploy-002
+description: |
+  Deployment `api` in `kc-deploy-028` is being upgraded to `nginx:1.28-alpine`, and the rollout has been stuck for an
+  hour. The old Pods still serve, but no new Pod ever becomes Ready. The person who wrote the new version is on
+  holiday; there may be several problems.
+
+  Finish the rollout: 3 available, up to date replicas of `nginx:1.28-alpine`, with a working readiness probe, and CPU
+  and memory limits that the namespace's LimitRange `limits` accepts (keep the LimitRange as it is).
+hints:
+- 'Fix one problem at a time and look again: `kubectl describe rs` for Pods that can''t be created, `kubectl describe pod` for Pods that don''t start or aren''t Ready.'
+- Compare the new template with the LimitRange (`kubectl describe limitrange limits`), the image tag with what you were told, and the probe's port with what nginx listens on.
+- 'Three faults: a CPU limit above the LimitRange''s max, the tag `1.28-alpne`, and a readiness probe on port 8080.'
+docs:
+- title: 'Deployments: failed Deployment'
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
+  summary: How a stuck rollout shows up, and what to look at
+  explain: deployments.spec.progressDeadlineSeconds
+- title: Limit ranges
+  url: https://kubernetes.io/docs/concepts/policy/limit-range/
+  summary: Per-container min and max enforced at admission
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: limits
+    spec:
+      limits:
+        - type: Container
+          max: {cpu: 300m, memory: 256Mi}
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 3
+      strategy:
+        rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              resources:
+                requests: {cpu: 100m, memory: 64Mi}
+                limits: {cpu: 200m, memory: 128Mi}
+  waitFor:
+  - deployment/api
+  script: |
+    kubectl patch deployment api -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"nginx:1.28-alpne"},{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/tcpSocket/port","value":8080},{"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/cpu","value":"500m"}]' > /dev/null
+    sleep 5
+solution:
+  notes: |
+    Three faults hide behind each other. First the LimitRange rejects the new Pods at admission (CPU limit 500m, max
+    300m), so the ReplicaSet can't even create them; then the image tag doesn't exist (`ImagePullBackOff`); then the
+    readiness probe checks a port nginx doesn't listen on. `maxUnavailable: 0` kept the old Pods serving the whole time,
+    which is why a stuck rollout is an annoyance and not an outage.
+  script: |
+    kubectl set resources deployment/api -n "$KC_NS" -c web --limits=cpu=200m,memory=128Mi
+    kubectl set image deployment/api -n "$KC_NS" web=nginx:1.28-alpine
+    kubectl patch deployment api -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/tcpSocket/port","value":80}]'
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=180s
+checks:
+- name: api runs 3 available replicas of nginx:1.28-alpine
+  resource: deployments
+  objName: api
+  timeout: 150s
+  assert:
+  - path: .spec.template.spec.containers[0].image
+    equals: nginx:1.28-alpine
+  - path: .status.updatedReplicas
+    equals: 3
+  - path: .status.availableReplicas
+    equals: 3
+  - path: .spec.template.spec.containers[0].readinessProbe
+    exists: true
+    message: the readiness probe was removed
+  - path: .spec.template.spec.containers[0].resources.limits.cpu
+    exists: true
+  - path: .spec.template.spec.containers[0].resources.limits.memory
+    exists: true
+- name: the rollout is complete
+  type: script
+  timeout: 60s
+  run: |
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=10s > /dev/null 2>&1 || { echo "the rollout isn't complete"; exit 1; }
+- name: the LimitRange is unchanged
+  resource: limitranges
+  objName: limits
+  assert:
+  - path: .spec.limits[0].max.cpu
+    equals: 300m
+  - path: .spec.limits[0].max.memory
+    equals: 256Mi

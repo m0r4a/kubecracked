@@ -1,0 +1,152 @@
+id: job-013
+title: The backlog that ate the quota
+category: workloads
+resource: jobs
+resources:
+- cronjobs
+- resourcequotas
+- deployments
+type: incident
+difficulty: 7
+tags:
+- cka
+- ckad
+prereqs:
+- job-001
+description: |
+  In `kc-job-013`, Deployment `web` should run **3** replicas but stays at 2, and the third Pod is never created. The
+  namespace's ResourceQuota `pods` allows 6 Pods, and four runs of CronJob `report` that hang forever are holding them.
+  The CronJob keeps starting new runs while the old ones hang.
+
+  Restore `web` to 3 available replicas, and fix `report` so this can't happen again:
+
+  - two runs of `report` must never run at the same time;
+  - a run that takes more than **10 minutes** is stopped.
+
+  Keep the quota and `report`'s schedule. The hung runs may be deleted.
+hints:
+- '`kubectl describe rs -l app=web` and `kubectl describe quota pods`: who is using the quota?'
+- '`concurrencyPolicy` and the Job template''s `activeDeadlineSeconds` prevent the pile-up. Deleting the hung Jobs frees the quota.'
+- 'The ReplicaSet retries with a growing delay after quota errors: `kubectl rollout restart deployment web` makes it try now.'
+docs:
+- title: CronJob
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+  summary: concurrencyPolicy and the Job template
+  explain: cronjobs.spec.concurrencyPolicy
+- title: 'Jobs: termination and cleanup'
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#job-termination-and-cleanup
+  summary: activeDeadlineSeconds bounds a run
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: pods
+    spec:
+      hard:
+        pods: "6"
+    ---
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: report
+    spec:
+      schedule: "*/30 * * * *"
+      concurrencyPolicy: Allow
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: Never
+              terminationGracePeriodSeconds: 1
+              containers:
+                - name: report
+                  image: busybox:1.37
+                  command: [sleep, "3600"]
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "web ok\n"; }
+  script: |
+    for i in 1 2 3 4; do kubectl create job "report-run-$i" --from=cronjob/report -n "$KC_NS" > /dev/null; done
+    for _ in $(seq 1 60); do
+      n=$(kubectl get pods -n "$KC_NS" --field-selector=status.phase=Running -o name | grep -c . || true)
+      [ "$n" -ge 4 ] && break
+      sleep 2
+    done
+    kubectl apply -n "$KC_NS" -f - > /dev/null <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: web-conf
+    YAML
+    for _ in $(seq 1 60); do
+      a=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      [ "$a" = 2 ] && break
+      sleep 2
+    done
+    [ "$a" = 2 ] || { echo "web didn't settle at 2 replicas"; exit 1; }
+solution:
+  notes: |
+    `concurrencyPolicy: Allow` lets runs overlap, and a run that never ends keeps its Pod forever: together they fill the
+    namespace's Pod quota and starve everything else. `Forbid` skips a run while one is active, and
+    `activeDeadlineSeconds` in the Job template ends a hung run. Quota errors make the ReplicaSet retry with backoff, so a
+    restart makes it try again at once.
+  script: |
+    kubectl patch cronjob report -n "$KC_NS" --type merge -p '{"spec":{"concurrencyPolicy":"Forbid","jobTemplate":{"spec":{"activeDeadlineSeconds":600}}}}'
+    kubectl delete jobs -n "$KC_NS" -l '!kc-keep' --wait=true
+    kubectl rollout restart deployment/web -n "$KC_NS"
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=150s
+checks:
+- name: web has 3 available replicas
+  resource: deployments
+  objName: web
+  timeout: 150s
+  assert:
+  - path: .status.availableReplicas
+    equals: 3
+- name: report runs never overlap and give up after 10 minutes
+  resource: cronjobs
+  objName: report
+  assert:
+  - path: .spec.concurrencyPolicy
+    equals: Forbid
+  - path: .spec.jobTemplate.spec.activeDeadlineSeconds
+    lte: 600
+  - path: .spec.schedule
+    equals: '*/30 * * * *'
+    message: the schedule was changed
+- name: the quota is unchanged
+  resource: resourcequotas
+  objName: pods
+  assert:
+  - path: .spec.hard.pods
+    equals: '6'

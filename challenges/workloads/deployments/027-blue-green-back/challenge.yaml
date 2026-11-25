@@ -1,0 +1,198 @@
+id: deploy-027
+title: Blue, green, and back
+category: workloads
+resource: deployments
+resources:
+- services
+- configmaps
+type: build
+difficulty: 7
+tags:
+- cka
+- ckad
+prereqs:
+- deploy-002
+description: |
+  The shop in `kc-deploy-027` runs on Deployment `blue` (labels `app: shop`, `track: blue`) behind Service `shop`.
+  The new version is configured in ConfigMap `green-conf`. Release it blue/green, with a way back at every step.
+  Pod `client` plays the customers.
+tasks:
+- title: Green next to blue
+  description: 'Create Deployment `green`: 2 replicas of `nginx:1.27-alpine` serving ConfigMap `green-conf` (mounted at `/etc/nginx/conf.d`), labelled `app: shop` and `track: green`, with a readiness probe. Customers must still get only `shop blue`.'
+  solution:
+    notes: 'Green runs next to blue but gets no traffic: the Service still selects `track: blue`.'
+    manifests: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: green
+      spec:
+        replicas: 2
+        selector:
+          matchLabels: {app: shop, track: green}
+        template:
+          metadata:
+            labels: {app: shop, track: green}
+          spec:
+            containers:
+              - name: web
+                image: nginx:1.27-alpine
+                ports:
+                  - name: http
+                    containerPort: 80
+                readinessProbe:
+                  tcpSocket: {port: 80}
+                  periodSeconds: 2
+                volumeMounts:
+                  - name: conf
+                    mountPath: /etc/nginx/conf.d
+            volumes:
+              - name: conf
+                configMap:
+                  name: green-conf
+  checks:
+  - name: green has 2 available replicas
+    resource: deployments
+    objName: green
+    timeout: 90s
+    assert:
+    - path: .status.availableReplicas
+      equals: 2
+    - path: .spec.template.metadata.labels.track
+      equals: green
+    - path: .spec.template.spec.containers[0].readinessProbe
+      exists: true
+  - name: customers still get blue
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://shop || echo failed; done' | sort -u | tr '\n' ' ')
+      [ "$got" = "shop blue " ] || { echo "answers: $got"; exit 1; }
+- title: Cut over
+  description: Send every customer to green at once, keeping blue running with 2 replicas so you can go back instantly.
+  solution:
+    notes: One change to the Service's selector moves all traffic.
+    script: |
+      kubectl patch service shop -n "$KC_NS" -p '{"spec":{"selector":{"app":"shop","track":"green"}}}'
+  checks:
+  - name: customers get green
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://shop || echo failed; done' | sort -u | tr '\n' ' ')
+      [ "$got" = "shop green " ] || { echo "answers: $got"; exit 1; }
+  - name: blue still runs 2 replicas
+    resource: deployments
+    objName: blue
+    assert:
+    - path: .status.availableReplicas
+      equals: 2
+- title: Back to blue
+  description: 'Since a config change a minute ago, green answers errors. Send every customer back to blue **now**. Leave green as it is: the developers want to look at it.'
+  setup:
+    script: |
+      kubectl create configmap green-conf -n "$KC_NS" --from-literal=default.conf='server { listen 80; default_type text/plain; return 503 "green broken\n"; }' --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+      kubectl rollout restart deployment/green -n "$KC_NS" > /dev/null
+      kubectl rollout status deployment/green -n "$KC_NS" --timeout=120s > /dev/null
+  solution:
+    notes: Blue never stopped running, so going back is the same one-line selector change.
+    script: |
+      kubectl patch service shop -n "$KC_NS" -p '{"spec":{"selector":{"app":"shop","track":"blue"}}}'
+  checks:
+  - name: customers get blue again
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://shop || echo failed; done' | sort -u | tr '\n' ' ')
+      [ "$got" = "shop blue " ] || { echo "answers: $got"; exit 1; }
+  - name: green is left for the developers
+    resource: deployments
+    objName: green
+    assert:
+    - path: .spec.replicas
+      equals: 2
+hints:
+- 'Task 1: same shape as `blue`, with `track: green` and ConfigMap `green-conf`. The Service doesn''t change.'
+- Tasks 2 and 3 are one `kubectl patch service shop` each, on the selector's `track`.
+docs:
+- title: Service
+  url: https://kubernetes.io/docs/concepts/services-networking/service/
+  summary: How the selector decides which Pods get traffic
+  explain: services.spec.selector
+- title: Deployments
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+  summary: Rollouts, strategies and the status a Deployment reports
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: blue-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "shop blue\n"; }
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: green-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "shop green\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: blue
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: shop, track: blue}
+      template:
+        metadata:
+          labels: {app: shop, track: blue}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: blue-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop, track: blue}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - deployment/blue
+  - pod/client
+solution:
+  notes: |
+    Blue/green keeps two complete versions running and moves traffic with the Service's selector: the switch and the
+    way back are instant, and the old version is warm the whole time. The cost is running both at once.
