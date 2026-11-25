@@ -1,0 +1,71 @@
+id: pods-045
+title: A file on the node, no SSH
+category: workloads
+resource: pods
+resources: [nodes]
+type: imperative
+difficulty: 3
+tags: [cka]
+requires: [node-access]
+prereqs: [pods-021]
+description: |
+  The hardware team left an asset tag on one worker node, in the file `/etc/kubecracked/asset-tag`. Nobody has
+  SSH access to the nodes, and the cluster has no Pod that mounts that path.
+
+  Read it and write its content into `answer.txt` in the workspace. The node is the one in ConfigMap `node-info`
+  (key `node`) in `kc-pods-045`.
+hints:
+  - "`kubectl debug` can start a Pod on a node, not only next to a Pod: `kubectl debug node/<name> -it --image=busybox:1.37`."
+  - "That Pod shares the node's namespaces and mounts the node's root filesystem at `/host`."
+  - "Delete the debug Pod afterwards (`kubectl get pods` shows it as `node-debugger-...`)."
+docs:
+  - title: Debugging Kubernetes nodes with kubectl
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/kubectl-node-debug/
+    summary: kubectl debug node/, where the node's filesystem shows up, and cleaning up after
+  - title: kubectl debug
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_debug/
+    summary: Debug Pods, copies of Pods and nodes, and the profiles that set the debug container's privileges
+files:
+  answer.txt: ""
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    tag="KC-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n' | tr a-f A-F)"
+    kc_node "$node" "mkdir -p /etc/kubecracked && echo $tag > /etc/kubecracked/asset-tag"
+    kubectl create configmap node-info -n "$KC_NS" --from-literal=node="$node"
+solution:
+  notes: |
+    `kubectl debug node/<node>` creates a Pod pinned to that node, in its host network, PID and IPC namespaces,
+    with the node's root filesystem mounted at `/host`. It's the supported way to look at a node without SSH (use
+    `--profile=sysadmin` when you need root privileges). The Pod stays after you exit: delete it.
+  script: |
+    node=$(kubectl get configmap node-info -n "$KC_NS" -o jsonpath='{.data.node}')
+    kubectl debug node/"$node" -n "$KC_NS" --image=busybox:1.37 --attach=false -- sleep 120 > /dev/null
+    for _ in $(seq 1 30); do
+      pod=$(kubectl get pods -n "$KC_NS" -o name | grep node-debugger | head -1)
+      [ -n "$pod" ] && kubectl wait -n "$KC_NS" "$pod" --for=condition=Ready --timeout=5s > /dev/null 2>&1 && break
+      sleep 2
+    done
+    kubectl exec -n "$KC_NS" "$pod" -- cat /host/etc/kubecracked/asset-tag >> answer.txt
+    kubectl delete -n "$KC_NS" "$pod" --wait=false
+checks:
+  - name: answer.txt has the asset tag of the node
+    type: script
+    run: |
+      node=$(kubectl get configmap node-info -n "$KC_NS" -o jsonpath='{.data.node}')
+      want=$(kc_node "$node" "cat /etc/kubecracked/asset-tag" 2>/dev/null | tr -d '[:space:]')
+      [ -n "$want" ] || { echo "can't read the reference value on $node"; exit 1; }
+      got=$(grep -v '^[[:space:]]*#' answer.txt | tr -d '[:space:]')
+      [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+      [ "$got" = "$want" ] || { echo "that is not the asset tag on $node"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" "rm -rf /etc/kubecracked" || true
+    done
+  checks:
+    - name: no debug Pod is left in kc-pods-045
+      type: script
+      run: |
+        left=$(kubectl get pods -n kc-pods-045 -o name 2>/dev/null | grep -c node-debugger || true)
+        [ "$left" = 0 ] || { echo "$left node-debugger Pods are still there"; exit 1; }

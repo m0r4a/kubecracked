@@ -1,0 +1,88 @@
+id: pods-042
+title: A hook that takes the container down with it
+category: workloads
+resource: pods
+resources: [deployments]
+type: troubleshoot
+difficulty: 4
+tags: [ckad]
+prereqs: [pods-027]
+description: |
+  Deployment `portal` in `kc-pods-042` runs nginx. Right after a container starts, a lifecycle hook must write
+  the page `/usr/share/nginx/html/started.txt` with the text `started on ` followed by the Pod's name, so the
+  load balancer can tell which Pod answered. Since the hook was added, the Pods never stay up.
+
+  Fix the hook so `portal` has **1 available replica** that doesn't restart, and `http://<pod>/started.txt`
+  answers `started on <pod name>`. Keep image `nginx:1.27-alpine`, and keep doing it from a **lifecycle hook**
+  that runs right after the container starts.
+hints:
+  - "`kubectl describe pod` shows a `FailedPostStartHook` event. What does it say about the command?"
+  - "If a postStart hook fails, the kubelet kills the container, exactly like a failed liveness probe. Which tools does an alpine image have?"
+  - "The Pod's name is in the environment as `$HOSTNAME`. Run the hook through `sh -c` with only busybox commands."
+docs:
+  - title: Container lifecycle hooks
+    url: https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/
+    summary: PostStart and PreStop, when they run and what happens when they fail
+    explain: pods.spec.containers.lifecycle.postStart
+  - title: Attach handlers to container lifecycle events
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/attach-handler-lifecycle-event/
+    summary: A postStart exec hook that writes a file, step by step
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: portal
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: portal}
+      template:
+        metadata:
+          labels: {app: portal}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: portal
+              image: nginx:1.27-alpine
+              lifecycle:
+                postStart:
+                  exec:
+                    command: [bash, -c, 'echo "started on $HOSTNAME" > /usr/share/nginx/html/started.txt']
+  script: |
+    for _ in $(seq 1 45); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=portal -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' 2>/dev/null || true)
+      [ "${r:-0}" -ge 1 ] && break
+      sleep 2
+    done
+    [ "${r:-0}" -ge 1 ] || { echo "portal isn't restarting"; exit 1; }
+solution:
+  notes: |
+    A postStart hook runs right after the container is created, in parallel with its entrypoint. If it fails, the
+    kubelet kills the container (`FailedPostStartHook`) and the restart policy takes over, so a broken hook looks
+    like a crashing app. The alpine image has no `bash`: `sh -c` works. The hook isn't guaranteed to run before the
+    entrypoint, so it must not depend on the app being up.
+  script: |
+    kubectl patch deployment portal -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/lifecycle/postStart/exec/command/0","value":"sh"}]'
+    kubectl rollout status deployment/portal -n "$KC_NS" --timeout=120s
+checks:
+  - name: portal has 1 available replica that doesn't restart
+    type: script
+    timeout: 90s
+    run: |
+      a=$(kubectl get deployment portal -n "$KC_NS" -o jsonpath='{.status.availableReplicas} {.status.updatedReplicas} {.status.replicas}')
+      [ "$a" = "1 1 1" ] || { echo "portal (available, updated, total): $a"; exit 1; }
+      sleep 5
+      r=$(kubectl get pods -n "$KC_NS" -l app=portal -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp} {.status.containerStatuses[0].restartCount}{"\n"}{end}' | awk 'NF == 1 && $1 > 0' | grep -c . || true)
+      [ "$r" = 0 ] || { echo "the portal Pod keeps restarting"; exit 1; }
+  - name: started.txt names the Pod, written by a postStart hook
+    type: script
+    run: |
+      pod=$(kubectl get pods -n "$KC_NS" -l app=portal --field-selector status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+      [ -n "$pod" ] || { echo "no running portal Pod"; exit 1; }
+      hook=$(kubectl get pod "$pod" -n "$KC_NS" -o jsonpath='{.spec.containers[0].lifecycle.postStart}')
+      [ -n "$hook" ] || { echo "the page isn't written by a postStart hook"; exit 1; }
+      img=$(kubectl get pod "$pod" -n "$KC_NS" -o jsonpath='{.spec.containers[0].image}')
+      [ "$img" = nginx:1.27-alpine ] || { echo "portal runs $img"; exit 1; }
+      got=$(kubectl exec "$pod" -n "$KC_NS" -- wget -qO- -T 3 http://127.0.0.1/started.txt 2>/dev/null || true)
+      [ "$got" = "started on $pod" ] || { echo "/started.txt says \"$got\", expected \"started on $pod\""; exit 1; }

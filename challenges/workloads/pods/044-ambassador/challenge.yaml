@@ -1,0 +1,138 @@
+id: pods-044
+title: The app only knows localhost
+category: workloads
+resource: pods
+resources: [deployments, services, configmaps]
+type: build
+difficulty: 5
+tags: [ckad]
+prereqs: [pods-043]
+description: |
+  Deployment `counter` in `kc-pods-044` counts visits in Redis, and its code hardcodes **`127.0.0.1:6379`**. The
+  real Redis now lives in another namespace: Service `cache` in `kc-pods-044-data`, on port **6380**. Nobody can
+  change the app, and it keeps failing to connect.
+
+  Add an **ambassador** container called **`ambassador`** to `counter` that listens on `127.0.0.1:6379` inside
+  the Pod and forwards every connection to `cache.kc-pods-044-data.svc.cluster.local:6380`. Use `nginx:1.27-alpine`
+  with the config already in ConfigMap `ambassador-conf` (key `nginx.conf`, a TCP proxy).
+
+  Leave the app container (`app`) as it is. `counter` keeps 1 available replica, and the visit counter in the
+  real Redis keeps going up.
+hints:
+  - "Containers in a Pod share the network namespace: a process listening on 127.0.0.1 in one container is reachable on 127.0.0.1 from the others."
+  - "Mount `ambassador-conf` so its `nginx.conf` replaces `/etc/nginx/nginx.conf` in the ambassador (a `subPath` mount of that key does it)."
+docs:
+  - title: Pods, multi-container patterns
+    url: https://kubernetes.io/docs/concepts/workloads/pods/#how-pods-manage-multiple-containers
+    summary: Containers that share a Pod's network and storage, and why
+    explain: pods.spec.containers
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+    summary: The full name of a Service in another namespace
+setup:
+  script: |
+    kubectl create namespace kc-pods-044-data --dry-run=client -o yaml | kubectl apply -f -
+    kubectl label namespace kc-pods-044-data kubecracked.dev/challenge=pods-044 --overwrite
+    kubectl apply -n kc-pods-044-data -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cache
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          containers:
+            - name: redis
+              image: redis:7.4-alpine
+              args: ["--port", "6380"]
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: cache
+    spec:
+      selector: {app: cache}
+      ports: [{port: 6380}]
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: ambassador-conf
+    data:
+      nginx.conf: |
+        events {}
+        stream {
+          server {
+            listen 127.0.0.1:6379;
+            proxy_pass cache.kc-pods-044-data.svc.cluster.local:6380;
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: counter
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: counter}
+      template:
+        metadata:
+          labels: {app: counter}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: app
+              image: redis:7.4-alpine
+              command: [sh, -c, 'while true; do redis-cli -h 127.0.0.1 -p 6379 incr visits || echo "cannot reach redis"; sleep 2; done']
+    YAML
+    kubectl rollout status deployment/cache -n kc-pods-044-data --timeout=120s
+    kubectl rollout status deployment/counter -n "$KC_NS" --timeout=120s
+solution:
+  notes: |
+    An **ambassador** is a local proxy in the same Pod: the app keeps talking to `localhost`, and the ambassador
+    knows where the real service is (another namespace, another port, maybe with TLS or retries). Containers of a
+    Pod share one network namespace, so the ambassador's `127.0.0.1:6379` is the app's too. nginx's `stream` module
+    proxies plain TCP.
+  script: |
+    kubectl patch deployment counter -n "$KC_NS" --type strategic -p '{"spec":{"template":{"spec":{
+      "volumes":[{"name":"conf","configMap":{"name":"ambassador-conf"}}],
+      "containers":[{"name":"ambassador","image":"nginx:1.27-alpine",
+        "volumeMounts":[{"name":"conf","mountPath":"/etc/nginx/nginx.conf","subPath":"nginx.conf"}]}]}}}}'
+    kubectl rollout status deployment/counter -n "$KC_NS" --timeout=120s
+checks:
+  - name: counter has 1 available replica with an ambassador container
+    resource: deployments
+    objName: counter
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+      - path: .status.updatedReplicas
+        equals: 1
+      - path: '.spec.template.spec.containers[*].name'
+        contains: ambassador
+  - name: the visits reach the real Redis
+    type: script
+    timeout: 30s
+    run: |
+      a=$(kubectl exec -n kc-pods-044-data deploy/cache -- redis-cli -p 6380 get visits 2>/dev/null || true)
+      sleep 5
+      b=$(kubectl exec -n kc-pods-044-data deploy/cache -- redis-cli -p 6380 get visits 2>/dev/null || true)
+      [ -n "$b" ] && [ "${b:-0}" -gt "${a:-0}" ] 2>/dev/null || { echo "the visit counter in cache doesn't go up (${a:-none}, then ${b:-none})"; exit 1; }
+  - name: the app still talks to 127.0.0.1:6379, unchanged
+    type: script
+    run: |
+      c=$(kubectl get deployment counter -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[?(@.name=="app")].command[2]}')
+      case "$c" in
+        *"-h 127.0.0.1 -p 6379"*) ;;
+        *) echo "the app container was changed"; exit 1 ;;
+      esac
+cleanup:
+  namespaces: [kc-pods-044-data]

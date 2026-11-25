@@ -1,0 +1,116 @@
+id: pods-048
+title: No space left for uploads
+category: workloads
+resource: pods
+resources: [deployments, endpointslices]
+type: incident
+difficulty: 5
+tags: [ckad, cka]
+prereqs: [pods-026]
+description: |
+  Deployment `uploader` in `kc-pods-048` (2 replicas) stages uploads in a memory-backed scratch volume at
+  `/scratch`, capped at 32Mi. A bug in last night's release left half-written `*.part` files behind, the volume
+  filled up, and now both Pods are unready: Service `uploader` has no endpoints, and nobody can upload.
+
+  **Restore service now**: Service `uploader` must have its 2 Pods back. The Pods hold user sessions in memory,
+  so **don't restart or recreate them** (kc compares their UIDs), and don't change the Deployment (a fixed release
+  comes tomorrow). The `*.done` files are finished uploads still waiting to be processed: **keep them**.
+hints:
+  - "`kubectl describe pod`: why is the readiness probe failing? Then `kubectl exec` into a Pod and run `df -h /scratch` and `ls -la /scratch`."
+  - "Raising the size limit means a new Pod template, so new Pods: lost sessions. Free space inside the running Pods instead."
+  - "Each Pod has its own scratch volume: clean both. `kubectl exec <pod> -- sh -c 'rm -f /scratch/*.part'`."
+docs:
+  - title: Volumes, emptyDir
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
+    summary: Scratch volumes per Pod, in memory or on disk, and their size limit
+    explain: pods.spec.volumes.emptyDir.sizeLimit
+  - title: Get a shell to a running container
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/get-shell-running-container/
+    summary: kubectl exec to inspect and fix things inside a running container
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: uploader
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: uploader}
+      template:
+        metadata:
+          labels: {app: uploader}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: uploader
+              image: busybox:1.37
+              command: [sh, -c, 'echo ready; sleep 86400']
+              readinessProbe:
+                exec:
+                  # Ready only while 4 MiB of staging space are free.
+                  command: [sh, -c, 'dd if=/dev/zero of=/scratch/.probe bs=1M count=4 2>/dev/null; rc=$?; rm -f /scratch/.probe; exit $rc']
+                periodSeconds: 3
+              volumeMounts:
+                - {name: scratch, mountPath: /scratch}
+          volumes:
+            - name: scratch
+              emptyDir:
+                medium: Memory
+                sizeLimit: 32Mi
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: uploader
+    spec:
+      selector: {app: uploader}
+      ports: [{port: 80}]
+  waitFor: [deployment/uploader]
+  script: |
+    kubectl get pods -n "$KC_NS" -l app=uploader -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort > "$KC_WORKSPACE/.pods"
+    for p in $(kubectl get pods -n "$KC_NS" -l app=uploader -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl exec -n "$KC_NS" "$p" -- sh -c '
+        for i in 1 2 3; do echo "invoice $i" > /scratch/upload-$i.done; done
+        i=0
+        while dd if=/dev/zero of=/scratch/upload-$i.part bs=1M count=4 2>/dev/null; do i=$((i + 1)); done
+        true'
+    done
+    for _ in $(seq 1 30); do
+      ready=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=uploader -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c true || true)
+      [ "$ready" = 0 ] && break
+      sleep 2
+    done
+    [ "$ready" = 0 ] || { echo "uploader still has $ready ready endpoints"; exit 1; }
+solution:
+  notes: |
+    A memory-backed `emptyDir` with `sizeLimit` is a tmpfs of that size, private to each Pod: once it's full,
+    writes fail and the readiness probe (which needs free staging space) takes the Pods out of the Service. The
+    least risky way back is to free the space inside the running Pods, deleting only the leftovers. Raising
+    `sizeLimit` changes the template, which replaces the Pods and loses their sessions: that's the fix for the
+    next release, together with the bug that leaves `.part` files behind.
+  script: |
+    for p in $(kubectl get pods -n "$KC_NS" -l app=uploader -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl exec -n "$KC_NS" "$p" -- sh -c 'rm -f /scratch/*.part'
+    done
+checks:
+  - name: Service uploader has its 2 Pods back
+    type: script
+    timeout: 60s
+    run: |
+      ready=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=uploader -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c true || true)
+      [ "$ready" = 2 ] || { echo "Service uploader has $ready ready endpoints"; exit 1; }
+  - name: the finished uploads are still there
+    type: script
+    run: |
+      for p in $(kubectl get pods -n "$KC_NS" -l app=uploader -o jsonpath='{.items[*].metadata.name}'); do
+        n=$(kubectl exec -n "$KC_NS" "$p" -- sh -c 'ls /scratch/*.done 2>/dev/null | wc -l')
+        [ "$n" = 3 ] || { echo "Pod $p has $n finished uploads left, it had 3"; exit 1; }
+      done
+  - name: the Pods and the Deployment weren't touched
+    type: script
+    run: |
+      now=$(kubectl get pods -n "$KC_NS" -l app=uploader -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.pods")" ] || { echo "uploader Pods were restarted or recreated: their sessions are gone"; exit 1; }
+      g=$(kubectl get deployment uploader -n "$KC_NS" -o jsonpath='{.metadata.generation}')
+      [ "$g" = 1 ] || { echo "Deployment uploader was changed"; exit 1; }

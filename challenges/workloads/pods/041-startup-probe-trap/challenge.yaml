@@ -1,0 +1,103 @@
+id: pods-041
+title: Killed by the probe meant to protect it
+category: workloads
+resource: pods
+resources: [deployments]
+type: troubleshoot
+difficulty: 4
+tags: [ckad, cka]
+prereqs: [pods-014]
+description: |
+  Deployment `search` in `kc-pods-041` loads its index for about **15 seconds** before it serves HTTP on port 80.
+  Someone added a startup probe so the liveness probe wouldn't kill it during that time. Since then the Pods
+  restart forever and never become Ready.
+
+  Fix the probes so `search` gets **2 available replicas** that stop restarting. Keep the liveness probe exactly
+  as it is (it's tuned for the running app), keep a startup probe, and don't change the command. Once started,
+  a hung `search` must still be restarted within about 15 seconds, so don't stretch the liveness probe.
+hints:
+  - "`kubectl describe pod`: which probe fails, and after how long is the container killed?"
+  - "A startup probe gives the app `failureThreshold × periodSeconds` to start. How much does this one give?"
+  - "Raise the startup probe's `failureThreshold` (or `periodSeconds`) so it allows well over 15 seconds, for example `failureThreshold: 30` with `periodSeconds: 2`."
+docs:
+  - title: Liveness, readiness and startup probes
+    url: https://kubernetes.io/docs/concepts/workloads/pods/probes/
+    summary: The startup probe holds back the other probes until it succeeds
+    explain: pods.spec.containers.startupProbe
+  - title: Configure startup probes
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/#define-startup-probes
+    summary: Sizing failureThreshold and periodSeconds for slow starting containers
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: search
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: search}
+      template:
+        metadata:
+          labels: {app: search}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: search
+              image: nginx:1.27-alpine
+              command: [sh, -c, 'echo loading index; sleep 15; exec nginx -g "daemon off;"']
+              ports:
+                - containerPort: 80
+              startupProbe:
+                httpGet: {path: /, port: 80}
+                periodSeconds: 2
+                failureThreshold: 3
+              livenessProbe:
+                httpGet: {path: /, port: 80}
+                periodSeconds: 5
+                failureThreshold: 3
+  script: |
+    for _ in $(seq 1 45); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=search -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')
+      [ -n "$r" ] && [ "${r%% *}" -ge 1 ] && break
+      sleep 2
+    done
+    [ -n "$r" ] && [ "${r%% *}" -ge 1 ] || { echo "search isn't restarting"; exit 1; }
+solution:
+  notes: |
+    While a startup probe is defined, the kubelet doesn't run the liveness or readiness probes, and if the startup
+    probe fails `failureThreshold` times in a row it kills the container, exactly like a failing liveness probe.
+    `failureThreshold: 3` with `periodSeconds: 2` gave the app 6 seconds to start, and it needs 15: the probe added
+    to protect the start was the one killing it. Size it generously (it ends as soon as the app answers), and
+    leave the liveness probe tight for the running app.
+  script: |
+    kubectl patch deployment search -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/startupProbe/failureThreshold","value":30}]'
+    kubectl rollout status deployment/search -n "$KC_NS" --timeout=180s
+checks:
+  - name: search has 2 available, up to date replicas
+    resource: deployments
+    objName: search
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.updatedReplicas
+        equals: 2
+      - path: .status.replicas
+        equals: 2
+  - name: the probes give the app time to start, and only at the start
+    type: script
+    run: |
+      p=$(kubectl get deployment search -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].startupProbe.failureThreshold} {.spec.template.spec.containers[0].startupProbe.periodSeconds}')
+      set -- $p
+      [ -n "${1:-}" ] || { echo "search has no startup probe"; exit 1; }
+      [ $(( $1 * ${2:-10} )) -ge 20 ] || { echo "the startup probe gives the app $(( $1 * ${2:-10} ))s, it needs about 15"; exit 1; }
+      l=$(kubectl get deployment search -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.periodSeconds} {.spec.template.spec.containers[0].livenessProbe.failureThreshold} {.spec.template.spec.containers[0].livenessProbe.httpGet.path}')
+      [ "$l" = "5 3 /" ] || { echo "the liveness probe was changed (period, threshold, path: $l)"; exit 1; }
+      c=$(kubectl get deployment search -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].command[2]}')
+      case "$c" in *"sleep 15"*) ;; *) echo "the command was changed"; exit 1 ;; esac
+  - name: the new Pods don't restart
+    type: script
+    run: |
+      r=$(kubectl get pods -n "$KC_NS" -l app=search -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp} {.status.containerStatuses[0].restartCount}{"\n"}{end}' | awk 'NF == 1 && $1 > 0' | grep -c . || true)
+      [ "$r" = 0 ] || { echo "$r search Pods have restarted"; exit 1; }

@@ -1,0 +1,118 @@
+id: deploy-033
+title: Production is the base, minus the debugging
+category: workloads
+resource: deployments
+type: build
+difficulty: 5
+tags: [ckad]
+prereqs: [deploy-015]
+description: |
+  `app/base/` in your workspace holds Deployment `api`, written for development: debug environment variables, no
+  resource settings, an older image. Production must reuse it without copying it, and the base must stay as it
+  is for the developers.
+
+  Create a kustomize overlay in **`app/overlays/prod/`** and apply it to `kc-deploy-033`. In production, `api`:
+
+  - has **no** `DEBUG` environment variable at all (not just an empty one)
+  - has `LOG_LEVEL=warn`, and keeps `REGION=eu-west`
+  - requests `100m` CPU and `64Mi` memory, with a `128Mi` memory limit
+  - runs image `nginx:1.27-alpine`
+  - keeps 2 replicas, all available
+
+  Don't edit anything under `app/base/` (kc compares its files).
+hints:
+  - "An overlay's `kustomization.yaml` lists the base under `resources:` and changes it with `patches:` and `images:`."
+  - "A strategic merge patch is a partial Deployment that kustomize merges in: good for adding `resources` and changing an env value (env vars merge by name)."
+  - "Removing an item from a list is easier with a JSON 6902 patch: `- op: remove` with `path: /spec/template/spec/containers/0/env/0` (check the index of `DEBUG` in the base). Patches run in the order listed, and a merge patch can reorder `env`: render with `kubectl kustomize` to see what each one did."
+docs:
+  - title: Declarative management with kustomize
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
+    summary: Bases and overlays, patches (strategic merge and JSON 6902) and the images transformer
+  - title: kubectl kustomize
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_kustomize/
+    summary: Render an overlay without applying it, to check the result first
+setup:
+  script: |
+    find app/base -type f | sort | xargs md5sum > "$KC_WORKSPACE/.base"
+solution:
+  notes: |
+    An overlay points at the base and transforms it. A **strategic merge patch** merges a partial object in, and
+    container env vars merge by `name`, so it can set `LOG_LEVEL` and add `resources`. It can't easily delete a
+    list item: a **JSON 6902** patch (`op: remove`) can, by index. Patches run in the order they're listed, and a
+    merge patch may reorder the list, so the index patch goes first (or render and check the index it sees). `images:` swaps the tag without a patch. Render
+    with `kubectl kustomize app/overlays/prod` before applying with `kubectl apply -k`.
+  script: |
+    mkdir -p app/overlays/prod
+    cat > app/overlays/prod/kustomization.yaml <<'YAML'
+    resources:
+      - ../../base
+    images:
+      - name: nginx
+        newTag: 1.27-alpine
+    patches:
+      # Patches run in order: remove DEBUG by index before the merge patch reorders env.
+      - target:
+          kind: Deployment
+          name: api
+        patch: |
+          - op: remove
+            path: /spec/template/spec/containers/0/env/0
+      - path: resources.yaml
+    YAML
+    cat > app/overlays/prod/resources.yaml <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      template:
+        spec:
+          containers:
+            - name: api
+              env:
+                - name: LOG_LEVEL
+                  value: warn
+              resources:
+                requests: {cpu: 100m, memory: 64Mi}
+                limits: {memory: 128Mi}
+    YAML
+    kubectl apply -n "$KC_NS" -k app/overlays/prod
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+checks:
+  - name: api has 2 available replicas running nginx:1.27-alpine
+    resource: deployments
+    objName: api
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .spec.replicas
+        equals: 2
+      - path: '.spec.template.spec.containers[0].image'
+        equals: nginx:1.27-alpine
+  - name: production settings, without DEBUG
+    resource: deployments
+    objName: api
+    assert:
+      - path: '.spec.template.spec.containers[0].env[*].name'
+        notContains: DEBUG
+        message: api still has a DEBUG variable
+      - path: '.spec.template.spec.containers[0].env[?(@.name=="LOG_LEVEL")].value'
+        equals: warn
+      - path: '.spec.template.spec.containers[0].env[?(@.name=="REGION")].value'
+        equals: eu-west
+      - path: '.spec.template.spec.containers[0].resources.requests.cpu'
+        equals: 100m
+      - path: '.spec.template.spec.containers[0].resources.requests.memory'
+        equals: 64Mi
+      - path: '.spec.template.spec.containers[0].resources.limits.memory'
+        equals: 128Mi
+  - name: the prod overlay builds the same thing, from an untouched base
+    type: script
+    run: |
+      [ -f app/overlays/prod/kustomization.yaml ] || { echo "app/overlays/prod/kustomization.yaml doesn't exist"; exit 1; }
+      sum=$(find app/base -type f | sort | xargs md5sum)
+      [ "$sum" = "$(cat "$KC_WORKSPACE/.base")" ] || { echo "app/base was changed: the developers need it as it was"; exit 1; }
+      out=$(kubectl kustomize app/overlays/prod 2>&1) || { echo "kubectl kustomize app/overlays/prod fails: $(echo "$out" | tail -1)"; exit 1; }
+      echo "$out" | grep -q "name: DEBUG" && { echo "the overlay still renders a DEBUG variable"; exit 1; }
+      echo "$out" | grep -q "image: nginx:1.27-alpine" || { echo "the overlay doesn't render image nginx:1.27-alpine"; exit 1; }

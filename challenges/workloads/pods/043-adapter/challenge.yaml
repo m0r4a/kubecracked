@@ -1,0 +1,150 @@
+id: pods-043
+title: Logs in a format nobody reads
+category: workloads
+resource: pods
+resources: [deployments]
+type: build
+difficulty: 4
+tags: [ckad]
+prereqs: [pods-008]
+description: |
+  Deployment `shop` in `kc-pods-043` runs a legacy app that writes its access log to `/var/log/shop/access.log`
+  in its own format, one request per line:
+
+  ```
+  GET|/cart|200
+  ```
+
+  The log collector only understands JSON on a container's stdout, and nobody can change the app. Add an
+  **adapter** container called **`adapter`** (`busybox:1.37`) to `shop` that turns every line of that file into
+  one JSON line on its stdout, with the keys in this order and the status as a number:
+
+  ```
+  {"method":"GET","path":"/cart","status":200}
+  ```
+
+  Leave the app container (`app`) as it is. `shop` keeps 1 available replica.
+hints:
+  - "The app and the adapter need to see the same file: a shared `emptyDir` volume mounted in both containers at `/var/log/shop`."
+  - "`tail -F` follows a file that may not exist yet; busybox `awk -F'|'` splits each line on `|`."
+  - "Pipe `tail -F` into `awk -F'|'` and build each line with `printf`. Call `fflush()` after each line, or awk keeps the output in a buffer and the logs stay empty."
+docs:
+  - title: Pods, multi-container patterns
+    url: https://kubernetes.io/docs/concepts/workloads/pods/#how-pods-manage-multiple-containers
+    summary: Why several containers share a Pod, and the sidecar, adapter and ambassador patterns
+    explain: pods.spec.containers
+  - title: Communicate between containers in the same Pod using a shared volume
+    url: https://kubernetes.io/docs/tasks/access-application-cluster/communicate-containers-same-pod-shared-volume/
+    summary: Two containers exchanging files through an emptyDir volume
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: app
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - |
+                  mkdir -p /var/log/shop
+                  while true; do
+                    echo "GET|/cart|200" >> /var/log/shop/access.log
+                    echo "POST|/pay|502" >> /var/log/shop/access.log
+                    echo "GET|/|200" >> /var/log/shop/access.log
+                    sleep 2
+                  done
+  waitFor: [deployment/shop]
+solution:
+  notes: |
+    An **adapter** container translates what the main container produces into what the rest of the platform
+    expects, without touching the app: here a log format into JSON on stdout, where `kubectl logs` and the
+    collector read it. The two containers share the file through an `emptyDir`. Its siblings are the **sidecar**
+    (adds a feature, like shipping logs) and the **ambassador** (a local proxy to the outside world).
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          terminationGracePeriodSeconds: 1
+          volumes:
+            - name: logs
+              emptyDir: {}
+          containers:
+            - name: app
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - |
+                  mkdir -p /var/log/shop
+                  while true; do
+                    echo "GET|/cart|200" >> /var/log/shop/access.log
+                    echo "POST|/pay|502" >> /var/log/shop/access.log
+                    echo "GET|/|200" >> /var/log/shop/access.log
+                    sleep 2
+                  done
+              volumeMounts:
+                - {name: logs, mountPath: /var/log/shop}
+            - name: adapter
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - |
+                  tail -F /var/log/shop/access.log | awk -F'|' '{
+                    printf "{\"method\":\"%s\",\"path\":\"%s\",\"status\":%s}\n", $1, $2, $3
+                    fflush()
+                  }'
+              volumeMounts:
+                - {name: logs, mountPath: /var/log/shop}
+    YAML
+    kubectl rollout status deployment/shop -n "$KC_NS" --timeout=120s
+checks:
+  - name: shop has 1 available replica with the containers app and adapter
+    resource: deployments
+    objName: shop
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+      - path: .status.updatedReplicas
+        equals: 1
+      - path: '.spec.template.spec.containers[*].name'
+        contains: adapter
+  - name: the adapter prints each request as JSON
+    type: script
+    timeout: 30s
+    run: |
+      logs=$(kubectl logs deployment/shop -n "$KC_NS" -c adapter --tail=20 2>&1) || { echo "can't read the adapter's logs: $(echo "$logs" | tail -1)"; exit 1; }
+      for want in '{"method":"GET","path":"/cart","status":200}' '{"method":"POST","path":"/pay","status":502}' '{"method":"GET","path":"/","status":200}'; do
+        echo "$logs" | tr -d ' ' | grep -qxF "$want" || { echo "the adapter's stdout has no line $want (last line: $(echo "$logs" | tail -1))"; exit 1; }
+      done
+  - name: the app container is unchanged
+    type: script
+    run: |
+      c=$(kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[?(@.name=="app")].image} {.spec.template.spec.containers[?(@.name=="app")].command[2]}')
+      case "$c" in
+        "busybox:1.37 "*'GET|/cart|200'*) ;;
+        *) echo "the app container was changed"; exit 1 ;;
+      esac

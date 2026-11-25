@@ -1,0 +1,81 @@
+id: pods-046
+title: An admin page only localhost can see
+category: workloads
+resource: pods
+type: imperative
+difficulty: 3
+tags: [ckad, cka]
+prereqs: [pods-002]
+description: |
+  Pod `cache` in `kc-pods-046` has an admin page on port **8081** that only listens on the Pod's **localhost**:
+  no Service exposes it, and the Pod's IP doesn't answer on that port. The page shows a recovery token.
+
+  Get the token from the admin page (`http://127.0.0.1:8081/token`) and write it into `answer.txt` in the
+  workspace. Don't change the Pod.
+hints:
+  - "`kubectl port-forward` tunnels a local port to a port of the Pod through the API server, and it connects to the Pod's own localhost."
+  - "`kubectl port-forward pod/cache 8081:8081` in one terminal (or with `&`), then `curl http://127.0.0.1:8081/token` from your machine."
+docs:
+  - title: Use port forwarding to access applications in a cluster
+    url: https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/
+    summary: Forward a local port to a Pod, a Deployment or a Service
+  - title: kubectl port-forward
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/
+    summary: Its flags, including several ports and the local address to listen on
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: cache
+    spec:
+      containers:
+        - name: cache
+          image: nginx:1.27-alpine
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /srv/admin
+              echo "RT-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /srv/admin/token
+              cat > /etc/nginx/conf.d/admin.conf <<'CONF'
+              server {
+                listen 127.0.0.1:8081;
+                root /srv/admin;
+              }
+              CONF
+              exec nginx -g 'daemon off;'
+  waitFor: [pod/cache]
+  script: |
+    kubectl get pod cache -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.uid"
+solution:
+  notes: |
+    `kubectl port-forward` opens a stream through the API server and the kubelet into the Pod's network namespace,
+    and connects to `localhost` there, so it reaches ports that the Pod's IP doesn't expose. It's how you reach an
+    admin endpoint, a database or a debug port without creating a Service. `kubectl exec` with `wget` would work
+    too, as long as the image has a client.
+  script: |
+    kubectl port-forward -n "$KC_NS" pod/cache 18081:8081 > /dev/null 2>&1 &
+    pf=$!
+    for _ in $(seq 1 20); do
+      token=$(curl -s http://127.0.0.1:18081/token 2>/dev/null || true)
+      [ -n "$token" ] && break
+      sleep 1
+    done
+    kill $pf
+    echo "$token" >> answer.txt
+checks:
+  - name: answer.txt has the recovery token
+    type: script
+    run: |
+      want=$(kubectl exec cache -n "$KC_NS" -- cat /srv/admin/token 2>/dev/null) || { echo "can't read the reference value: is cache running?"; exit 1; }
+      got=$(grep -v '^[[:space:]]*#' answer.txt | tr -d '[:space:]')
+      [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+      [ "$got" = "$want" ] || { echo "that is not the recovery token"; exit 1; }
+  - name: cache is the same Pod
+    type: script
+    run: |
+      uid=$(kubectl get pod cache -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Pod cache is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.uid")" ] || { echo "Pod cache was recreated: the token changed"; exit 1; }
