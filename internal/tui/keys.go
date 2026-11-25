@@ -251,11 +251,7 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // nextCategory moves the cursor to the first challenge of the next (dir > 0)
 // or previous (dir < 0) category.
 func (m *model) nextCategory(dir int) {
-	// Find the header of the cursor's category.
-	cur := m.cursor
-	for cur > 0 && m.rows[cur].header == "" {
-		cur--
-	}
+	cur := m.headerOf(m.cursor)
 	// Find the next header in the given direction.
 	target := -1
 	for i := cur + dir; i >= 0 && i < len(m.rows); i += dir {

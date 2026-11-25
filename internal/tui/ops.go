@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
+	"github.com/m0r4a/kubecracked/internal/runner"
 	"github.com/m0r4a/kubecracked/internal/verify"
 )
 
@@ -18,6 +19,11 @@ import (
 func (m *model) runOp(label, id string, op func() tea.Msg) tea.Cmd {
 	m.busy, m.busyID = label, id
 	return tea.Batch(m.spin.Tick, op)
+}
+
+// logTo returns a runner.Log that appends each line to logs.
+func logTo(logs *[]string) runner.Log {
+	return func(f string, a ...any) { *logs = append(*logs, fmt.Sprintf(f, a...)) }
 }
 
 // start sets up ch. If prev is not nil, it resets prev first. prev is the
@@ -31,7 +37,7 @@ func (m *model) start(ch, prev *challenge.Challenge) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		var logs []string
-		log := func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+		log := logTo(&logs)
 		if prev != nil {
 			log("resetting %s", prev.ID)
 			if err := m.r.Reset(ctx, prev, false, log); err != nil {
@@ -50,11 +56,12 @@ func (m *model) startOver(ch *challenge.Challenge) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		var logs []string
-		log := func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+		log := logTo(&logs)
 		if err := m.r.Reset(ctx, ch, false, log); err != nil {
 			return opMsg{op: "start over", id: ch.ID, err: err, logs: logs}
 		}
-		return opMsg{op: "start over", id: ch.ID, err: m.r.Start(ctx, ch, log), logs: logs}
+		err := m.r.Start(ctx, ch, log)
+		return opMsg{op: "start over", id: ch.ID, err: err, logs: logs}
 	})
 }
 
@@ -63,7 +70,7 @@ func (m *model) reset(ch *challenge.Challenge) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		var logs []string
-		err := m.r.Reset(ctx, ch, false, func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) })
+		err := m.r.Reset(ctx, ch, false, logTo(&logs))
 		return opMsg{op: "reset", id: ch.ID, err: err, logs: logs}
 	})
 }

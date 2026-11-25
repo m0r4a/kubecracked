@@ -61,10 +61,7 @@ func (m *model) openNodes() tea.Cmd {
 // loadNodes lists the nodes from the API server. When it doesn't answer (a
 // challenge may have broken it), kind nodes are still found through Docker.
 func (m *model) loadNodes() tea.Cmd {
-	kindCluster := strings.TrimPrefix(m.env.Context, "kind-")
-	if !strings.HasPrefix(m.env.Context, "kind-") {
-		kindCluster = ""
-	}
+	kindCluster, isKind := strings.CutPrefix(m.env.Context, "kind-")
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -76,7 +73,7 @@ func (m *model) loadNodes() tea.Cmd {
 			}
 			return nodesMsg{nodes: nodes}
 		}
-		if kindCluster == "" {
+		if !isKind {
 			return nodesMsg{note: "the API server doesn't answer: " + oneLine(err.Error())}
 		}
 		return nodesMsg{nodes: dockerKindNodes(ctx, kindCluster), note: "the API server doesn't answer, so these come from Docker"}
