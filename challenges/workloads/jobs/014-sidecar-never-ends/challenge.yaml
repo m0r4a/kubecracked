@@ -113,7 +113,7 @@ checks:
       [ -n "$pod" ] || { echo "no succeeded Pod of Job export"; exit 1; }
       kind=$(kubectl get pod "$pod" -n "$KC_NS" -o jsonpath='{.spec.initContainers[?(@.name=="log-shipper")].restartPolicy}')
       [ "$kind" = Always ] || { echo "log-shipper doesn't run next to the export for its whole run"; exit 1; }
-      kubectl logs "$pod" -n "$KC_NS" -c log-shipper 2>/dev/null | grep -q "exported 1000 rows" || { echo "log-shipper didn't print the export's lines"; exit 1; }
+      kubectl logs "$pod" -n "$KC_NS" -c log-shipper 2>/dev/null | grep "exported 1000 rows" > /dev/null || { echo "log-shipper didn't print the export's lines"; exit 1; }
   - name: the containers keep their images and commands
     type: script
     run: |

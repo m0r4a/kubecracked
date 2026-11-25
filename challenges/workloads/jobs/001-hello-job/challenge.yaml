@@ -39,4 +39,4 @@ checks:
   - name: Its logs say hello
     type: script
     run: |
-      kubectl logs job/hello -n "$KC_NS" | grep -q "hello from a job" || { echo "logs don't contain the greeting"; exit 1; }
+      kubectl logs job/hello -n "$KC_NS" | grep "hello from a job" > /dev/null || { echo "logs don't contain the greeting"; exit 1; }

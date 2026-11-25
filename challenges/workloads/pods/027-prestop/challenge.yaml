@@ -100,7 +100,7 @@ checks:
       pod=$(kubectl get pods -n "$KC_NS" -l app=api --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
       kubectl delete pod "$pod" -n "$KC_NS" --wait=false > /dev/null
       for _ in $(seq 1 10); do
-        kubectl logs registry -n "$KC_NS" | grep -q "GET /bye?pod=$pod " && exit 0
+        kubectl logs registry -n "$KC_NS" | grep "GET /bye?pod=$pod " > /dev/null && exit 0
         sleep 2
       done
       echo "$pod was deleted without calling http://registry/bye?pod=$pod"; exit 1

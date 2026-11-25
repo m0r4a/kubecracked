@@ -109,4 +109,4 @@ checks:
         echo "a Job started from nightly-report didn't complete within 22 seconds${why:+ (its Pod: $why)}"
         exit 1
       fi
-      kubectl logs job/"$job" -n "$KC_NS" | grep -q "report sent to ops@kubecracked.dev" || { echo "the run didn't log the report for the recipient in report-settings"; exit 1; }
+      kubectl logs job/"$job" -n "$KC_NS" | grep "report sent to ops@kubecracked.dev" > /dev/null || { echo "the run didn't log the report for the recipient in report-settings"; exit 1; }

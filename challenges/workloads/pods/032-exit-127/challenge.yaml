@@ -58,4 +58,4 @@ checks:
   type: script
   timeout: 30s
   run: |
-    kubectl logs worker -n "$KC_NS" 2>/dev/null | grep -qx 'worker started' || { echo "worker didn't print worker started"; exit 1; }
+    kubectl logs worker -n "$KC_NS" 2>/dev/null | grep -x 'worker started' > /dev/null || { echo "worker didn't print worker started"; exit 1; }

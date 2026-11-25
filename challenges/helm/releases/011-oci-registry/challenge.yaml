@@ -102,7 +102,7 @@ checks:
     type: script
     run: |
       # Only a pull downloads the chart's blobs (GET); a push just checks them (HEAD) and uploads them.
-      kubectl logs deployment/registry -n "$KC_NS" 2>/dev/null | grep -q '"GET /v2/charts/kc-web/blobs/' \
+      kubectl logs deployment/registry -n "$KC_NS" 2>/dev/null | grep '"GET /v2/charts/kc-web/blobs/' > /dev/null \
         || { echo "nobody pulled charts/kc-web from the registry: install it with oci://"; exit 1; }
 cleanup:
   helm:

@@ -61,4 +61,4 @@ checks:
     type: script
     timeout: 15s
     run: |
-      kubectl logs printer -n "$KC_NS" | grep -q "hello-kubecracked from printer" || { echo "logs: $(kubectl logs printer -n "$KC_NS" | head -1)"; exit 1; }
+      kubectl logs printer -n "$KC_NS" | grep "hello-kubecracked from printer" > /dev/null || { echo "logs: $(kubectl logs printer -n "$KC_NS" | head -1)"; exit 1; }

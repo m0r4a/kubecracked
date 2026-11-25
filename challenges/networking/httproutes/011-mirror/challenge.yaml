@@ -178,7 +178,7 @@ checks:
       out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve api.kubecracked.local:80:$ip "http://api.kubecracked.local/$token" || true)
       case "$out" in main-*) ;; *) echo "/$token was answered by: ${out:-nothing}"; exit 1;; esac
       for _ in 1 2 3 4 5; do
-        kubectl logs deployment/shadow -n "$KC_NS" 2>/dev/null | grep -q "/$token" && exit 0
+        kubectl logs deployment/shadow -n "$KC_NS" 2>/dev/null | grep "/$token" > /dev/null && exit 0
         sleep 1
       done
       echo "shadow never saw a copy of /$token"; exit 1
