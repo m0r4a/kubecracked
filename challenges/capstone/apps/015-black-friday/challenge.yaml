@@ -1,0 +1,275 @@
+id: capstone-015
+title: Black Friday
+category: capstone
+resource: apps
+resources: [deployments, services, resourcequotas, horizontalpodautoscalers, poddisruptionbudgets]
+type: incident
+difficulty: 10
+tags: [cka, ckad]
+prereqs: [deploy-019, svc-021, quota-001, pdb-001, hpa-001]
+description: |
+  It's Black Friday, 9:00. The release pipeline shipped `web` v2 to `kc-capstone-015` at 8:58, and the shop has been
+  down since. Marketing's big campaign starts at 10:00.
+
+  The shop is Deployment `web` behind Service `web`; Pod `client` stands in for the customers (it expects the page
+  `shop v1`). Deployment `reindex` is a background job: it isn't customer facing. The namespace has a
+  ResourceQuota `compute` that you can't change.
+
+  Work through the tasks in order, like you would in a real incident: restore service, survive the peak, then
+  make sure it can't happen again.
+tasks:
+  - title: Restore the shop
+    description: |
+      Get the shop answering again with the least risky actions: `client` must get `shop v1` from `http://web`
+      on every request, from **3** available replicas. Don't delete or recreate Deployment `web` or Service `web`.
+
+      There may be more than one thing the pipeline broke.
+    solution:
+      notes: |
+        The pipeline did two things: it rolled `web` to a v2 that crashes on start (with `strategy: Recreate`, so
+        every v1 Pod was killed first), and it switched Service `web`'s selector to `version: v2`. `kubectl rollout
+        undo` brings v1 back, but the Service still selects v2 Pods, which no longer exist. Pointing the selector
+        back at `version: v1` (or just `app: web`) restores traffic.
+      script: |
+        kubectl rollout undo deployment/web -n "$KC_NS"
+        kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+        kubectl patch service web -n "$KC_NS" --type merge -p '{"spec":{"selector":{"app":"web","version":"v1"}}}'
+    checks:
+      - name: every request from client gets shop v1
+        type: script
+        timeout: 90s
+        run: |
+          got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do wget -qO- -T 2 http://web || echo failed; done' | sort -u | tr '\n' ' ')
+          [ "$got" = "shop v1 " ] || { echo "requests were answered with: $got"; exit 1; }
+      - name: web has 3 available replicas
+        resource: deployments
+        objName: web
+        timeout: 90s
+        assert:
+          - path: .status.availableReplicas
+            equals: 3
+      - name: web and its Service are the original objects
+        type: script
+        run: |
+          now=$(kubectl get deployment/web service/web -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' 2>/dev/null | sort)
+          [ "$now" = "$(cat "$KC_WORKSPACE/.web-uids")" ] || { echo "Deployment web or Service web was deleted and recreated"; exit 1; }
+  - title: Survive the campaign
+    description: |
+      10:00, the campaign is live. The capacity team created HorizontalPodAutoscaler `web` that keeps **at least 6**
+      replicas, but `web` doesn't get there.
+
+      Get `web` to **6 available replicas** before the traffic peak. The quota `compute` stays as it is, and so
+      do `web`'s resource requests (they were sized by load tests). Customer traffic comes first.
+    setup:
+      manifests: |
+        apiVersion: autoscaling/v2
+        kind: HorizontalPodAutoscaler
+        metadata:
+          name: web
+        spec:
+          scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: web}
+          minReplicas: 6
+          maxReplicas: 10
+          metrics:
+            - type: Resource
+              resource:
+                name: cpu
+                target: {type: Utilization, averageUtilization: 70}
+      script: |
+        for _ in $(seq 1 45); do
+          r=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.replicas}')
+          [ "$r" = 6 ] && break
+          sleep 2
+        done
+        [ "$r" = 6 ] || { echo "the autoscaler didn't scale web to 6"; exit 1; }
+    solution:
+      notes: |
+        The HPA scaled `web` to 6, but the ReplicaSet can't create the last Pod: `kubectl describe rs` shows
+        `exceeded quota: compute`. Six `web` Pods at 200m plus `reindex` at 2 x 300m is more CPU than the quota
+        allows. `reindex` isn't customer facing, so pausing it (scale to 0) frees the room without touching the
+        quota or the load-tested requests.
+      script: |
+        kubectl scale deployment reindex -n "$KC_NS" --replicas=0
+        kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+    checks:
+      - name: web has 6 available replicas
+        resource: deployments
+        objName: web
+        timeout: 120s
+        assert:
+          - path: .status.availableReplicas
+            gte: 6
+      - name: the quota and web's requests are unchanged
+        type: script
+        run: |
+          q=$(kubectl get resourcequota compute -n "$KC_NS" -o jsonpath='{.spec.hard.requests\.cpu}' 2>/dev/null) || { echo "ResourceQuota compute is gone"; exit 1; }
+          [ "$q" = 1600m ] || { echo "ResourceQuota compute was changed"; exit 1; }
+          r=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}')
+          [ "$r" = 200m ] || { echo "web requests $r CPU, the load-tested value is 200m"; exit 1; }
+      - name: customers still get shop v1
+        type: exec
+        pod: client
+        command: [wget, -qO-, -T, "3", http://web]
+        output: {equals: shop v1}
+  - title: Never again
+    description: |
+      The campaign is over. Before the postmortem, make sure the next bad release or node maintenance can't take
+      the shop down:
+
+      - a release whose Pods never become Ready must **not remove a single serving Pod**: `web` replaces Pods one
+        at a time, only after the new one is Ready (keep the rolling strategy within the quota)
+      - readiness means nginx answers HTTP on port 80
+      - node maintenance may evict **at most 1** `web` Pod at a time
+
+      `web` must keep 6 available replicas serving `shop v1`.
+    solution:
+      notes: |
+        `strategy: Recreate` is what turned a bad release into an outage: it kills every old Pod before starting
+        the new ones. `RollingUpdate` with `maxUnavailable: 0` keeps all old Pods until each new one is Ready,
+        which needs a readiness probe to mean anything, and `maxSurge: 1` fits in the quota now that `reindex` is
+        paused. A PodDisruptionBudget with `maxUnavailable: 1` (or `minAvailable: 5`) limits voluntary evictions.
+      script: |
+        kubectl patch deployment web -n "$KC_NS" --type strategic -p '{"spec":{"strategy":{"type":"RollingUpdate","rollingUpdate":{"maxSurge":1,"maxUnavailable":0}},"template":{"spec":{"containers":[{"name":"web","readinessProbe":{"httpGet":{"path":"/","port":80},"periodSeconds":3}}]}}}}'
+        kubectl rollout status deployment/web -n "$KC_NS" --timeout=180s
+        kubectl apply -n "$KC_NS" -f - <<'YAML'
+        apiVersion: policy/v1
+        kind: PodDisruptionBudget
+        metadata:
+          name: web
+        spec:
+          maxUnavailable: 1
+          selector:
+            matchLabels: {app: web}
+        YAML
+    checks:
+      - name: a release never removes a Pod before its replacement is Ready
+        type: script
+        run: |
+          s=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.strategy.type} {.spec.strategy.rollingUpdate.maxUnavailable}')
+          case "$s" in
+            "RollingUpdate 0"|"RollingUpdate 0%") ;;
+            *) echo "web's strategy is \"$s\": a bad release can still remove serving Pods"; exit 1 ;;
+          esac
+          p=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.port}{.spec.template.spec.containers[0].readinessProbe.tcpSocket.port}')
+          [ "$p" = 80 ] || { echo "web has no readiness probe on port 80, so \"Ready\" means nothing"; exit 1; }
+      - name: web has 6 available, up to date replicas serving shop v1
+        type: script
+        timeout: 120s
+        run: |
+          s=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.status.availableReplicas} {.status.updatedReplicas} {.status.replicas}')
+          [ "$s" = "6 6 6" ] || { echo "web (available, updated, total): $s"; exit 1; }
+          got=$(kubectl exec client -n "$KC_NS" -- wget -qO- -T 3 http://web 2>/dev/null || true)
+          [ "$got" = "shop v1" ] || { echo "client got \"$got\""; exit 1; }
+      - name: node maintenance can evict at most 1 web Pod at a time
+        type: script
+        timeout: 30s
+        run: |
+          found=""
+          for pdb in $(kubectl get pdb -n "$KC_NS" -o jsonpath='{.items[*].metadata.name}'); do
+            sel=$(kubectl get pdb "$pdb" -n "$KC_NS" -o jsonpath='{.spec.selector.matchLabels.app}')
+            [ "$sel" = web ] || continue
+            found=$pdb
+            a=$(kubectl get pdb "$pdb" -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}')
+            [ "$a" = 1 ] || { echo "PodDisruptionBudget $pdb allows $a disruptions, expected 1"; exit 1; }
+          done
+          [ -n "$found" ] || { echo "no PodDisruptionBudget selects the web Pods"; exit 1; }
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: compute
+    spec:
+      hard:
+        requests.cpu: 1600m
+        pods: "20"
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-v1
+    data:
+      index.html: |
+        shop v1
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web, version: v1}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 200m}
+              volumeMounts:
+                - {name: page, mountPath: /usr/share/nginx/html}
+          volumes:
+            - name: page
+              configMap: {name: web-v1}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web, version: v1}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: reindex
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: reindex}
+      template:
+        metadata:
+          labels: {app: reindex}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: reindex
+              image: busybox:1.37
+              command: [sh, -c, "while true; do echo reindexing; sleep 5; done"]
+              resources:
+                requests: {cpu: 300m}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          resources:
+            requests: {cpu: 10m}
+  waitFor: [deployment/web, deployment/reindex, pod/client]
+  script: |
+    kubectl get deployment/web service/web -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort > "$KC_WORKSPACE/.web-uids"
+    kubectl patch deployment web -n "$KC_NS" --type strategic -p '{"spec":{"template":{"metadata":{"labels":{"version":"v2"}},"spec":{"containers":[{"name":"web","image":"nginx:1.27-alpine","command":["sh","-c","echo FATAL: missing PAYMENT_GATEWAY_URL; exit 1"]}]}}}}'
+    kubectl patch service web -n "$KC_NS" --type merge -p '{"spec":{"selector":{"app":"web","version":"v2"}}}'
+    for _ in $(seq 1 45); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=web,version=v2 -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')
+      [ -n "$r" ] && [ "${r%% *}" -ge 1 ] && break
+      sleep 2
+    done
+    [ -n "$r" ] && [ "${r%% *}" -ge 1 ] || { echo "v2 isn't crashing"; exit 1; }
+solution:
+  notes: |
+    Restore first (roll back, fix the Service), then keep capacity for the peak by pausing what isn't customer
+    facing, and only then fix the causes: a `Recreate` strategy without readiness probes turns any bad release
+    into an outage, and nothing limited evictions.

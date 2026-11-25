@@ -1,0 +1,187 @@
+id: capstone-014
+title: Inventory moved, and nothing works
+category: capstone
+resource: apps
+resources: [deployments, persistentvolumeclaims, services, limitranges, nodes]
+type: troubleshoot
+difficulty: 9
+tags: [cka, ckad]
+requires: [default-storage, multi-worker]
+prereqs: [pv-004, node-009, svc-004, pvc-001]
+description: |
+  The inventory service was migrated to `kc-capstone-014` last night by someone in a hurry. Its data (the page
+  `inventory: 1342 items`) was restored onto PVC `inventory-data` before the migration. Now Pod `client` gets
+  nothing from `http://inventory`.
+
+  There is **more than one** problem. Get `client` the inventory page from `http://inventory`, served by
+  Deployment `inventory` (1 available replica) from the data on `inventory-data`. Rules:
+
+  - `inventory-data` holds the only copy of the data: don't delete or recreate it (kc compares its UID)
+  - LimitRange `platform-defaults` belongs to the platform team: don't change or delete it
+  - don't modify or recreate Pod `client`
+hints:
+  - "Work one layer at a time: why is the Pod Pending (`kubectl describe pod`: the scheduler lists every reason), then what does it serve, then does the Service reach it."
+  - "A volume from a node-local provisioner can only be used on the node it was created on: `kubectl get pv -o yaml`, `nodeAffinity`. Compare with where the Deployment insists on running."
+  - "Requests nobody wrote come from the LimitRange. Once it runs, `kubectl exec` into it and look at what nginx serves and where the volume is mounted; then compare the Service's `targetPort` with the container."
+docs:
+  - title: Debug Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+    summary: Why a Pod is Pending, crashing or not serving what you expect
+  - title: Debug Services
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+    summary: A checklist for a Service that doesn't answer
+  - title: Persistent volumes, node affinity
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#node-affinity
+    summary: Volumes that can only be reached from some nodes, and how that constrains scheduling
+    explain: persistentvolumes.spec.nodeAffinity
+setup:
+  script: |
+    nodes=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    data=$(echo $nodes | cut -d' ' -f1)
+    other=$(echo $nodes | cut -d' ' -f2)
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: platform-defaults
+    spec:
+      limits:
+        - type: Container
+          defaultRequest:
+            cpu: "500"
+            memory: 64Mi
+    ---
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: inventory-data
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: restore
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: "$data"
+      restartPolicy: Never
+      containers:
+        - name: restore
+          image: busybox:1.37
+          command: [sh, -c, "echo 'inventory: 1342 items' > /data/index.html"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: inventory-data
+    YAML
+    kubectl wait pod/restore -n "$KC_NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s
+    kubectl delete pod restore -n "$KC_NS" --wait=true
+    kubectl get pvc inventory-data -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.pvc-uid"
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: inventory
+    spec:
+      replicas: 1
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: inventory}
+      template:
+        metadata:
+          labels: {app: inventory}
+        spec:
+          nodeSelector:
+            kubernetes.io/hostname: "$other"
+          containers:
+            - name: inventory
+              image: nginx:1.27-alpine
+              ports: [{containerPort: 80}]
+              volumeMounts:
+                - {name: data, mountPath: /usr/share/nginx/htm}
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: inventory-data
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: inventory
+    spec:
+      selector: {app: inventory}
+      ports: [{port: 80, targetPort: 8080}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+    YAML
+    kubectl wait pod/client -n "$KC_NS" --for=condition=Ready --timeout=120s
+    kubectl get pod client -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.client-uid"
+solution:
+  notes: |
+    Four faults, each hidden behind the previous one:
+
+    1. **Insufficient cpu**: the container sets no requests, so the LimitRange's `defaultRequest` (`cpu: "500"`,
+       500 whole CPUs) applies. Set the container's own requests.
+    2. **Volume node affinity conflict**: local-path created the volume on the node where the data was restored,
+       but the Deployment pins the Pod to another node. Drop the `nodeSelector`; the scheduler follows the volume.
+    3. **Wrong page**: the volume is mounted at `/usr/share/nginx/htm` (typo), so nginx serves its default page.
+    4. **Connection refused**: the Service targets port 8080, nginx listens on 80.
+  script: |
+    kubectl patch deployment inventory -n "$KC_NS" --type json -p '[
+      {"op":"remove","path":"/spec/template/spec/nodeSelector"},
+      {"op":"replace","path":"/spec/template/spec/containers/0/volumeMounts/0/mountPath","value":"/usr/share/nginx/html"},
+      {"op":"add","path":"/spec/template/spec/containers/0/resources","value":{"requests":{"cpu":"50m","memory":"32Mi"}}}]'
+    kubectl patch service inventory -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/ports/0/targetPort","value":80}]'
+    kubectl rollout status deployment/inventory -n "$KC_NS" --timeout=120s
+checks:
+  - name: inventory has 1 available replica
+    resource: deployments
+    objName: inventory
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+  - name: client gets the inventory page from http://inventory
+    type: exec
+    pod: client
+    timeout: 30s
+    command: [wget, -qO-, -T, "3", http://inventory]
+    output: {contains: "1342 items"}
+  - name: inventory-data is the original claim, client the original Pod
+    type: script
+    run: |
+      uid=$(kubectl get pvc inventory-data -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "PVC inventory-data is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.pvc-uid")" ] || { echo "PVC inventory-data was recreated: the data is gone"; exit 1; }
+      uid=$(kubectl get pod client -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Pod client is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.client-uid")" ] || { echo "Pod client was recreated"; exit 1; }
+      claim=$(kubectl get deployment inventory -n "$KC_NS" -o jsonpath='{.spec.template.spec.volumes[*].persistentVolumeClaim.claimName}')
+      [ "$claim" = inventory-data ] || { echo "inventory doesn't serve from inventory-data"; exit 1; }
+  - name: the LimitRange is untouched
+    resource: limitranges
+    objName: platform-defaults
+    assert:
+      - path: '.spec.limits[0].defaultRequest.cpu'
+        equals: "500"
+        message: LimitRange platform-defaults was changed
+      - path: '.spec.limits[0].defaultRequest.memory'
+        equals: 64Mi
+        message: LimitRange platform-defaults was changed
