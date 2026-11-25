@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -198,24 +197,31 @@ func updatedOne(res sql.Result, err error) (bool, error) {
 
 // Active returns the challenge the user is working on ("" if none). Only one
 // is active at a time: starting another means giving up on this one.
-func (s *Store) Active() (string, error) {
-	var id string
-	err := s.db.QueryRow(`SELECT value FROM state WHERE key = 'active'`).Scan(&id)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	return id, err
-}
+func (s *Store) Active() (string, error) { return s.getState("active") }
 
 // SetActive makes id the active challenge.
-func (s *Store) SetActive(id string) error {
-	_, err := s.db.Exec(`INSERT INTO state(key, value) VALUES ('active', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, id)
-	return err
-}
+func (s *Store) SetActive(id string) error { return s.setState("active", id) }
 
 // ClearActive forgets the active challenge if it is id (reset, completion).
 func (s *Store) ClearActive(id string) error {
 	_, err := s.db.Exec(`DELETE FROM state WHERE key = 'active' AND value = ?`, id)
+	return err
+}
+
+// getState returns the value stored under key in the state table, or "" when
+// there is none.
+func (s *Store) getState(key string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM state WHERE key = ?`, key).Scan(&v)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return v, err
+}
+
+// setState stores value under key in the state table, replacing the old one.
+func (s *Store) setState(key, value string) error {
+	_, err := s.db.Exec(`INSERT INTO state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
 }
 
@@ -336,7 +342,8 @@ func (s *Store) Stats() (Stats, error) {
 			st.Recent = append(st.Recent, p)
 		}
 	}
-	sort.Slice(st.Recent, func(i, j int) bool { return st.Recent[i].CompletedAt.After(*st.Recent[j].CompletedAt) })
+	// Newest first.
+	slices.SortFunc(st.Recent, func(a, b Progress) int { return b.CompletedAt.Compare(*a.CompletedAt) })
 	st.Streak, st.BestStreak = streaks(st.PerDay, time.Now())
 	return st, nil
 }
@@ -373,20 +380,10 @@ func streaks(perDay map[string]int, today time.Time) (int, int) {
 // Daily returns the challenge picked for date (YYYY-MM-DD), or "" if none was
 // picked yet. The pick is stored so it stays the same all day, even after
 // it's completed.
-func (s *Store) Daily(date string) (string, error) {
-	var id string
-	err := s.db.QueryRow(`SELECT value FROM state WHERE key = ?`, "daily:"+date).Scan(&id)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	return id, err
-}
+func (s *Store) Daily(date string) (string, error) { return s.getState("daily:" + date) }
 
 // SetDaily stores the challenge picked for date.
-func (s *Store) SetDaily(date, id string) error {
-	_, err := s.db.Exec(`INSERT INTO state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, "daily:"+date, id)
-	return err
-}
+func (s *Store) SetDaily(date, id string) error { return s.setState("daily:"+date, id) }
 
 // Exam is a timed set of challenges (kc exam).
 type Exam struct {
@@ -441,20 +438,10 @@ func (s *Store) EndExam(id int64, passed []string, score, maxScore int) error {
 
 // Setting returns a value kc keeps between runs (like the TUI's filters), or
 // "" when it was never set.
-func (s *Store) Setting(key string) (string, error) {
-	var v string
-	err := s.db.QueryRow(`SELECT value FROM state WHERE key = ?`, "setting:"+key).Scan(&v)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	return v, err
-}
+func (s *Store) Setting(key string) (string, error) { return s.getState("setting:" + key) }
 
 // SetSetting stores a value kc keeps between runs.
-func (s *Store) SetSetting(key, value string) error {
-	_, err := s.db.Exec(`INSERT INTO state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, "setting:"+key, value)
-	return err
-}
+func (s *Store) SetSetting(key, value string) error { return s.setState("setting:"+key, value) }
 
 // SetTask stores the current task (0-based) of a challenge with tasks.
 func (s *Store) SetTask(id string, task int) error {
