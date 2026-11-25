@@ -1,0 +1,98 @@
+id: ds-008
+title: Two steps back
+category: workloads
+resource: daemonsets
+resources: [controllerrevisions]
+type: rollback
+difficulty: 4
+tags: [cka, ckad]
+prereqs: [ds-004]
+description: |
+  DaemonSet `log-agent` in `kc-ds-008` had a busy week:
+
+  1. it moved to `busybox:1.37` with `LOG_LEVEL=info`, and everybody was happy
+  2. someone switched it to `LOG_LEVEL=debug` "for a quick look" and the log volume exploded
+  3. today's release crashes on start, and the rollout is stuck on the first node
+
+  Bring `log-agent` back to the state of step 1 (`busybox:1.37`, `LOG_LEVEL=info`) using its **rollout history**,
+  without editing the template by hand. The rollout must finish: one ready, up to date Pod per node it runs on.
+  Don't delete or recreate the DaemonSet.
+hints:
+  - "`kubectl rollout history daemonset/log-agent`, and `--revision=N` to see each one's template."
+  - "Plain `rollout undo` goes back one revision. Which one would that be here?"
+  - "`kubectl rollout undo daemonset/log-agent --to-revision=N`."
+docs:
+  - title: Perform a rollback on a DaemonSet
+    url: https://kubernetes.io/docs/tasks/manage-daemon/rollback-daemon-set/
+    summary: Rollout history, --to-revision and the ControllerRevisions behind them
+    explain: daemonsets.spec.revisionHistoryLimit
+  - title: Perform a rolling update on a DaemonSet
+    url: https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/
+    summary: How a DaemonSet replaces its Pods node by node, and rollout status
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: log-agent
+    spec:
+      selector:
+        matchLabels: {app: log-agent}
+      template:
+        metadata:
+          labels: {app: log-agent}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: agent
+              image: busybox:1.36
+              command: [sh, -c, "while true; do echo shipping logs; sleep 5; done"]
+  waitFor: [daemonset/log-agent]
+  script: |
+    kubectl get daemonset log-agent -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.ds-uid"
+    kubectl set image daemonset/log-agent -n "$KC_NS" agent=busybox:1.37
+    kubectl set env daemonset/log-agent -n "$KC_NS" LOG_LEVEL=info
+    kubectl rollout status daemonset/log-agent -n "$KC_NS" --timeout=120s
+    kubectl set env daemonset/log-agent -n "$KC_NS" LOG_LEVEL=debug
+    kubectl rollout status daemonset/log-agent -n "$KC_NS" --timeout=120s
+    kubectl patch daemonset log-agent -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/command","value":["sh","-c","echo cannot open /etc/agent/v3.conf; exit 1"]}]'
+    for _ in $(seq 1 30); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=log-agent -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}' | tr ' ' '\n' | sort -n | tail -1)
+      [ "${r:-0}" -ge 1 ] && break
+      sleep 2
+    done
+    [ "${r:-0}" -ge 1 ] || { echo "the new release isn't crashing"; exit 1; }
+solution:
+  notes: |
+    Every template change of a DaemonSet is stored as a ControllerRevision. `rollout undo` without arguments
+    goes back one step, to the `debug` revision; `kubectl rollout history daemonset/log-agent --revision=N`
+    shows which revision had `LOG_LEVEL=info` (revision 3: the image change and the env change were two
+    revisions), and `--to-revision` restores it. The restored template becomes the newest revision.
+  script: |
+    rev=$(kubectl get controllerrevisions -n "$KC_NS" -l app=log-agent -o jsonpath='{range .items[*]}{.revision} {.data.spec.template.spec.containers[0].env[0].value}{"\n"}{end}' | awk '$2 == "info" {print $1}')
+    kubectl rollout undo daemonset/log-agent -n "$KC_NS" --to-revision="$rev"
+    kubectl rollout status daemonset/log-agent -n "$KC_NS" --timeout=120s
+checks:
+  - name: log-agent runs busybox:1.37 with LOG_LEVEL=info and the original command
+    resource: daemonsets
+    objName: log-agent
+    assert:
+      - path: '.spec.template.spec.containers[0].image'
+        equals: busybox:1.37
+      - path: '.spec.template.spec.containers[0].env[?(@.name=="LOG_LEVEL")].value'
+        equals: info
+      - path: '.spec.template.spec.containers[0].command[2]'
+        contains: shipping logs
+        message: the agent's command isn't the one of step 1
+  - name: the rollout finished
+    type: script
+    timeout: 90s
+    run: |
+      s=$(kubectl get daemonset log-agent -n "$KC_NS" -o jsonpath='{.status.desiredNumberScheduled} {.status.updatedNumberScheduled} {.status.numberReady} {.status.numberAvailable}')
+      set -- $s
+      [ "$1" -ge 1 ] && [ "$1" = "$2" ] && [ "$1" = "$3" ] && [ "$1" = "$4" ] || { echo "desired, updated, ready, available: $s"; exit 1; }
+  - name: log-agent is the original DaemonSet
+    type: script
+    run: |
+      uid=$(kubectl get daemonset log-agent -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "DaemonSet log-agent is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.ds-uid")" ] || { echo "DaemonSet log-agent was deleted and recreated"; exit 1; }

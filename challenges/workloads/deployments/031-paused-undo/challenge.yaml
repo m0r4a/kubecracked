@@ -1,0 +1,101 @@
+id: deploy-031
+title: Undo refuses to undo
+category: workloads
+resource: deployments
+type: rollback
+difficulty: 4
+tags: [ckad, cka]
+prereqs: [deploy-004]
+description: |
+  Release `v2` of Deployment `shop` in `kc-deploy-031` was rolled out with a canary step: the rollout was paused
+  after the first new Pods came up. Those Pods crash. You run `kubectl rollout undo deployment/shop` and kubectl
+  refuses.
+
+  Roll `shop` back to its previous image, **`nginx:1.26-alpine`**: 4 available replicas, all up to date, none on
+  the broken release. The Deployment must not be left paused, or the next release won't roll out. Don't delete
+  or recreate the Deployment.
+hints:
+  - "Read the error of `kubectl rollout undo` carefully."
+  - "`kubectl rollout resume` first. Resuming alone continues the bad rollout, so undo right after."
+docs:
+  - title: Deployments, pausing and resuming a rollout
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#pausing-and-resuming-a-deployment
+    summary: What a paused Deployment does and doesn't do with template changes
+    explain: deployments.spec.paused
+  - title: Deployments, rolling back
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
+    summary: rollout history and rollout undo
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 4
+      strategy:
+        rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: shop
+              image: nginx:1.26-alpine
+  waitFor: [deployment/shop]
+  script: |
+    kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.shop-uid"
+    kubectl patch deployment shop -n "$KC_NS" --type merge -p '{"spec":{"paused":true,"template":{"spec":{"containers":[{"name":"shop","image":"nginx:1.27-alpine","command":["sh","-c","echo missing config; exit 1"]}]}}}}'
+    kubectl rollout resume deployment/shop -n "$KC_NS"
+    for _ in $(seq 1 30); do
+      n=$(kubectl get pods -n "$KC_NS" -l app=shop -o jsonpath='{range .items[*]}{.spec.containers[0].image}{"\n"}{end}' | grep -c 1.27 || true)
+      [ "$n" -ge 1 ] && break
+      sleep 1
+    done
+    kubectl rollout pause deployment/shop -n "$KC_NS"
+    [ "$n" -ge 1 ] || { echo "the canary Pod wasn't created"; exit 1; }
+solution:
+  notes: |
+    kubectl refuses to roll back a paused Deployment (`you cannot rollback a paused deployment; resume it first`),
+    because a paused Deployment ignores template changes, so the undo would do nothing until someone resumes it.
+    Resume it and undo right away: the controller then moves straight to the previous ReplicaSet and scales the
+    broken one down. With `maxUnavailable: 0`, the old Pods kept serving the whole time.
+  script: |
+    kubectl rollout resume deployment/shop -n "$KC_NS"
+    kubectl rollout undo deployment/shop -n "$KC_NS"
+    kubectl rollout status deployment/shop -n "$KC_NS" --timeout=120s
+checks:
+  - name: shop runs nginx:1.26-alpine, not paused
+    resource: deployments
+    objName: shop
+    assert:
+      - path: '.spec.template.spec.containers[0].image'
+        equals: nginx:1.26-alpine
+      - path: .spec.paused
+        notEquals: "true"
+        message: shop is still paused
+  - name: shop has 4 available, up to date replicas
+    resource: deployments
+    objName: shop
+    timeout: 90s
+    assert:
+      - path: .status.replicas
+        equals: 4
+      - path: .status.updatedReplicas
+        equals: 4
+      - path: .status.availableReplicas
+        equals: 4
+  - name: no Pod runs the broken release
+    type: script
+    timeout: 30s
+    run: |
+      n=$(kubectl get pods -n "$KC_NS" -l app=shop -o jsonpath='{range .items[*]}{.spec.containers[0].image}{"\n"}{end}' | grep -c 1.27 || true)
+      [ "$n" = 0 ] || { echo "$n Pods still run the broken release"; exit 1; }
+  - name: shop is the original Deployment
+    type: script
+    run: |
+      uid=$(kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment shop is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.shop-uid")" ] || { echo "Deployment shop was deleted and recreated"; exit 1; }

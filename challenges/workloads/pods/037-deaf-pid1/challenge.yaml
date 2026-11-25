@@ -1,0 +1,92 @@
+id: pods-037
+title: Thirty seconds to die
+category: workloads
+resource: pods
+resources: [deployments]
+type: troubleshoot
+difficulty: 5
+tags: [ckad, cka]
+prereqs: [pods-027]
+description: |
+  Every rollout of Deployment `worker` in `kc-pods-037` takes minutes, and `kubectl delete pod` on one of its Pods
+  hangs for **30 seconds**. The worker finishes each unit of work in under a second, so it should stop right away
+  when asked.
+
+  Make a deleted `worker` Pod go away within **5 seconds**. Keep `terminationGracePeriodSeconds` at `30` (future
+  work units may take longer), the image (`busybox:1.37`), 2 replicas, and the loop itself: it must keep printing
+  `working` every second.
+hints:
+  - "What signal does the kubelet send first, to which process, and what happens after the grace period? Who is PID 1 in this container?"
+  - "A shell running as PID 1 doesn't die from `SIGTERM` unless it installs a handler: the kernel ignores signals PID 1 doesn't handle."
+  - "`trap 'exit 0' TERM` at the start of the script installs one. The shell runs it as soon as the current `sleep 1` returns."
+docs:
+  - title: Pod lifecycle, termination of Pods
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination
+    summary: SIGTERM, the grace period and the final SIGKILL when a Pod is deleted
+    explain: pods.spec.terminationGracePeriodSeconds
+  - title: Container lifecycle hooks
+    url: https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/
+    summary: preStop and the order of events when a container is stopped
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: worker
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: worker}
+      template:
+        metadata:
+          labels: {app: worker}
+        spec:
+          terminationGracePeriodSeconds: 30
+          containers:
+            - name: worker
+              image: busybox:1.37
+              command: [sh, -c, "while true; do echo working; sleep 1; done"]
+  waitFor: [deployment/worker]
+solution:
+  notes: |
+    On deletion the kubelet sends `SIGTERM` to PID 1 of each container, waits `terminationGracePeriodSeconds`, then
+    sends `SIGKILL`. Here PID 1 is `sh`, and PID 1 in a PID namespace gets no default signal actions: without a
+    handler, `SIGTERM` is simply ignored, so every Pod waits the full 30 seconds for the `SIGKILL`. A `trap` makes
+    the shell exit cleanly. In real images the same applies to any process running as PID 1 (`exec` your app so it
+    receives signals, or use a small init like `tini`).
+  script: |
+    kubectl patch deployment worker -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/command","value":["sh","-c","trap '"'"'exit 0'"'"' TERM; while true; do echo working; sleep 1; done"]}]'
+    kubectl rollout status deployment/worker -n "$KC_NS" --timeout=180s
+checks:
+  - name: worker has 2 available, up to date replicas
+    resource: deployments
+    objName: worker
+    timeout: 120s
+    assert:
+      - path: .status.replicas
+        equals: 2
+      - path: .status.updatedReplicas
+        equals: 2
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .spec.template.spec.terminationGracePeriodSeconds
+        equals: 30
+        message: terminationGracePeriodSeconds must stay 30
+      - path: '.spec.template.spec.containers[0].image'
+        equals: busybox:1.37
+  - name: the worker still works
+    type: script
+    run: |
+      p=$(kubectl get pods -n "$KC_NS" -l app=worker --field-selector status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+      [ -n "$p" ] || { echo "no running worker Pod"; exit 1; }
+      n=$(kubectl logs "$p" -n "$KC_NS" --since=5s | grep -c '^working$' || true)
+      [ "$n" -ge 3 ] || { echo "Pod $p printed \"working\" $n times in the last 5 seconds"; exit 1; }
+  - name: a deleted worker Pod is gone within 5 seconds
+    type: script
+    run: |
+      p=$(kubectl get pods -n "$KC_NS" -l app=worker --field-selector status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+      [ -n "$p" ] || { echo "no running worker Pod"; exit 1; }
+      start=$(date +%s)
+      kubectl delete pod "$p" -n "$KC_NS" --wait=true --timeout=15s >/dev/null 2>&1 || true
+      took=$(( $(date +%s) - start ))
+      [ "$took" -le 5 ] || { echo "deleting Pod $p took ${took}s"; exit 1; }

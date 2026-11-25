@@ -1,0 +1,125 @@
+id: deploy-029
+title: Every deploy shrinks the fleet
+category: workloads
+resource: deployments
+resources: [horizontalpodautoscalers]
+type: troubleshoot
+difficulty: 6
+tags: [ckad, cka]
+prereqs: [hpa-001]
+description: |
+  Deployment `web` in `kc-deploy-029` is scaled by HorizontalPodAutoscaler `web` (never fewer than **4** replicas).
+  The CI pipeline deploys it with `kubectl apply -f deploy.yaml` (the file is in your workspace), and every deploy
+  drops `web` to 2 replicas until the autoscaler notices and scales it back up.
+
+  Fix it for good: from now on, `kubectl apply -f deploy.yaml` (plain client-side apply, like CI) must **leave the
+  replica count alone**, and the autoscaler stays in charge. Keep the manifest deploying Deployment `web` with
+  image `nginx:1.27-alpine`, and don't change the autoscaler.
+hints:
+  - "Who owns `spec.replicas` once an HPA exists? And what does the manifest say about it?"
+  - "Removing a field from the manifest isn't the whole story with client-side apply: look at the annotation `kubectl.kubernetes.io/last-applied-configuration`. What does apply do with a field that was in the last applied config and isn't in the file anymore?"
+  - "Remove `replicas` from the file, then fix the annotation without touching the live count: `kubectl apply edit-last-applied` or `kubectl apply set-last-applied -f deploy.yaml`. Try `kubectl apply --dry-run=server -f deploy.yaml -o yaml` before the real thing."
+docs:
+  - title: Horizontal Pod Autoscaling, migrating Deployments
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#migrating-deployments-and-statefulsets-to-horizontal-autoscaling
+    summary: Why the manifest must stop setting replicas, and the trap when you remove it
+    explain: deployments.spec.replicas
+  - title: Declarative management with kubectl apply
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/
+    summary: The last-applied-configuration annotation and how apply decides which fields to delete
+files:
+  deploy.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 10m}
+setup:
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 10m}
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: web
+    spec:
+      scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: web}
+      minReplicas: 4
+      maxReplicas: 6
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target: {type: Utilization, averageUtilization: 80}
+    YAML
+    for _ in $(seq 1 45); do
+      r=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.replicas}')
+      [ "$r" = 4 ] && break
+      sleep 2
+    done
+    [ "$r" = 4 ] || { echo "the autoscaler didn't scale web to 4"; exit 1; }
+solution:
+  notes: |
+    With an HPA, the autoscaler owns `spec.replicas`, so the manifest must not set it. But deleting the line isn't
+    enough with client-side apply: the last-applied annotation still says `replicas: 2`, so the next apply sees a
+    field that "was removed" and deletes it, and a Deployment without `replicas` defaults to **1**. Update the
+    annotation first (`kubectl apply set-last-applied -f deploy.yaml` or `edit-last-applied`), and from then on apply
+    never touches the field. (Server-side apply has the same idea with field managers.)
+  script: |
+    sed -i '/^  replicas:/d' deploy.yaml
+    kubectl apply set-last-applied -n "$KC_NS" -f deploy.yaml
+    kubectl apply -n "$KC_NS" -f deploy.yaml
+checks:
+  - name: the autoscaler is unchanged and web has at least 4 available replicas
+    type: script
+    timeout: 60s
+    run: |
+      h=$(kubectl get hpa web -n "$KC_NS" -o jsonpath='{.spec.minReplicas} {.spec.maxReplicas} {.spec.scaleTargetRef.name}' 2>/dev/null) || { echo "HPA web is gone"; exit 1; }
+      [ "$h" = "4 6 web" ] || { echo "HPA web was changed: $h"; exit 1; }
+      a=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      [ "${a:-0}" -ge 4 ] || { echo "web has ${a:-0} available replicas"; exit 1; }
+  - name: deploy.yaml still deploys web with nginx:1.27-alpine
+    type: file
+    path: deploy.yaml
+    select: {kind: Deployment}
+    assert:
+      - path: .metadata.name
+        equals: web
+      - path: '.spec.template.spec.containers[0].image'
+        equals: nginx:1.27-alpine
+  - name: applying deploy.yaml leaves the replica count alone
+    type: script
+    run: |
+      now=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.replicas}')
+      after=$(kubectl apply -n "$KC_NS" -f deploy.yaml --dry-run=server -o jsonpath='{.spec.replicas}' 2>&1) || { echo "kubectl apply -f deploy.yaml fails: $after"; exit 1; }
+      [ "$after" = "$now" ] || { echo "kubectl apply -f deploy.yaml would set replicas from $now to $after"; exit 1; }

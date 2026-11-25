@@ -1,0 +1,142 @@
+id: cj-007
+title: Something turns checkout off every minute
+category: workloads
+resource: cronjobs
+resources: [deployments, jobs, serviceaccounts]
+type: incident
+difficulty: 5
+tags: [ckad, cka]
+prereqs: [cj-003]
+description: |
+  Deployment `checkout` in `kc-cj-007` keeps dropping to **0 replicas**. Every time someone scales it back to 3,
+  it's back to 0 a minute later. Nobody changed the Deployment, and there's no autoscaler.
+
+  Restore service: `checkout` must run **3 available replicas**, and whatever scales it down must **stop
+  running**. The platform team will hold a postmortem, so don't delete the culprit or its permissions: keep the
+  evidence exactly as it is, just stopped.
+hints:
+  - "`kubectl get events --sort-by=.lastTimestamp` and `kubectl get jobs`: what runs every minute in this namespace?"
+  - "A CronJob can be stopped without deleting it. Running Jobs finish on their own; new ones are no longer created."
+  - "`kubectl patch cronjob NAME -p '{\"spec\":{\"suspend\":true}}'`, then `kubectl scale deployment checkout --replicas=3`."
+docs:
+  - title: CronJob
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+    summary: Schedules, suspend and the Jobs a CronJob creates
+    explain: cronjobs.spec.suspend
+  - title: Deployments, scaling
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#scaling-a-deployment
+    summary: Scaling a Deployment and what keeps changing its replica count
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: checkout
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: checkout}
+      template:
+        metadata:
+          labels: {app: checkout}
+        spec:
+          containers:
+            - name: checkout
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: cost-saver
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: scaler
+    rules:
+      - apiGroups: [apps]
+        resources: [deployments/scale]
+        verbs: [get, patch, update]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: cost-saver-scaler
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: scaler}
+    subjects:
+      - {kind: ServiceAccount, name: cost-saver}
+    ---
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: nightly-cost-saver
+    spec:
+      schedule: "* * * * *"
+      successfulJobsHistoryLimit: 1
+      failedJobsHistoryLimit: 1
+      jobTemplate:
+        spec:
+          backoffLimit: 0
+          template:
+            spec:
+              serviceAccountName: cost-saver
+              restartPolicy: Never
+              containers:
+                - name: scale-down
+                  image: curlimages/curl:8.23.0
+                  command:
+                    - sh
+                    - -c
+                    - |
+                      ns=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
+                      token=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+                      curl -sf --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
+                        -H "Authorization: Bearer $token" -H "Content-Type: application/merge-patch+json" \
+                        -X PATCH --data '{"spec":{"replicas":0}}' \
+                        "https://kubernetes.default.svc/apis/apps/v1/namespaces/$ns/deployments/checkout/scale" > /dev/null
+                      echo "scaled checkout to 0 to save costs"
+  waitFor: [deployment/checkout]
+  script: |
+    for _ in $(seq 1 50); do
+      r=$(kubectl get deployment checkout -n "$KC_NS" -o jsonpath='{.spec.replicas}')
+      [ "$r" = 0 ] && break
+      sleep 2
+    done
+    [ "$r" = 0 ] || { echo "the CronJob didn't scale checkout down"; exit 1; }
+    kubectl get cronjob,serviceaccount,role,rolebinding -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort > "$KC_WORKSPACE/.keep"
+solution:
+  notes: |
+    CronJob `nightly-cost-saver` was meant to run at night (`0 22 * * *`) but its schedule says every minute, and
+    each run patches `checkout/scale` to 0 through the API with its ServiceAccount. Suspending the CronJob
+    (`spec.suspend: true`) stops new runs and keeps everything for the postmortem; scaling `checkout` back to 3
+    then sticks. Deleting the RoleBinding would also stop the damage, but it destroys evidence and leaves a
+    CronJob failing every minute.
+  script: |
+    kubectl patch cronjob nightly-cost-saver -n "$KC_NS" --type merge -p '{"spec":{"suspend":true}}'
+    kubectl wait job -n "$KC_NS" --all --for=condition=Complete --timeout=30s || true
+    kubectl scale deployment checkout -n "$KC_NS" --replicas=3
+    kubectl rollout status deployment/checkout -n "$KC_NS" --timeout=90s
+checks:
+  - name: checkout has 3 available replicas
+    resource: deployments
+    objName: checkout
+    timeout: 90s
+    assert:
+      - path: .spec.replicas
+        equals: 3
+      - path: .status.availableReplicas
+        equals: 3
+  - name: the CronJob won't run again
+    resource: cronjobs
+    objName: nightly-cost-saver
+    assert:
+      - path: .spec.suspend
+        equals: "true"
+        message: nightly-cost-saver will run again within a minute
+  - name: the CronJob, its ServiceAccount, Role and RoleBinding are kept as evidence
+    type: script
+    run: |
+      now=$(kubectl get cronjob,serviceaccount,role,rolebinding -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' 2>/dev/null | sort)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "the CronJob or its permissions were deleted or recreated: the postmortem needs them"; exit 1; }
+      s=$(kubectl get cronjob nightly-cost-saver -n "$KC_NS" -o jsonpath='{.spec.schedule}')
+      [ "$s" = "* * * * *" ] || { echo "the CronJob's schedule was changed: keep the evidence as it is"; exit 1; }

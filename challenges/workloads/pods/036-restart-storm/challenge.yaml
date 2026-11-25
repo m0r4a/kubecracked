@@ -1,0 +1,171 @@
+id: pods-036
+title: The database is down, so we restart everything
+category: workloads
+resource: pods
+resources: [deployments, services]
+type: troubleshoot
+difficulty: 6
+tags: [ckad, cka]
+prereqs: [pods-014]
+description: |
+  Service `db` in `kc-pods-036` is down for planned maintenance (its Deployment is scaled to 0) and will be for
+  hours. Since then, every Pod of Deployment `api` restarts every few seconds. Restarting `api` won't bring the
+  database back: it only makes the logs useless and the recovery slower.
+
+  Change the probes of `api` so that, while `db` is down:
+
+  - `api` Pods **keep running**: no restarts
+  - Service `api` sends them **no traffic** (they must not be Ready), and they become Ready again by themselves
+    once `db` is back
+  - they keep a liveness probe, so a hung nginx is still restarted
+
+  The nginx config already serves `/livez` (nginx itself is alive) and `/readyz` (nginx can reach `db`). Don't
+  touch `db`, the ConfigMap or the image.
+hints:
+  - "`kubectl describe pod -l app=api`: which probe fails, and what does it call?"
+  - "Liveness answers \"should this container be killed?\", readiness answers \"should it get traffic?\". Which one should depend on another service?"
+  - "Point the liveness probe at `/livez` and keep the readiness probe on `/readyz`."
+docs:
+  - title: Liveness, readiness and startup probes
+    url: https://kubernetes.io/docs/concepts/workloads/pods/probes/
+    summary: What each probe controls, and what happens when it fails
+    explain: pods.spec.containers.livenessProbe
+  - title: Configure liveness, readiness and startup probes
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+    summary: HTTP, TCP, gRPC and exec probes with their timing fields
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: api-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location /livez { return 200 "alive\n"; }
+          location /readyz {
+            proxy_connect_timeout 1s;
+            proxy_read_timeout 1s;
+            proxy_pass http://db.kc-pods-036.svc.cluster.local/;
+          }
+          location / { return 200 "api\n"; }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: db
+    spec:
+      replicas: 0
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          containers:
+            - name: db
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      selector: {app: db}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: api
+              image: nginx:1.27-alpine
+              ports: [{containerPort: 80}]
+              readinessProbe:
+                httpGet: {path: /readyz, port: 80}
+                periodSeconds: 3
+                timeoutSeconds: 2
+              livenessProbe:
+                httpGet: {path: /readyz, port: 80}
+                periodSeconds: 3
+                timeoutSeconds: 2
+                failureThreshold: 2
+              volumeMounts:
+                - {name: conf, mountPath: /etc/nginx/conf.d}
+          volumes:
+            - name: conf
+              configMap:
+                name: api-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports: [{port: 80}]
+  script: |
+    for _ in $(seq 1 40); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=api -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')
+      [ -n "$r" ] && [ "${r%% *}" -ge 1 ] && break
+      sleep 2
+    done
+    [ -n "$r" ] && [ "${r%% *}" -ge 1 ] || { echo "api isn't restarting"; exit 1; }
+solution:
+  notes: |
+    The liveness probe called `/readyz`, which proxies to `db`. With `db` down it failed, and the kubelet killed a
+    perfectly healthy nginx, over and over. A liveness probe must only check the container itself: here `/livez`.
+    Dependencies belong in the readiness probe, which takes the Pod out of the Service's endpoints without
+    restarting it and puts it back as soon as the check passes again.
+  script: |
+    kubectl patch deployment api -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/livenessProbe/httpGet/path","value":"/livez"}]'
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=60s || true
+    sleep 5
+checks:
+  - name: api Pods stay up while db is down
+    type: script
+    timeout: 60s
+    run: |
+      pods=$(kubectl get pods -n "$KC_NS" -l app=api -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp} {.metadata.name}{"\n"}{end}' | awk 'NF == 1 {print $1}')
+      [ "$(echo "$pods" | grep -c .)" = 2 ] || { echo "expected 2 api Pods, found $(echo "$pods" | grep -c .)"; exit 1; }
+      sleep 12
+      for p in $pods; do
+        r=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.status.containerStatuses[0].restartCount} {.status.phase}' 2>/dev/null) || { echo "Pod $p went away"; exit 1; }
+        [ "$r" = "0 Running" ] || { echo "Pod $p restarted (${r% *} restarts)"; exit 1; }
+      done
+  - name: api still has a liveness probe that passes while db is down
+    type: script
+    run: |
+      kind=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].livenessProbe}')
+      [ -n "$kind" ] || { echo "api has no liveness probe"; exit 1; }
+      path=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.httpGet.path}')
+      [ -n "$path" ] || exit 0
+      kubectl exec -n "$KC_NS" deploy/api -- wget -qO- -T 2 "http://127.0.0.1$path" >/dev/null 2>&1 || { echo "the liveness probe ($path) fails while db is down"; exit 1; }
+  - name: Service api sends no traffic to Pods that can't reach db
+    type: script
+    run: |
+      r=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=api -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c true || true)
+      [ "$r" = 0 ] || { echo "Service api has $r ready endpoints, but db is down"; exit 1; }
+      path=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.path}')
+      [ "$path" = /readyz ] || { echo "the readiness probe must keep checking db (/readyz), it calls \"$path\""; exit 1; }
+  - name: db is still down
+    resource: deployments
+    objName: db
+    assert:
+      - path: .spec.replicas
+        equals: 0
+        message: db was scaled up, but it's down for maintenance
