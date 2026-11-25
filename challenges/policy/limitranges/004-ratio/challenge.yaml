@@ -1,0 +1,106 @@
+id: limits-004
+title: Limits too far from the requests
+category: policy
+resource: limitranges
+resources: [deployments]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+prereqs: [limits-002]
+description: |
+  Deployment `api` in `kc-limits-004` has 0 of 2 Pods: its ReplicaSet can't create them. The namespace has a
+  LimitRange from the platform team, which you can't change.
+
+  Get `api` to **2 available replicas**. The `api` container keeps its **limits** as they are (`cpu: 1`,
+  `memory: 512Mi`): the load tests showed it needs them at peak. Change only what's needed in the Deployment.
+hints:
+  - "`kubectl describe rs -l app=api` shows the admission error. Then `kubectl describe limitrange`: which rule is it?"
+  - "`maxLimitRequestRatio` caps limit / request per container. With the limits fixed, what's the smallest request that passes for CPU and for memory?"
+  - "The rule applies to **every** container, init containers too, and a container with a limit but no request doesn't pass either."
+docs:
+  - title: Limit ranges
+    url: https://kubernetes.io/docs/concepts/policy/limit-range/
+    summary: min, max, defaults and maxLimitRequestRatio, and when admission enforces them
+    explain: limitranges.spec.limits.maxLimitRequestRatio
+  - title: Resource management for Pods and containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: Requests, limits, and how they apply to init containers
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: overcommit
+    spec:
+      limits:
+        - type: Container
+          maxLimitRequestRatio:
+            cpu: "4"
+            memory: "2"
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          initContainers:
+            - name: migrate
+              image: busybox:1.37
+              command: [sh, -c, "echo migrated"]
+              resources:
+                limits: {cpu: 200m, memory: 64Mi}
+          containers:
+            - name: api
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 100m, memory: 64Mi}
+                limits: {cpu: "1", memory: 512Mi}
+solution:
+  notes: |
+    `maxLimitRequestRatio` limits how far a container's limit may be above its request (here 4x for CPU, 2x for
+    memory). With `cpu: 1` and `memory: 512Mi` as limits, `api` needs at least `250m` and `256Mi` of requests.
+    Two more traps: the rule applies to init containers too, and a limit **without** a request is rejected
+    outright ("no request is specified"), even though the API would otherwise default the request to the limit:
+    the LimitRange check runs on what you sent. Giving `migrate` requests equal to its limits passes.
+  script: |
+    kubectl patch deployment api -n "$KC_NS" --type json -p '[
+      {"op":"replace","path":"/spec/template/spec/containers/0/resources/requests","value":{"cpu":"250m","memory":"256Mi"}},
+      {"op":"add","path":"/spec/template/spec/initContainers/0/resources/requests","value":{"cpu":"200m","memory":"64Mi"}}]'
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+checks:
+  - name: api has 2 available replicas
+    resource: deployments
+    objName: api
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.replicas
+        equals: 2
+  - name: the api container keeps its limits
+    resource: deployments
+    objName: api
+    assert:
+      - path: '.spec.template.spec.containers[?(@.name=="api")].resources.limits.cpu'
+        in: ["1", "1000m"]
+        message: the api container's CPU limit must stay 1
+      - path: '.spec.template.spec.containers[?(@.name=="api")].resources.limits.memory'
+        equals: 512Mi
+        message: the api container's memory limit must stay 512Mi
+  - name: the LimitRange is untouched
+    resource: limitranges
+    objName: overcommit
+    assert:
+      - path: .spec.limits[0].maxLimitRequestRatio.cpu
+        equals: "4"
+        message: LimitRange overcommit was changed
+      - path: .spec.limits[0].maxLimitRequestRatio.memory
+        equals: "2"
+        message: LimitRange overcommit was changed

@@ -1,0 +1,105 @@
+id: helm-020
+title: field is immutable
+category: helm
+resource: releases
+resources: [charts, deployments]
+type: troubleshoot
+difficulty: 6
+tags: [ckad, cka]
+requires: [helm]
+prereqs: [helm-008]
+description: |
+  Release `web` in `kc-helm-020` runs chart `kc-web` 0.1.0. Version **0.2.0** of the chart is in your workspace
+  (`./kc-web`): it moves to nginx `1.28-alpine` and adds the label `app.kubernetes.io/version` to everything,
+  because the dashboards group Pods by version. `helm upgrade web ./kc-web` fails with
+  `spec.selector: Invalid value ... field is immutable`.
+
+  Fix the chart and upgrade `web` to 0.2.0:
+
+  - the Pods carry `app.kubernetes.io/version: "1.28-alpine"` and run `nginx:1.28-alpine`, 1 available replica
+  - **no downtime tricks**: don't uninstall the release or delete the Deployment (kc compares its UID). The next
+    version bump must upgrade cleanly too.
+  - Service `web-kc-web` keeps sending traffic to the Pods
+hints:
+  - "`kubectl explain deployment.spec.selector`: a Deployment's selector can't change after creation. Which labels end up in it?"
+  - "The chart uses one helper for every label, the selector included. Labels that change between releases (a version) must never be in a selector."
+  - "Split the helper in two: stable `selectorLabels` (name, instance) for `spec.selector` and the Service's selector, and `labels` = selectorLabels + version for metadata and the Pod template."
+docs:
+  - title: Helm chart best practices, labels
+    url: https://helm.sh/docs/chart_best_practices/labels/
+    summary: Standard labels, and which ones are safe for selectors
+  - title: Deployments, label selector updates
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates
+    summary: Why a Deployment's selector is immutable in apps/v1
+    explain: deployments.spec.selector
+setup:
+  script: |
+    helm install web ./.kc-web-0.1.0 -n "$KC_NS" --wait > /dev/null
+    kubectl get deployment web-kc-web -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.uid"
+solution:
+  notes: |
+    In `apps/v1` a Deployment's `spec.selector` is immutable: changing it would orphan the old ReplicaSets. The chart
+    built the selector from the same helper as every other label, so adding a version label changed the selector
+    too. The common pattern is two helpers: `selectorLabels` (stable: name and instance) for selectors, and `labels`
+    (selectorLabels plus version, chart, managed-by) for metadata and the Pod template. Pod template labels can
+    change freely; they just trigger a rollout.
+  script: |
+    cat > kc-web/templates/_helpers.tpl <<'TPL'
+    {{- define "kc-web.fullname" -}}
+    {{- printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
+    {{- end -}}
+
+    {{- define "kc-web.selectorLabels" -}}
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    {{- end -}}
+
+    {{- define "kc-web.labels" -}}
+    {{ include "kc-web.selectorLabels" . }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+    {{- end -}}
+    TPL
+    sed -i '/selector:/,/template:/ s/kc-web.labels/kc-web.selectorLabels/' kc-web/templates/deployment.yaml
+    sed -i '/selector:/,/ports:/ s/kc-web.labels/kc-web.selectorLabels/' kc-web/templates/service.yaml
+    helm upgrade web ./kc-web -n "$KC_NS" --wait
+checks:
+  - name: the last revision of web is kc-web 0.2.0, deployed
+    type: helm
+    release: web
+    query: history
+    assert:
+      - path: '.items[-1:].chart'
+        equals: kc-web-0.2.0
+      - path: '.items[-1:].status'
+        equals: deployed
+  - name: web runs nginx:1.28-alpine with the version label
+    resource: deployments
+    objName: web-kc-web
+    timeout: 90s
+    assert:
+      - path: '.spec.template.spec.containers[0].image'
+        equals: nginx:1.28-alpine
+      - path: '.spec.template.metadata.labels.app\.kubernetes\.io/version'
+        equals: 1.28-alpine
+      - path: .status.availableReplicas
+        equals: 1
+      - path: .status.updatedReplicas
+        equals: 1
+  - name: the selectors don't depend on the version, and the Deployment is the original
+    type: script
+    run: |
+      uid=$(kubectl get deployment web-kc-web -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment web-kc-web is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.uid")" ] || { echo "Deployment web-kc-web was deleted and recreated"; exit 1; }
+      for sel in "deployment web-kc-web .spec.selector.matchLabels" "service web-kc-web .spec.selector"; do
+        set -- $sel
+        v=$(kubectl get "$1" "$2" -n "$KC_NS" -o jsonpath="{$3.app\.kubernetes\.io/version}")
+        [ -z "$v" ] || { echo "the $1's selector still has the version label: the next version bump fails again"; exit 1; }
+      done
+  - name: Service web-kc-web reaches the Pod
+    type: script
+    run: |
+      n=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=web-kc-web -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c true || true)
+      [ "$n" = 1 ] || { echo "Service web-kc-web has $n ready endpoints, expected 1"; exit 1; }
+cleanup:
+  helm:
+    - release: web

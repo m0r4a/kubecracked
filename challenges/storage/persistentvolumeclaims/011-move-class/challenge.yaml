@@ -1,0 +1,169 @@
+id: pvc-011
+title: Move the wiki to faster disks
+category: storage
+resource: persistentvolumeclaims
+resources: [storageclasses, deployments, pods]
+type: build
+difficulty: 7
+tags: [cka]
+requires: [default-storage]
+prereqs: [pvc-001, pvc-002]
+description: |
+  Deployment `wiki` in `kc-pvc-011` (1 replica) keeps its pages on PVC `wiki-data`, from the default StorageClass.
+  The platform team added StorageClass **`kc-pvc-011-fast`** and wants the wiki moved there. A PVC's class can't
+  be changed, so the data has to move to a new claim.
+
+  - Create PVC **`wiki-data-fast`** (class `kc-pvc-011-fast`, `ReadWriteOnce`, `100Mi`) holding **every page**
+    from `wiki-data`, byte for byte, under the same paths.
+  - `wiki` uses `wiki-data-fast`, mounted at the same path (`/srv/wiki`), with 1 available replica.
+  - Delete the old claim `wiki-data`. Don't change Deployment `wiki` other than its claim (kc checks its UID).
+
+  Nothing may write to the pages while they're copied.
+hints:
+  - "Stop the writer first: `kubectl scale deployment wiki --replicas=0`. Then a temporary Pod (or Job) that mounts both claims can copy everything with `cp -a`."
+  - "Both classes here provision node-local volumes: the copy Pod must run where the old volume is. With `WaitForFirstConsumer`, the new claim gets its volume on the node where its first Pod lands."
+  - "Switch the Deployment's volume to the new claim (`kubectl patch` or `edit`), scale it back to 1, and only then delete `wiki-data`."
+docs:
+  - title: Persistent volumes, binding
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#binding
+    summary: How claims bind to volumes, and why a claim's class can't change later
+    explain: persistentvolumeclaims.spec.storageClassName
+  - title: Storage classes, volume binding mode
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode
+    summary: WaitForFirstConsumer, and how it places a new volume where its first Pod runs
+setup:
+  script: |
+    prov=$(kubectl get sc -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.provisioner}{end}')
+    kubectl apply -f - <<YAML
+    apiVersion: storage.k8s.io/v1
+    kind: StorageClass
+    metadata:
+      name: kc-pvc-011-fast
+    provisioner: $prov
+    reclaimPolicy: Delete
+    volumeBindingMode: WaitForFirstConsumer
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: wiki-data
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: wiki
+    spec:
+      replicas: 1
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels: {app: wiki}
+      template:
+        metadata:
+          labels: {app: wiki}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: wiki
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - {name: pages, mountPath: /srv/wiki}
+          volumes:
+            - name: pages
+              persistentVolumeClaim:
+                claimName: wiki-data
+    YAML
+    kubectl rollout status deployment/wiki -n "$KC_NS" --timeout=120s
+    kubectl exec -n "$KC_NS" deploy/wiki -- sh -c '
+      mkdir -p /srv/wiki/howto /srv/wiki/runbooks
+      echo "Welcome to the wiki" > /srv/wiki/index.md
+      echo "Restart the API: kubectl rollout restart" > /srv/wiki/runbooks/api.md
+      echo "Rotate the TLS cert before it expires" > /srv/wiki/runbooks/tls.md
+      head -c 200000 /dev/urandom > /srv/wiki/howto/diagram.png
+      cd /srv/wiki && find . -type f | sort | xargs md5sum'  > "$KC_WORKSPACE/.pages"
+    kubectl get deployment wiki -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.uid"
+solution:
+  notes: |
+    A claim's StorageClass is fixed at creation, so moving data means a new claim and a copy. Stop the writer,
+    mount both claims in a throwaway Pod, copy with `cp -a`, point the Deployment at the new claim, start it, then
+    delete the old claim. With node-local volumes (local-path) the copy Pod must land on the old volume's node; the
+    scheduler does that by itself because the old volume has node affinity, and `WaitForFirstConsumer` then
+    creates the new volume on the same node.
+  script: |
+    kubectl scale deployment wiki -n "$KC_NS" --replicas=0
+    kubectl wait pod -n "$KC_NS" -l app=wiki --for=delete --timeout=60s
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: wiki-data-fast
+    spec:
+      storageClassName: kc-pvc-011-fast
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: copy
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: copy
+          image: busybox:1.37
+          command: [sh, -c, "cp -a /old/. /new/"]
+          volumeMounts:
+            - {name: old, mountPath: /old}
+            - {name: new, mountPath: /new}
+      volumes:
+        - name: old
+          persistentVolumeClaim: {claimName: wiki-data}
+        - name: new
+          persistentVolumeClaim: {claimName: wiki-data-fast}
+    YAML
+    kubectl wait pod/copy -n "$KC_NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s
+    kubectl delete pod copy -n "$KC_NS" --wait=true
+    kubectl patch deployment wiki -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/volumes/0/persistentVolumeClaim/claimName","value":"wiki-data-fast"}]'
+    kubectl scale deployment wiki -n "$KC_NS" --replicas=1
+    kubectl rollout status deployment/wiki -n "$KC_NS" --timeout=120s
+    kubectl delete pvc wiki-data -n "$KC_NS" --wait=true
+checks:
+  - name: wiki-data-fast is bound on class kc-pvc-011-fast
+    resource: persistentvolumeclaims
+    objName: wiki-data-fast
+    assert:
+      - path: .status.phase
+        equals: Bound
+      - path: .spec.storageClassName
+        equals: kc-pvc-011-fast
+  - name: wiki runs 1 replica from wiki-data-fast at /srv/wiki
+    type: script
+    timeout: 60s
+    run: |
+      uid=$(kubectl get deployment wiki -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment wiki is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.uid")" ] || { echo "Deployment wiki was deleted and recreated"; exit 1; }
+      a=$(kubectl get deployment wiki -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      [ "$a" = 1 ] || { echo "wiki has ${a:-0} available replicas"; exit 1; }
+      claim=$(kubectl get deployment wiki -n "$KC_NS" -o jsonpath='{.spec.template.spec.volumes[?(@.name=="pages")].persistentVolumeClaim.claimName}')
+      [ "$claim" = wiki-data-fast ] || { echo "wiki's volume pages uses claim \"$claim\""; exit 1; }
+  - name: every page made it, byte for byte
+    type: script
+    run: |
+      got=$(kubectl exec -n "$KC_NS" deploy/wiki -- sh -c 'cd /srv/wiki && find . -type f | sort | xargs md5sum' 2>/dev/null) || { echo "can't read the pages in wiki"; exit 1; }
+      [ "$got" = "$(cat "$KC_WORKSPACE/.pages")" ] || { echo "the pages in /srv/wiki differ from the original ones"; exit 1; }
+  - name: the old claim is gone
+    resource: persistentvolumeclaims
+    objName: wiki-data
+    absent: true
+cleanup:
+  resources:
+    - {resource: storageclasses, name: kc-pvc-011-fast}

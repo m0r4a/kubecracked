@@ -1,0 +1,134 @@
+id: node-012
+title: Built for three zones, running in two
+category: scheduling
+resource: nodes
+resources: [deployments, pods]
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+requires: [node-changes, multi-worker]
+prereqs: [node-004]
+description: |
+  The workers of this cluster are split in two zones, labelled `kubecracked.dev/zone=a` and `b`. Deployment `api`
+  in `kc-node-012` was copied from production, where it runs in three zones. Here only 2 of its 4 replicas run;
+  the other 2 are `Pending`, although both zones have plenty of room.
+
+  Get all **4 replicas** running, spread evenly over the zones of **this** cluster: the scheduler must keep the
+  difference between zones at **1 at most** (a hard rule, not a preference), with the zone label as topology key.
+  Don't change the nodes.
+hints:
+  - "`kubectl describe pod` on a Pending one: the scheduler mentions the topology spread constraint. Read the whole constraint in the Deployment."
+  - "`minDomains` says how many zones must exist before Pods may pile up. With fewer zones than that, the scheduler treats the missing ones as having 0 Pods."
+  - "Drop `minDomains` (or set it to the number of zones here) and keep `maxSkew: 1` with `whenUnsatisfiable: DoNotSchedule`."
+  - "Ended up 1 and 3? During the rollout the constraint also counted the old ReplicaSet's Pods, which then went away. `matchLabelKeys: [pod-template-hash]` makes each ReplicaSet spread on its own."
+docs:
+  - title: Pod topology spread constraints
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/
+    summary: maxSkew, minDomains, whenUnsatisfiable and how domains are counted
+    explain: pods.spec.topologySpreadConstraints.minDomains
+  - title: Well-known labels, zones
+    url: https://kubernetes.io/docs/reference/labels-annotations-taints/#topologykubernetesiozone
+    summary: How clusters usually label zones, and why spreading over them matters
+setup:
+  script: |
+    workers=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    i=0
+    for n in $workers; do
+      zone=a
+      [ $((i % 2)) = 1 ] && zone=b
+      kubectl label node "$n" kubecracked.dev/zone=$zone --overwrite
+      i=$((i + 1))
+    done
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 4
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          topologySpreadConstraints:
+            - maxSkew: 1
+              minDomains: 3
+              topologyKey: kubecracked.dev/zone
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector:
+                matchLabels: {app: api}
+          containers:
+            - name: api
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 10m, memory: 16Mi}
+    YAML
+    for _ in $(seq 1 45); do
+      p=$(kubectl get pods -n "$KC_NS" -l app=api --field-selector status.phase=Pending -o name | grep -c . || true)
+      [ "$p" = 2 ] && break
+      sleep 2
+    done
+    [ "$p" = 2 ] || { echo "expected 2 Pending api Pods, found $p"; exit 1; }
+solution:
+  notes: |
+    `minDomains: 3` tells the scheduler that 3 zones should exist. With only 2, it counts the global minimum as 0,
+    so a zone that already has 1 Pod already has a skew of 1 against the "missing" zone, and `maxSkew: 1` allows no
+    more there: 2 Pods run, 2 wait for a third zone that never comes. `minDomains` is meant to force a spread over
+    a minimum number of zones (with an autoscaler that adds nodes there); copied to a smaller cluster it blocks
+    scheduling. Without it, 4 replicas over 2 zones go 2 and 2.
+
+    One more trap: the constraint counts every Pod matching its `labelSelector`, so during a rolling update the
+    new Pods are spread around the old ones, which then disappear and leave the zones uneven (topology spread is
+    only checked when a Pod is scheduled). `matchLabelKeys: [pod-template-hash]` adds each Pod's ReplicaSet hash to
+    the selector, so every ReplicaSet spreads on its own.
+  script: |
+    kubectl patch deployment api -n "$KC_NS" --type json -p '[
+      {"op":"remove","path":"/spec/template/spec/topologySpreadConstraints/0/minDomains"},
+      {"op":"add","path":"/spec/template/spec/topologySpreadConstraints/0/matchLabelKeys","value":["pod-template-hash"]}]'
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+checks:
+  - name: api has 4 available replicas
+    resource: deployments
+    objName: api
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 4
+      - path: .status.replicas
+        equals: 4
+  - name: the scheduler still spreads api over the zones, at most 1 apart
+    type: script
+    run: |
+      c=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{range .spec.template.spec.topologySpreadConstraints[*]}{.topologyKey} {.maxSkew} {.whenUnsatisfiable} {.minDomains}{"\n"}{end}' | grep '^kubecracked.dev/zone ' || true)
+      [ -n "$c" ] || { echo "there is no topology spread constraint on kubecracked.dev/zone any more"; exit 1; }
+      set -- $c
+      [ "$2" = 1 ] && [ "$3" = DoNotSchedule ] || { echo "the zone constraint must keep maxSkew 1 and DoNotSchedule (now: maxSkew $2, $3)"; exit 1; }
+      zones=$(kubectl get nodes -l kubecracked.dev/zone -o jsonpath='{range .items[*]}{.metadata.labels.kubecracked\.dev/zone}{"\n"}{end}' | sort -u | grep -c .)
+      [ -z "${4:-}" ] || [ "$4" -le "$zones" ] || { echo "minDomains is $4, but this cluster has $zones zones"; exit 1; }
+  - name: the replicas are 2 and 2 over the zones
+    type: script
+    run: |
+      counts=$(for n in $(kubectl get pods -n "$KC_NS" -l app=api --field-selector status.phase=Running -o jsonpath='{.items[*].spec.nodeName}'); do
+        kubectl get node "$n" -o jsonpath='{.metadata.labels.kubecracked\.dev/zone}{"\n"}'
+      done | sort | uniq -c | awk '{print $1}' | sort | tr '\n' ' ')
+      [ "$counts" = "2 2 " ] || { echo "api Pods per zone: $counts"; exit 1; }
+  - name: the zones are unchanged
+    type: script
+    run: |
+      n=$(kubectl get nodes -l kubecracked.dev/zone -o name | grep -c . || true)
+      w=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name | grep -c .)
+      [ "$n" = "$w" ] || { echo "a worker lost its kubecracked.dev/zone label"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl label node "$n" kubecracked.dev/zone- >/dev/null 2>&1 || true
+    done
+  checks:
+    - name: no node keeps the kubecracked.dev/zone label
+      type: script
+      run: |
+        n=$(kubectl get nodes -l kubecracked.dev/zone -o name | grep -c . || true)
+        [ "$n" = 0 ] || { echo "$n nodes still have kubecracked.dev/zone"; exit 1; }
