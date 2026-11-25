@@ -1,0 +1,151 @@
+id: ing-009
+title: Nothing gets through the edge
+category: networking
+resource: ingresses
+resources:
+- services
+type: troubleshoot
+difficulty: 7
+tags:
+- cka
+- ckad
+requires:
+- ingress
+description: |
+  Ingress `shop` in `kc-ing-009` should send every request for `shop.kubecracked.local` to Service `shop` (port 80),
+  but nothing gets through Cilium's Ingress controller: not `/`, not `/cart/42`. There is more than one fault.
+
+  Fix the Ingress (keep its name and host). Don't change Service `shop`.
+
+  > Traffic goes through Cilium's Ingress controller, `cilium-ingress` in `kube-system`. From Pod `client`:
+  > `curl -H 'Host: shop.kubecracked.local' http://cilium-ingress.kube-system/cart/42`.
+hints:
+- 'Which controller is supposed to pick this Ingress up? `kubectl get ingressclass`: the `cilium` class isn''t the default.'
+- Then check what each path matches (`pathType`) and which port of the Service the backend names.
+- 'Three faults: no `ingressClassName: cilium`, `pathType: Exact` on `/` (only `/` itself matches), and backend port 8080 while the Service listens on 80.'
+docs:
+- title: Ingress
+  url: https://kubernetes.io/docs/concepts/services-networking/ingress/
+  summary: Ingress classes, path types and backends
+  explain: ingresses.spec.rules.http.paths.pathType
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: shop-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "shop ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: shop-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: shop
+    spec:
+      rules:
+        - host: shop.kubecracked.local
+          http:
+            paths:
+              - path: /
+                pathType: Exact
+                backend:
+                  service:
+                    name: shop
+                    port: {number: 8080}
+  waitFor:
+  - deployment/shop
+  - pod/client
+solution:
+  notes: |
+    No controller claimed the Ingress (no class, and `cilium` isn't the default class), so nothing happened at all. Then
+    `pathType: Exact` on `/` only matched `/` itself, and the backend named port 8080, which the Service doesn't have.
+    Ingress faults stack like that: fix them in the order a request meets them.
+  script: |
+    kubectl patch ingress shop -n "$KC_NS" --type json -p '[{"op":"add","path":"/spec/ingressClassName","value":"cilium"},{"op":"replace","path":"/spec/rules/0/http/paths/0/pathType","value":"Prefix"},{"op":"replace","path":"/spec/rules/0/http/paths/0/backend/service/port/number","value":80}]'
+checks:
+- name: shop.kubecracked.local/ reaches shop
+  type: exec
+  pod: client
+  timeout: 180s
+  command:
+  - curl
+  - -s
+  - -m
+  - '3'
+  - -H
+  - 'Host: shop.kubecracked.local'
+  - http://cilium-ingress.kube-system/
+  output:
+    equals: shop ok
+- name: shop.kubecracked.local/cart/42 reaches shop
+  type: exec
+  pod: client
+  timeout: 120s
+  command:
+  - curl
+  - -s
+  - -m
+  - '3'
+  - -H
+  - 'Host: shop.kubecracked.local'
+  - http://cilium-ingress.kube-system/cart/42
+  output:
+    equals: shop ok
+- name: Service shop is unchanged
+  resource: services
+  objName: shop
+  assert:
+  - path: .spec.ports[0].port
+    equals: 80
+  - path: .spec.selector.app
+    equals: shop
