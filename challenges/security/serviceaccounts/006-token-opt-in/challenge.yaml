@@ -25,6 +25,10 @@ docs:
   url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#opt-out-of-api-credential-automounting
   summary: automountServiceAccountToken on the ServiceAccount and on the Pod
   explain: serviceaccounts.automountServiceAccountToken
+- title: Service accounts
+  url: https://kubernetes.io/docs/concepts/security/service-accounts/
+  summary: What a ServiceAccount is, how its token reaches a Pod, and when a workload doesn't need one
+  explain: pods.spec.automountServiceAccountToken
 solution:
   notes: |
     `automountServiceAccountToken: false` on the ServiceAccount makes "no token" the default for its Pods, and a Pod can

@@ -24,6 +24,9 @@ docs:
   url: https://kubernetes.io/docs/concepts/policy/resource-quotas/#quota-on-object-count
   summary: Limit how many objects of a kind a namespace holds
   explain: resourcequotas.spec.hard
+- title: Configure quotas for API objects
+  url: https://kubernetes.io/docs/tasks/administer-cluster/quota-api-object/
+  summary: An object count quota step by step, and the error you get when it's full
 setup:
   manifests: |
     apiVersion: v1

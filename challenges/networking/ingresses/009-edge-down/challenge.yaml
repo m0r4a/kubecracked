@@ -28,6 +28,10 @@ docs:
   url: https://kubernetes.io/docs/concepts/services-networking/ingress/
   summary: Ingress classes, path types and backends
   explain: ingresses.spec.rules.http.paths.pathType
+- title: Ingress controllers
+  url: https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/
+  summary: Which controller serves an Ingress, IngressClasses and the default class
+  explain: ingresses.spec.ingressClassName
 setup:
   manifests: |
     apiVersion: v1

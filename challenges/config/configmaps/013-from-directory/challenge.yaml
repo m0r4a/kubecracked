@@ -15,6 +15,7 @@ description: |
   command.
 hints:
 - '`kubectl create configmap --from-file` accepts a directory, not just a file.'
+- 'Check the result with `kubectl get configmap app-conf -o yaml`: each file name is a key under `data`. A directory adds its regular files only, so the result has exactly 3 keys.'
 docs:
 - title: Configure a Pod to use a ConfigMap
   url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/

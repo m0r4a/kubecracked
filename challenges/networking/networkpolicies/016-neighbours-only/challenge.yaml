@@ -24,6 +24,9 @@ docs:
   url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
   summary: How ingress and egress rules select Pods, namespaces and ports
   explain: networkpolicies.spec.ingress
+- title: Declare Network Policy
+  url: https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/
+  summary: A walkthrough that restricts access to a Service and tests it from client Pods
 setup:
   manifests: |
     apiVersion: v1

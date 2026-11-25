@@ -39,7 +39,7 @@ categories:
     resources: [nodes, pods, secrets]
   - id: cluster
     title: Cluster
-    resources: [namespaces, events, leases, flowschemas, componentstatuses]
+    resources: [namespaces, pods, replicasets, events, leases, flowschemas, componentstatuses]
   - id: capstone
     title: Capstone
     resources: [apps]

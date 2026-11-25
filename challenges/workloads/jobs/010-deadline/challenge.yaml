@@ -16,6 +16,7 @@ description: |
   `kc verify` waits for the Job to fail because of that deadline.
 hints:
 - '`backoffLimit` counts retries, not time. A Job also has a field for its total running time.'
+- '`kubectl explain job.spec.activeDeadlineSeconds`. Don''t confuse it with the Pod field of the same name, which only bounds one Pod.'
 docs:
 - title: Jobs
   url: https://kubernetes.io/docs/concepts/workloads/controllers/job/

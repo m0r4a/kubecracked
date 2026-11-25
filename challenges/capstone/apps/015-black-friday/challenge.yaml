@@ -17,6 +17,22 @@ description: |
 
   Work through the tasks in order, like you would in a real incident: restore service, survive the peak, then
   make sure it can't happen again.
+hints:
+  - "Task 1: compare what the pipeline changed with `kubectl rollout history deployment/web` and `kubectl get svc web -o yaml`. Rolling back the Deployment isn't the whole story if the Service selects something that no longer exists."
+  - "Task 2: when a Deployment is short of replicas without Pending Pods, look one level up: `kubectl describe rs` shows why Pods can't be created. Then `kubectl describe quota compute`."
+  - "Task 3: `strategy: RollingUpdate` with `maxUnavailable: 0` needs a readiness probe to mean anything, and a PodDisruptionBudget with `maxUnavailable: 1` limits evictions."
+docs:
+  - title: Deployments, rolling back
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment
+    summary: Rollout history and undo, and how the strategy shapes a bad rollout
+    explain: deployments.spec.strategy.rollingUpdate.maxUnavailable
+  - title: Resource quotas
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+    summary: Compute quotas, and what happens to Pods that don't fit
+    explain: resourcequotas.status.used
+  - title: Specifying a disruption budget
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+    summary: minAvailable or maxUnavailable, and what a PDB protects against
 tasks:
   - title: Restore the shop
     description: |
