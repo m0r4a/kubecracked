@@ -1,0 +1,104 @@
+id: node-009
+title: Insufficient CPU on idle nodes
+category: scheduling
+resource: nodes
+resources: [deployments, limitranges, pods]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+prereqs: [node-005, limits-001]
+description: |
+  Deployment `reports` in `kc-node-009` has 3 replicas, all `Pending` with `Insufficient cpu`. The nodes are
+  nearly idle, and the Deployment doesn't even ask for CPU.
+
+  Get `reports` to **3 available replicas**. Measured usage is tiny, so every `reports` container must request
+  exactly **`50m` CPU** and **`32Mi`** of memory. The namespace's LimitRange belongs to the platform team: don't
+  change or delete it.
+hints:
+  - "`kubectl describe node` shows each node's allocatable CPU. Then `kubectl get pod -l app=reports -o yaml`: what does a Pod request, even though the Deployment says nothing?"
+  - "Something fills in requests for containers that don't set any. `kubectl get limitrange` and `kubectl describe` it."
+  - "A container's own `resources.requests` win over the LimitRange's `defaultRequest`."
+docs:
+  - title: Limit ranges
+    url: https://kubernetes.io/docs/concepts/policy/limit-range/
+    summary: Per-namespace defaults and bounds that admission writes into every container
+    explain: limitranges.spec.limits.defaultRequest
+  - title: Resource management for Pods and containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: How requests decide where Pods fit, and how limits are enforced
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: platform-defaults
+    spec:
+      limits:
+        - type: Container
+          defaultRequest:
+            cpu: "500"
+            memory: 64Mi
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: reports
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: reports}
+      template:
+        metadata:
+          labels: {app: reports}
+        spec:
+          containers:
+            - name: reports
+              image: nginx:1.27-alpine
+  script: |
+    for _ in $(seq 1 30); do
+      n=$(kubectl get pods -n "$KC_NS" -l app=reports --field-selector status.phase=Pending -o name | grep -c . || true)
+      [ "$n" = 3 ] && break
+      sleep 2
+    done
+    [ "$n" = 3 ] || { echo "the reports Pods aren't Pending"; exit 1; }
+solution:
+  notes: |
+    The LimitRange's `defaultRequest` is admitted into every container that sets no requests: here `cpu: "500"`,
+    500 whole CPUs (someone meant `500m`). No node has that much allocatable CPU, so the scheduler reports
+    `Insufficient cpu` while the nodes sit idle. The Deployment's own requests take precedence over the defaults,
+    so setting them fixes it without touching the platform's object.
+  script: |
+    kubectl set resources deployment/reports -n "$KC_NS" --requests=cpu=50m,memory=32Mi
+    kubectl rollout status deployment/reports -n "$KC_NS" --timeout=120s
+checks:
+  - name: reports has 3 available replicas
+    resource: deployments
+    objName: reports
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 3
+      - path: .status.replicas
+        equals: 3
+  - name: every reports container requests 50m CPU and 32Mi
+    resource: pods
+    selector: app=reports
+    fieldSelector: status.phase=Running
+    count: {equals: 3}
+    assert:
+      - path: '.spec.containers[*].resources.requests.cpu'
+        equals: 50m
+        each: true
+      - path: '.spec.containers[*].resources.requests.memory'
+        equals: 32Mi
+        each: true
+  - name: the LimitRange is untouched
+    resource: limitranges
+    objName: platform-defaults
+    assert:
+      - path: '.spec.limits[0].defaultRequest.memory'
+        equals: 64Mi
+        message: LimitRange platform-defaults was changed
+      - path: '.spec.limits[0].defaultRequest.cpu'
+        equals: "500"
+        message: LimitRange platform-defaults was changed

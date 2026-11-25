@@ -1,0 +1,85 @@
+id: node-008
+title: Leave a dead node faster
+category: scheduling
+resource: nodes
+resources: [deployments, pods]
+type: build
+difficulty: 4
+tags: [cka]
+prereqs: [node-003]
+description: |
+  When a node stops responding, Kubernetes waits **5 minutes** before evicting its Pods. For Deployment `payments`
+  in `kc-node-008` that's 5 minutes of lost capacity: its Pods must leave a node that is **not ready** or
+  **unreachable** after **30 seconds**.
+
+  Change `payments` (keep its 2 replicas, image and labels) so that its Pods are evicted 30 seconds after their node
+  becomes not ready or unreachable. Other Pods in the cluster keep the default.
+hints:
+  - "`kubectl get pod -l app=payments -o yaml`: look at the tolerations every Pod already has, which you never wrote."
+  - "Those two come from the `DefaultTolerationSeconds` admission plugin, which only adds them when the Pod doesn't set them itself."
+  - "Taints `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` with effect `NoExecute`; `tolerationSeconds` sets how long the Pod stays."
+docs:
+  - title: Taints and tolerations, taint based evictions
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/#taint-based-evictions
+    summary: The not-ready and unreachable taints, NoExecute and how tolerationSeconds delays the eviction
+    explain: pods.spec.tolerations.tolerationSeconds
+  - title: Well-known labels, annotations and taints
+    url: https://kubernetes.io/docs/reference/labels-annotations-taints/
+    summary: The taints the node controller sets when a node is unhealthy
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: payments
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: payments}
+      template:
+        metadata:
+          labels: {app: payments}
+        spec:
+          containers:
+            - name: payments
+              image: nginx:1.27-alpine
+  waitFor: [deployment/payments]
+solution:
+  notes: |
+    The node controller taints an unhealthy node with `node.kubernetes.io/not-ready` or
+    `node.kubernetes.io/unreachable` (effect `NoExecute`). Every Pod gets tolerations for both with
+    `tolerationSeconds: 300` from the `DefaultTolerationSeconds` admission plugin, unless it already tolerates
+    them. Setting your own with `tolerationSeconds: 30` makes the taint manager evict the Pods after 30 seconds,
+    and the Deployment replaces them on a healthy node.
+  script: |
+    kubectl patch deployment payments -n "$KC_NS" --type merge -p '{"spec":{"template":{"spec":{"tolerations":[
+      {"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":30},
+      {"key":"node.kubernetes.io/unreachable","operator":"Exists","effect":"NoExecute","tolerationSeconds":30}]}}}}'
+    kubectl rollout status deployment/payments -n "$KC_NS" --timeout=120s
+checks:
+  - name: payments has 2 available, up to date replicas running nginx:1.27-alpine
+    resource: deployments
+    objName: payments
+    timeout: 90s
+    assert:
+      - path: .status.replicas
+        equals: 2
+      - path: .status.updatedReplicas
+        equals: 2
+      - path: .status.availableReplicas
+        equals: 2
+      - path: '.spec.template.spec.containers[0].image'
+        equals: nginx:1.27-alpine
+  - name: every payments Pod leaves an unhealthy node after 30 seconds
+    type: script
+    timeout: 30s
+    run: |
+      pods=$(kubectl get pods -n "$KC_NS" -l app=payments -o jsonpath='{range .items[*]}{.metadata.name}{" "}{end}')
+      [ -n "$pods" ] || { echo "no payments Pods"; exit 1; }
+      for p in $pods; do
+        for key in not-ready unreachable; do
+          s=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath="{.spec.tolerations[?(@.key==\"node.kubernetes.io/$key\")].tolerationSeconds}")
+          e=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath="{.spec.tolerations[?(@.key==\"node.kubernetes.io/$key\")].effect}")
+          [ "$s" = 30 ] && [ "$e" = NoExecute ] || { echo "Pod $p stays ${s:-forever} seconds on a $key node"; exit 1; }
+        done
+      done

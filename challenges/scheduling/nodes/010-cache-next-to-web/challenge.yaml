@@ -1,0 +1,130 @@
+id: node-010
+title: A cache next to every web server
+category: scheduling
+resource: nodes
+resources: [deployments, pods]
+type: build
+difficulty: 5
+tags: [cka, ckad]
+requires: [multi-worker]
+prereqs: [node-006]
+description: |
+  Deployment `web` in `kc-node-010` runs 2 replicas on different nodes. Each web server talks to a local cache
+  over the node's network, so a cache on a node without `web` is wasted, and two caches on one node are wasted too.
+
+  Create Deployment **`cache`** in `kc-node-010`: 2 replicas, image `redis:7.4-alpine`, label `app=cache`.
+  The **scheduler must guarantee** (not just prefer) that:
+
+  - every `cache` Pod runs on a node that runs a `web` Pod (label `app=web`)
+  - no two `cache` Pods share a node
+
+  Don't change `web`.
+hints:
+  - "Both rules are about other Pods, so this is Pod affinity and Pod anti-affinity, not node affinity."
+  - "`requiredDuringSchedulingIgnoredDuringExecution` makes a rule hard. `topologyKey: kubernetes.io/hostname` makes \"same place\" mean the same node."
+docs:
+  - title: Inter-pod affinity and anti-affinity
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#inter-pod-affinity-and-anti-affinity
+    summary: Keep Pods together with podAffinity or apart with podAntiAffinity, per node or per zone
+    explain: pods.spec.affinity.podAffinity
+  - title: Assigning Pods to nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: nodeSelector, node affinity and Pod affinity, and how they combine
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {app: web}
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+  waitFor: [deployment/web]
+solution:
+  notes: |
+    `podAffinity` with `topologyKey: kubernetes.io/hostname` only allows nodes that already run a Pod matching
+    the selector (`app=web`); `podAntiAffinity` on `app=cache` keeps the caches apart. With
+    `requiredDuringSchedulingIgnoredDuringExecution` both are hard rules: a Pod that can't satisfy them stays
+    Pending instead of landing somewhere useless. They're only checked at scheduling time.
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cache
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {app: web}
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {app: cache}
+          containers:
+            - name: cache
+              image: redis:7.4-alpine
+checks:
+  - name: cache has 2 available replicas running redis:7.4-alpine
+    resource: deployments
+    objName: cache
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: '.spec.template.spec.containers[0].image'
+        equals: redis:7.4-alpine
+  - name: every cache Pod is on its own node, next to a web Pod
+    type: script
+    timeout: 30s
+    run: |
+      web=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}')
+      cache=$(kubectl get pods -n "$KC_NS" -l app=cache --field-selector status.phase=Running -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}')
+      [ "$(echo "$cache" | grep -c .)" = 2 ] || { echo "expected 2 running cache Pods"; exit 1; }
+      [ "$(echo "$cache" | sort -u | grep -c .)" = 2 ] || { echo "two cache Pods share a node"; exit 1; }
+      for n in $cache; do
+        echo "$web" | grep -qx "$n" || { echo "a cache Pod runs on $n, which has no web Pod"; exit 1; }
+      done
+  - name: the scheduler enforces both rules
+    resource: deployments
+    objName: cache
+    assert:
+      - path: '.spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[*].topologyKey'
+        equals: kubernetes.io/hostname
+        message: there is no required Pod affinity per node (a preference doesn't guarantee it)
+      - path: '.spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[*].labelSelector.matchLabels.app'
+        equals: web
+        message: the required Pod affinity doesn't select the web Pods
+      - path: '.spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[*].topologyKey'
+        equals: kubernetes.io/hostname
+        message: there is no required Pod anti-affinity per node (a preference doesn't guarantee it)
+  - name: web was not changed
+    resource: deployments
+    objName: web
+    assert:
+      - path: .metadata.generation
+        equals: 1
+        message: Deployment web was changed

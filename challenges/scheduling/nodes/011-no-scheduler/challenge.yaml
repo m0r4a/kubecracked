@@ -1,0 +1,70 @@
+id: node-011
+title: Pending, and not a single event
+category: scheduling
+resource: nodes
+resources: [deployments, pods]
+type: troubleshoot
+difficulty: 3
+tags: [cka, ckad]
+prereqs: [node-005]
+description: |
+  Deployment `reports` in `kc-node-011` was copied from another team's cluster. Its 2 Pods have been `Pending`
+  for a while, and unlike every other Pending Pod you've seen, `kubectl describe` shows **no events at all**: no
+  `FailedScheduling`, nothing.
+
+  Get `reports` to **2 available replicas**, scheduled by this cluster's default scheduler.
+hints:
+  - "No `FailedScheduling` event means no scheduler even tried. Who is supposed to schedule this Pod? Look through `kubectl get pod -o yaml`."
+  - "Every Pod names its scheduler in `spec.schedulerName`. Which schedulers run in `kube-system`?"
+docs:
+  - title: Kubernetes scheduler
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/
+    summary: What the scheduler does with Pods that have no node yet
+  - title: Configure multiple schedulers
+    url: https://kubernetes.io/docs/tasks/extend-kubernetes/configure-multiple-schedulers/
+    summary: How spec.schedulerName picks the scheduler that handles a Pod
+    explain: pods.spec.schedulerName
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: reports
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: reports}
+      template:
+        metadata:
+          labels: {app: reports}
+        spec:
+          schedulerName: batch-scheduler
+          containers:
+            - name: reports
+              image: nginx:1.27-alpine
+solution:
+  notes: |
+    A Pod is only picked up by the scheduler named in `spec.schedulerName` (default `default-scheduler`). The other
+    team ran a second scheduler called `batch-scheduler`; this cluster doesn't, so nobody ever looks at the Pods
+    and no event is written. Removing the field (or setting `default-scheduler`) fixes it.
+  script: |
+    kubectl patch deployment reports -n "$KC_NS" --type json -p '[{"op":"remove","path":"/spec/template/spec/schedulerName"}]'
+    kubectl rollout status deployment/reports -n "$KC_NS" --timeout=120s
+checks:
+  - name: reports has 2 available replicas
+    resource: deployments
+    objName: reports
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.replicas
+        equals: 2
+  - name: the default scheduler placed them
+    resource: pods
+    selector: app=reports
+    assert:
+      - path: .spec.schedulerName
+        equals: default-scheduler
+      - path: .spec.nodeName
+        exists: true

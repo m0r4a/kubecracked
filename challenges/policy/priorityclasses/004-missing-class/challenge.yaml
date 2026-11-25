@@ -1,0 +1,92 @@
+id: pc-004
+title: Zero Pods and no Pending ones either
+category: policy
+resource: priorityclasses
+resources: [deployments, replicasets]
+type: troubleshoot
+difficulty: 3
+tags: [cka]
+prereqs: [pc-001]
+description: |
+  Deployment `alerts` in `kc-pc-004` was installed from the platform team's manifests. It wants 2 replicas, has
+  **0**, and `kubectl get pods` shows nothing at all: not Pending, not crashing, nothing.
+
+  The platform's runbook says alerting runs at PriorityClass **`kc-pc-004-critical`**, value **`1000000`**, never
+  the global default. Get `alerts` to **2 available replicas** running at that priority. Don't remove the
+  priority from `alerts`.
+hints:
+  - "With no Pods at all, the problem is one level up. `kubectl describe` the Deployment's ReplicaSet and read its events."
+  - "A Pod that names a PriorityClass that doesn't exist is rejected at admission, so it's never created. `kubectl get priorityclass`."
+docs:
+  - title: Pod priority and preemption
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/
+    summary: PriorityClasses, how Pods reference them and how admission resolves the value
+    explain: priorityclasses.value
+  - title: ReplicaSet
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
+    summary: The controller that creates the Pods, and where its creation errors show up
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: alerts
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: alerts}
+      template:
+        metadata:
+          labels: {app: alerts}
+        spec:
+          priorityClassName: kc-pc-004-critical
+          containers:
+            - name: alerts
+              image: nginx:1.27-alpine
+solution:
+  notes: |
+    The Priority admission plugin resolves `priorityClassName` into `spec.priority` when a Pod is created. If the
+    class doesn't exist the Pod is rejected, so the ReplicaSet records a `FailedCreate` event and keeps retrying:
+    there are no Pods to look at. Creating the class lets the next retry succeed. Existing Pods never change
+    priority, but here there were none.
+  script: |
+    kubectl apply -f - <<'YAML'
+    apiVersion: scheduling.k8s.io/v1
+    kind: PriorityClass
+    metadata:
+      name: kc-pc-004-critical
+    value: 1000000
+    globalDefault: false
+    description: Alerting, from the platform runbook
+    YAML
+    kubectl rollout status deployment/alerts -n "$KC_NS" --timeout=120s
+checks:
+  - name: PriorityClass kc-pc-004-critical has value 1000000 and isn't the default
+    resource: priorityclasses
+    objName: kc-pc-004-critical
+    namespace: ""
+    assert:
+      - path: .value
+        equals: 1000000
+      - path: .globalDefault
+        notEquals: "true"
+  - name: alerts has 2 available replicas
+    resource: deployments
+    objName: alerts
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .spec.template.spec.priorityClassName
+        equals: kc-pc-004-critical
+  - name: the alerts Pods run at priority 1000000
+    resource: pods
+    selector: app=alerts
+    fieldSelector: status.phase=Running
+    count: {equals: 2}
+    assert:
+      - path: .spec.priority
+        equals: 1000000
+cleanup:
+  resources:
+    - {resource: priorityclasses, name: kc-pc-004-critical}
