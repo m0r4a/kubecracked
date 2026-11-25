@@ -36,8 +36,9 @@ instead of package globals, and per-check validation (`Check.problems`).
 - **tests** **`kc dev test --sabotage`** (done 2026-11-24): deletes a cleanup challenge's namespaces and cleanup
   resources and expects verification to fail. All 8 cleanup challenges pass it. It doesn't cover subtler shortcuts
   (recreating a protected object with the same name), which the UID guards handle per challenge.
-- **tests** **Full regression** (recipe in `docs/testing.md`): last run 2026-11-24 on Kubernetes 1.36.4, 297 challenges,
-  all green. On 1.36 it caught ops-011 (etcd 3.6 has no `etcdctl-3.5`, the restore silently did nothing and etcd
+- **tests** **Full regression** (recipe in `docs/testing.md`): last run 2026-11-25 on Kubernetes 1.36.4, 404 challenges,
+  all green (27 node challenges with `-p 1`, 377 with `-p 8 --skip node-changes,node-access`, the same with
+  `--negative`, and `--sabotage`: about 95 minutes in total). On 1.36 it caught ops-011 (etcd 3.6 has no `etcdctl-3.5`, the restore silently did nothing and etcd
   started empty, wiping the cluster); `kc dev test` now stops when the cluster is broken.
 - **tests** **Timing-sensitive challenges** (reviewed 2026-11-24): `deploy-007`, `ds-006` and `deploy-018` no longer need
   the whole rollout to fit in their 20s window (the first replaced Pod is what a wrong strategy fails on),
