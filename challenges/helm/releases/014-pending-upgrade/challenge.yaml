@@ -1,0 +1,88 @@
+id: helm-019
+title: Another operation is in progress
+category: helm
+resource: releases
+resources: [secrets, deployments]
+type: rollback
+difficulty: 5
+tags: [cka, ckad]
+requires: [helm]
+prereqs: [helm-003]
+description: |
+  The CI runner deploying release `web` (chart `./kc-web` in your workspace) to `kc-helm-019` was killed in the
+  middle of a `helm upgrade --wait`. Since then, every upgrade fails right away with:
+
+  ```
+  Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress
+  ```
+
+  Nothing is running any operation. Unblock the release **without uninstalling it** (its history must survive),
+  then ship what the team wanted, minus the broken image tag that CI was trying: **3 replicas** of the chart's
+  default image (`nginx:1.27-alpine`). The last revision must be `deployed`.
+hints:
+  - "`helm history web`: what's the status of the last revision? Helm refuses to start an operation while the last one is `pending-*`."
+  - "Helm keeps each revision in a Secret (`kubectl get secret -l owner=helm -L status`). Which operation moves the release on to a new, completed revision without uninstalling?"
+  - "`helm rollback web 1 --wait`, then `helm upgrade web ./kc-web --set replicaCount=3 --wait`."
+docs:
+  - title: helm rollback
+    url: https://helm.sh/docs/helm/helm_rollback/
+    summary: Roll a release back to a previous revision, creating a new one
+  - title: helm history
+    url: https://helm.sh/docs/helm/helm_history/
+    summary: The revisions of a release with their status and description
+  - title: helm upgrade
+    url: https://helm.sh/docs/helm/helm_upgrade/
+    summary: Upgrade flags such as --wait, --timeout and --rollback-on-failure
+setup:
+  script: |
+    helm install web ./kc-web -n "$KC_NS" --wait > /dev/null
+    ctx=()
+    [ -n "${KC_CONTEXT:-}" ] && ctx=(--kube-context "$KC_CONTEXT")
+    timeout -s KILL 12 helm "${ctx[@]}" upgrade web ./kc-web -n "$KC_NS" --set replicaCount=3 --set image.tag=1.27-alpne --wait --timeout 10m > /dev/null 2>&1 || true
+    status=$(kubectl get secret -n "$KC_NS" -l owner=helm,name=web,version=2 -o jsonpath='{.items[0].metadata.labels.status}')
+    [ "$status" = pending-upgrade ] || { echo "revision 2 is \"$status\", not pending-upgrade"; exit 1; }
+solution:
+  notes: |
+    Helm records each revision as a Secret, and an upgrade starts by writing one with status `pending-upgrade`.
+    The runner was killed before Helm could mark it `deployed` or `failed`, so Helm thinks an operation is still
+    running and refuses new ones. `helm rollback` to the last good revision writes a new, `deployed` revision and
+    unblocks the release (deleting the stuck revision's Secret works too, but rewrites history by hand). Then a
+    normal upgrade ships the change, this time with the right image.
+  script: |
+    helm rollback web 1 -n "$KC_NS" --wait
+    helm upgrade web ./kc-web -n "$KC_NS" --set replicaCount=3 --wait
+checks:
+  - name: the last revision of web is deployed, and its history survived
+    type: helm
+    release: web
+    query: history
+    assert:
+      - path: '.items[-1:].status'
+        equals: deployed
+      - path: '.items[0].revision'
+        equals: 1
+        message: the release was reinstalled, its history is gone
+  - name: web runs 3 available replicas of nginx:1.27-alpine
+    resource: deployments
+    objName: web-kc-web
+    timeout: 90s
+    assert:
+      - path: '.spec.template.spec.containers[0].image'
+        equals: nginx:1.27-alpine
+      - path: .spec.replicas
+        equals: 3
+      - path: .status.availableReplicas
+        equals: 3
+      - path: .status.updatedReplicas
+        equals: 3
+  - name: the release itself asks for 3 replicas
+    type: helm
+    release: web
+    query: allValues
+    assert:
+      - path: .replicaCount
+        equals: 3
+        message: the release's values don't say replicaCount=3, so the next upgrade would undo it
+cleanup:
+  helm:
+    - release: web

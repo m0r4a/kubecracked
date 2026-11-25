@@ -1,0 +1,216 @@
+id: cleanup-010
+title: Forty versions of the same config
+category: config
+resource: configmaps
+resources: [deployments, statefulsets, cronjobs, pods]
+type: cleanup
+difficulty: 5
+tags: [ckad, cka]
+prereqs: [cm-001]
+description: |
+  Every deploy to `kc-cleanup-010` creates new ConfigMaps (generated names with a hash), and nobody ever deletes
+  the old ones. The namespace is full of them.
+
+  Delete every ConfigMap in `kc-cleanup-010` that **no workload uses**, and keep the ones that are used, whichever
+  way they're used: volumes (projected ones too), `env.valueFrom`, `envFrom`. The workloads are Deployment `web`,
+  StatefulSet `db`, CronJob `report` and Pod `debug`. Also keep `kube-root-ca.crt`, which Kubernetes manages.
+
+  Don't touch the workloads: kc compares the UIDs of the workloads and of the ConfigMaps that must stay.
+hints:
+  - "`kubectl get deploy,sts,cronjob,pod -o yaml | grep -i configmap` gives a first idea, but check each kind of reference: `configMap.name` in volumes, `configMapKeyRef`, `configMapRef`."
+  - "A CronJob's Pod template is under `spec.jobTemplate.spec.template`. A projected volume lists its ConfigMaps under `sources`."
+docs:
+  - title: ConfigMaps
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    summary: Every way a Pod can consume a ConfigMap
+  - title: Configure a Pod to use a ConfigMap
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+    summary: env, envFrom, volumes and projected volumes with ConfigMaps
+    explain: pods.spec.volumes.projected.sources.configMap
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: web-config-7c9d2f}
+    data: {level: warn}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: web-config-5b8a1e}
+    data: {level: info}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: web-config-3f6c4d}
+    data: {level: debug}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: web-flags-9a2b7c}
+    data: {NEW_CHECKOUT: "on"}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: web-flags-1d4e8f}
+    data: {NEW_CHECKOUT: "off"}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: db-tuning-2e5f9a}
+    data: {max_connections: "200"}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: db-tuning-8c1b3d}
+    data: {max_connections: "100"}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: db-labels-4d7e2a}
+    data: {tier: data}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: report-env-6f3a9c}
+    data: {REPORT_FORMAT: pdf}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: report-env-0b5d2e}
+    data: {REPORT_FORMAT: csv}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: debug-tools-7e1c4b}
+    data: {TOOLS: "curl dig"}
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: legacy-settings}
+    data: {mode: legacy}
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              env:
+                - name: LEVEL
+                  valueFrom:
+                    configMapKeyRef: {name: web-config-7c9d2f, key: level}
+              envFrom:
+                - configMapRef: {name: web-flags-9a2b7c}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      clusterIP: None
+      selector: {app: db}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: db
+    spec:
+      serviceName: db
+      replicas: 1
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          containers:
+            - name: db
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - {name: conf, mountPath: /etc/db}
+          volumes:
+            - name: conf
+              projected:
+                sources:
+                  - configMap: {name: db-tuning-2e5f9a}
+                  - configMap: {name: db-labels-4d7e2a}
+    ---
+    apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: report
+    spec:
+      schedule: "0 3 * * *"
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: Never
+              containers:
+                - name: report
+                  image: busybox:1.37
+                  command: [sh, -c, "echo report as $REPORT_FORMAT"]
+                  envFrom:
+                    - configMapRef: {name: report-env-6f3a9c}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: debug
+    spec:
+      containers:
+        - name: debug
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - {name: tools, mountPath: /etc/tools}
+      volumes:
+        - name: tools
+          configMap: {name: debug-tools-7e1c4b}
+  waitFor: [deployment/web, statefulset/db, pod/debug]
+  script: |
+    { kubectl get configmap web-config-7c9d2f web-flags-9a2b7c db-tuning-2e5f9a db-labels-4d7e2a report-env-6f3a9c debug-tools-7e1c4b -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+      kubectl get deployment/web statefulset/db cronjob/report pod/debug -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+    } | sort > "$KC_WORKSPACE/.keep"
+solution:
+  notes: |
+    A ConfigMap can be referenced from a volume (`configMap.name`), a projected volume (`sources[].configMap`),
+    a single variable (`env[].valueFrom.configMapKeyRef`) or all its keys (`envFrom[].configMapRef`), in the Pod
+    template of any workload, including a CronJob's `jobTemplate`. Collect every name in use, then delete the
+    rest except `kube-root-ca.crt`. Kubernetes doesn't garbage collect unused ConfigMaps: generated names (kustomize,
+    Helm) need pruning (`kubectl apply --prune`) or an owner reference.
+  script: |
+    used=$( { kubectl get deploy,sts,pod -n "$KC_NS" -o json; kubectl get cronjob -n "$KC_NS" -o json; } |
+      grep -oE '"(name)": "[a-z0-9-]+"' | cut -d'"' -f4 | sort -u)
+    for cm in $(kubectl get configmap -n "$KC_NS" -o jsonpath='{.items[*].metadata.name}'); do
+      [ "$cm" = kube-root-ca.crt ] && continue
+      echo "$used" | grep -qx "$cm" || kubectl delete configmap "$cm" -n "$KC_NS"
+    done
+checks:
+  - name: only ConfigMaps in use are left
+    type: script
+    run: |
+      left=$(kubectl get configmap -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -vxE 'kube-root-ca.crt|web-config-7c9d2f|web-flags-9a2b7c|db-tuning-2e5f9a|db-labels-4d7e2a|report-env-6f3a9c|debug-tools-7e1c4b' || true)
+      [ -z "$left" ] || { echo "unused ConfigMaps still there: $(echo $left)"; exit 1; }
+  - name: the workloads and the ConfigMaps they use are the same objects
+    type: script
+    run: |
+      now=$( { kubectl get configmap web-config-7c9d2f web-flags-9a2b7c db-tuning-2e5f9a db-labels-4d7e2a report-env-6f3a9c debug-tools-7e1c4b -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+               kubectl get deployment/web statefulset/db cronjob/report pod/debug -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+             } 2>/dev/null | sort)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "a ConfigMap in use or a workload was deleted or recreated"; exit 1; }
+  - name: kube-root-ca.crt is still there
+    resource: configmaps
+    objName: kube-root-ca.crt

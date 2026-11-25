@@ -1,0 +1,103 @@
+id: cleanup-009
+title: Bindings for people who left
+category: security
+resource: clusterrolebindings
+resources: [serviceaccounts, namespaces]
+type: cleanup
+difficulty: 5
+tags: [cka, cks]
+prereqs: [crole-001]
+description: |
+  Two teams were offboarded: their namespaces `kc-cleanup-009-old1` and `kc-cleanup-009-old2` are gone. Their
+  ClusterRoleBindings are not, and they're dangerous: anyone who creates a namespace with the same name and a
+  ServiceAccount with the same name gets those permissions back.
+
+  Among the ClusterRoleBindings whose name starts with **`kc-cleanup-009-`**, delete every one whose subjects are
+  **all ServiceAccounts that don't exist** (their namespace is gone, or the ServiceAccount itself is). Keep every
+  other binding exactly as it is, and keep the ClusterRoles (other bindings share them): kc compares UIDs, so
+  deleting and recreating won't pass.
+hints:
+  - "`kubectl get clusterrolebindings -o wide` lists the subjects. Then check each ServiceAccount with `kubectl get sa NAME -n NS`."
+  - "Groups and users aren't objects in the cluster: a binding to a group is not dangling. A binding with one live and one dead subject still grants something real: keep it."
+docs:
+  - title: Using RBAC authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: ClusterRoleBindings, their subjects, and why deleting a ServiceAccount doesn't delete its bindings
+    explain: clusterrolebindings.subjects
+  - title: RBAC good practices
+    url: https://kubernetes.io/docs/concepts/security/rbac-good-practices/
+    summary: Least privilege and periodic review of bindings
+setup:
+  script: |
+    for ns in kc-cleanup-009-old1 kc-cleanup-009-old2; do
+      kubectl create namespace "$ns"
+    done
+    kubectl create serviceaccount ci -n "$KC_NS"
+    kubectl create serviceaccount auditor -n "$KC_NS"
+    kubectl create serviceaccount deployer -n kc-cleanup-009-old1
+    kubectl create serviceaccount reader -n kc-cleanup-009-old2
+    kubectl create serviceaccount gone -n "$KC_NS"
+    kubectl create clusterrole kc-cleanup-009-deploy --verb=get,list,create,update --resource=deployments
+    kubectl create clusterrole kc-cleanup-009-read --verb=get,list,watch --resource=pods,services
+    kubectl create clusterrolebinding kc-cleanup-009-ci --clusterrole=kc-cleanup-009-deploy --serviceaccount="$KC_NS:ci"
+    kubectl create clusterrolebinding kc-cleanup-009-old1-deployer --clusterrole=kc-cleanup-009-deploy --serviceaccount=kc-cleanup-009-old1:deployer
+    kubectl create clusterrolebinding kc-cleanup-009-old2-reader --clusterrole=kc-cleanup-009-read --serviceaccount=kc-cleanup-009-old2:reader
+    kubectl create clusterrolebinding kc-cleanup-009-gone --clusterrole=kc-cleanup-009-read --serviceaccount="$KC_NS:gone"
+    kubectl create clusterrolebinding kc-cleanup-009-oncall --clusterrole=kc-cleanup-009-read --group=oncall
+    kubectl create clusterrolebinding kc-cleanup-009-audit --clusterrole=kc-cleanup-009-read --serviceaccount="$KC_NS:auditor" --serviceaccount=kc-cleanup-009-old2:reader
+    kubectl delete serviceaccount gone -n "$KC_NS"
+    kubectl delete namespace kc-cleanup-009-old1 kc-cleanup-009-old2 --wait=true
+    kubectl get clusterrolebinding kc-cleanup-009-ci kc-cleanup-009-oncall kc-cleanup-009-audit -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' > "$KC_WORKSPACE/.keep"
+    kubectl get clusterrole kc-cleanup-009-deploy kc-cleanup-009-read -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' >> "$KC_WORKSPACE/.keep"
+    kubectl get serviceaccount ci auditor -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' >> "$KC_WORKSPACE/.keep"
+    sort -o "$KC_WORKSPACE/.keep" "$KC_WORKSPACE/.keep"
+solution:
+  notes: |
+    Deleting a namespace or a ServiceAccount never touches the cluster-scoped bindings that name it: RBAC
+    subjects are just names. A dangling binding grants nothing today, but whoever recreates that namespace and
+    ServiceAccount inherits its permissions. `old1-deployer`, `old2-reader` and `gone` only name ServiceAccounts
+    that no longer exist. `oncall` binds a group (groups come from authentication, not from objects), and
+    `audit` still has a live subject, so both stay.
+  script: |
+    kubectl delete clusterrolebinding kc-cleanup-009-old1-deployer kc-cleanup-009-old2-reader kc-cleanup-009-gone
+checks:
+  - name: no binding is left for ServiceAccounts that don't exist
+    type: script
+    run: |
+      left=""
+      for b in $(kubectl get clusterrolebindings -o name | sed -n 's|.*/\(kc-cleanup-009-.*\)|\1|p'); do
+        subjects=$(kubectl get clusterrolebinding "$b" -o jsonpath='{range .subjects[*]}{.kind}/{.namespace}/{.name}{"\n"}{end}')
+        live=0
+        while IFS=/ read -r kind ns name; do
+          [ -n "$kind" ] || continue
+          if [ "$kind" != ServiceAccount ] || kubectl get serviceaccount "$name" -n "$ns" >/dev/null 2>&1; then live=1; fi
+        done <<< "$subjects"
+        [ "$live" = 1 ] || left="$left $b"
+      done
+      [ -z "$left" ] || { echo "still there:$left"; exit 1; }
+  - name: the other bindings, the ClusterRoles and the live ServiceAccounts are the same objects
+    type: script
+    run: |
+      now=$( { kubectl get clusterrolebinding kc-cleanup-009-ci kc-cleanup-009-oncall kc-cleanup-009-audit -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+               kubectl get clusterrole kc-cleanup-009-deploy kc-cleanup-009-read -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+               kubectl get serviceaccount ci auditor -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+             } 2>/dev/null | sort)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "something that had to stay was deleted or recreated"; exit 1; }
+  - name: the live bindings still work
+    type: can-i
+    as: system:serviceaccount:kc-cleanup-009:auditor
+    verb: list
+    resource: pods
+    namespace: ""
+    expect: true
+cleanup:
+  namespaces: [kc-cleanup-009-old1, kc-cleanup-009-old2]
+  resources:
+    - {resource: clusterrolebindings, name: kc-cleanup-009-ci}
+    - {resource: clusterrolebindings, name: kc-cleanup-009-old1-deployer}
+    - {resource: clusterrolebindings, name: kc-cleanup-009-old2-reader}
+    - {resource: clusterrolebindings, name: kc-cleanup-009-gone}
+    - {resource: clusterrolebindings, name: kc-cleanup-009-oncall}
+    - {resource: clusterrolebindings, name: kc-cleanup-009-audit}
+    - {resource: clusterroles, name: kc-cleanup-009-deploy}
+    - {resource: clusterroles, name: kc-cleanup-009-read}
