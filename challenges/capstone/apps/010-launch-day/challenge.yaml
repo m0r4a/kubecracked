@@ -1,0 +1,249 @@
+id: capstone-010
+title: Launch day
+category: capstone
+resource: apps
+resources:
+- deployments
+- services
+- networkpolicies
+- horizontalpodautoscalers
+- poddisruptionbudgets
+type: build
+difficulty: 8
+tags:
+- cka
+- ckad
+prereqs:
+- deploy-006
+- netpol-002
+- hpa-001
+- pdb-001
+requires:
+- cilium
+- metrics
+description: |
+  The `shop` team launches today in `kc-capstone-010`. Their nginx configuration is ready in ConfigMap `shop-conf`:
+  it serves the shop on `/` and a health check on `/healthz`. Pod `client` (label `role: frontend`) is their
+  frontend; Pod `stranger` (label `role: stranger`) is anyone else.
+
+  Take the shop from nothing to production in three tasks.
+tasks:
+- title: Ship it
+  description: |
+    Create Deployment `shop`: 3 replicas of `nginx:1.27-alpine` using ConfigMap `shop-conf` as its nginx configuration
+    (mounted at `/etc/nginx/conf.d`), with a readiness probe on HTTP `/healthz` port 80 and a CPU request of `100m` per
+    container. Expose it as Service `shop` on port 80. `client` must get the shop from `http://shop`.
+  solution:
+    notes: A readiness probe on a cheap health endpoint keeps Pods out of the Service until nginx answers; the CPU request is what the autoscaler of task 3 will measure against.
+    manifests: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: shop
+      spec:
+        replicas: 3
+        selector:
+          matchLabels: {app: shop}
+        template:
+          metadata:
+            labels: {app: shop}
+          spec:
+            containers:
+              - name: web
+                image: nginx:1.27-alpine
+                resources:
+                  requests: {cpu: 100m}
+                readinessProbe:
+                  httpGet: {path: /healthz, port: 80}
+                  periodSeconds: 2
+                volumeMounts:
+                  - name: conf
+                    mountPath: /etc/nginx/conf.d
+            volumes:
+              - name: conf
+                configMap:
+                  name: shop-conf
+      ---
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: shop
+      spec:
+        selector: {app: shop}
+        ports:
+          - port: 80
+  checks:
+  - name: every request to http://shop gets the shop
+    type: script
+    timeout: 90s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://shop || echo failed; done' | sort -u | tr '\n' ' ')
+      [ "$got" = "shop v1 " ] || { echo "answers: $got"; exit 1; }
+  - name: shop runs 3 available replicas
+    resource: deployments
+    objName: shop
+    timeout: 90s
+    assert:
+    - path: .status.availableReplicas
+      equals: 3
+  - name: readiness on /healthz, 100m CPU requested
+    resource: deployments
+    objName: shop
+    assert:
+    - path: .spec.template.spec.containers[0].readinessProbe.httpGet.path
+      equals: /healthz
+    - path: .spec.template.spec.containers[0].resources.requests.cpu
+      equals: 100m
+- title: Only the frontend
+  description: 'Make `shop` reachable only from Pods labelled `role: frontend`: `client` still gets it, `stranger` must not.'
+  solution:
+    notes: One ingress policy selecting the shop Pods, allowing only the frontend's label.
+    manifests: |
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: shop-from-frontend
+      spec:
+        podSelector: {matchLabels: {app: shop}}
+        policyTypes: [Ingress]
+        ingress:
+          - from:
+              - podSelector:
+                  matchLabels: {role: frontend}
+            ports:
+              - {protocol: TCP, port: 80}
+  checks:
+  - name: client reaches the shop
+    type: exec
+    pod: client
+    timeout: 45s
+    command:
+    - wget
+    - -qO-
+    - -T
+    - '3'
+    - http://shop
+  - name: stranger can't reach the shop
+    type: exec
+    pod: stranger
+    timeout: 20s
+    command:
+    - wget
+    - -qO-
+    - -T
+    - '3'
+    - http://shop
+    fail: true
+- title: Ready for the rush
+  description: |
+    - HorizontalPodAutoscaler `shop`: 70% average CPU, between **3** and **10** replicas, and it must be working.
+    - PodDisruptionBudget `shop`: at least **2** `shop` Pods available during voluntary disruptions like node drains.
+  solution:
+    notes: The HPA keeps at least 3 replicas and adds more under load; the budget lets drains take one Pod at a time out of those 3.
+    manifests: |
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: shop
+      spec:
+        scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: shop}
+        minReplicas: 3
+        maxReplicas: 10
+        metrics:
+          - type: Resource
+            resource:
+              name: cpu
+              target: {type: Utilization, averageUtilization: 70}
+      ---
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata:
+        name: shop
+      spec:
+        minAvailable: 2
+        selector:
+          matchLabels: {app: shop}
+  checks:
+  - name: the autoscaler targets 70% CPU, 3 to 10 replicas
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: shop
+    assert:
+    - path: .spec.scaleTargetRef.name
+      equals: shop
+    - path: .spec.minReplicas
+      equals: 3
+    - path: .spec.maxReplicas
+      equals: 10
+    - path: .spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization
+      equals: 70
+  - name: the autoscaler reads the metrics
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: shop
+    timeout: 150s
+    assert:
+    - path: .status.conditions[?(@.type=="ScalingActive")].status
+      equals: 'True'
+  - name: the budget keeps 2 of 3 shop Pods
+    resource: poddisruptionbudgets
+    objName: shop
+    timeout: 30s
+    assert:
+    - path: .status.expectedPods
+      equals: 3
+    - path: .status.desiredHealthy
+      equals: 2
+hints:
+- 'Task by task: `kubectl create deployment --dry-run=client -o yaml` is a good start, then add the volume, probe and requests.'
+- 'Task 2 is one NetworkPolicy on `app: shop`. Task 3 is an autoscaling/v2 HPA and a policy/v1 PodDisruptionBudget.'
+docs:
+- title: Deployments
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+  summary: Rollouts, strategies and the status a Deployment reports
+- title: Network Policies
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+  summary: How ingress and egress rules select Pods, namespaces and ports
+  explain: networkpolicies.spec.ingress
+- title: Horizontal Pod Autoscaling
+  url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+  summary: How the HPA scales on CPU, and why it needs requests
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: shop-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; location = /healthz { return 200 "ok\n"; } location / { return 200 "shop v1\n"; } }
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {role: frontend}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: stranger
+      labels: {role: stranger}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - pod/client
+  - pod/stranger
+solution:
+  notes: |
+    A production-ready Deployment is more than replicas: readiness keeps broken Pods out of traffic, requests let the
+    scheduler and the autoscaler do their jobs, a NetworkPolicy narrows who can talk to it, and a budget keeps
+    maintenance from taking too much at once.

@@ -1,0 +1,267 @@
+id: capstone-013
+title: Harden the legacy app
+category: capstone
+resource: apps
+resources:
+- deployments
+- namespaces
+- serviceaccounts
+- rolebindings
+- networkpolicies
+type: fix
+difficulty: 8
+tags:
+- cks
+prereqs:
+- pods-023
+- sa-001
+- netpol-002
+requires:
+- cilium
+description: |
+  Deployment `legacy` in `kc-capstone-013` (behind Service `legacy`, port 80) was deployed years ago: it runs as root,
+  privileged, with a ServiceAccount bound to `edit`. An audit wants it hardened in three steps, without breaking it:
+  Pod `client` (label `app: client`) must keep getting its page.
+tasks:
+- title: Restricted Pod Security
+  description: |
+    Make namespace `kc-capstone-013` **enforce** the `restricted` Pod Security Standard, with `legacy` running 2 available
+    replicas that comply. `kc verify` restarts `legacy` to prove its Pods are admitted, and checks that a privileged Pod
+    is now rejected.
+  solution:
+    notes: 'The image already runs as a non-root user on 8080, so the restricted profile only needs the security settings: no privilege, no escalation, all capabilities dropped, RuntimeDefault seccomp, runAsNonRoot.'
+    script: |
+      kubectl label namespace "$KC_NS" pod-security.kubernetes.io/enforce=restricted --overwrite
+      kubectl apply -n "$KC_NS" -f - <<'YAML'
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: legacy
+      spec:
+        replicas: 2
+        selector:
+          matchLabels: {app: legacy}
+        template:
+          metadata:
+            labels: {app: legacy}
+          spec:
+            serviceAccountName: legacy
+            securityContext:
+              runAsNonRoot: true
+              seccompProfile: {type: RuntimeDefault}
+            containers:
+              - name: web
+                image: nginxinc/nginx-unprivileged:1.27-alpine
+                ports:
+                  - containerPort: 8080
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities: {drop: [ALL]}
+      YAML
+      kubectl rollout status deployment/legacy -n "$KC_NS" --timeout=120s
+  checks:
+  - name: the namespace enforces restricted
+    resource: namespaces
+    objName: kc-capstone-013
+    namespace: ''
+    assert:
+    - path: .metadata.labels.pod-security\.kubernetes\.io/enforce
+      equals: restricted
+  - name: a privileged Pod is rejected
+    type: script
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name --overrides='{"spec":{"containers":[{"name":"kc-probe","image":"busybox:1.37","securityContext":{"privileged":true}}]}}' 2>&1) && { echo "a privileged Pod is still accepted"; exit 1; }
+      echo "$out" | grep -q PodSecurity || { echo "the Pod was rejected, but not by Pod Security: $out"; exit 1; }
+  - name: legacy's Pods are admitted after a restart
+    type: script
+    timeout: 120s
+    run: |
+      kubectl rollout restart deployment/legacy -n "$KC_NS" > /dev/null
+      kubectl rollout status deployment/legacy -n "$KC_NS" --timeout=25s > /dev/null 2>&1 || { echo "legacy's new Pods don't come up under restricted"; exit 1; }
+  - name: client still gets the page
+    type: exec
+    pod: client
+    timeout: 45s
+    command:
+    - wget
+    - -qO-
+    - -T
+    - '3'
+    - http://legacy
+- title: No keys to the cluster
+  description: '`legacy` never calls the Kubernetes API: its Pods must not get an API token, and ServiceAccount `legacy` must not be allowed anything in the namespace.'
+  solution:
+    notes: 'Remove the binding (least privilege: no binding at all) and stop mounting the token.'
+    script: |
+      kubectl delete rolebinding legacy-edit -n "$KC_NS"
+      kubectl patch deployment legacy -n "$KC_NS" -p '{"spec":{"template":{"spec":{"automountServiceAccountToken":false}}}}'
+      kubectl rollout status deployment/legacy -n "$KC_NS" --timeout=120s
+  checks:
+  - name: legacy has no token
+    type: exec
+    selector: app=legacy
+    timeout: 60s
+    command:
+    - sh
+    - -c
+    - test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+  - name: legacy can't list Pods
+    type: can-i
+    as: system:serviceaccount:kc-capstone-013:legacy
+    verb: list
+    resource: pods
+    expect: false
+  - name: legacy can't read Secrets
+    type: can-i
+    as: system:serviceaccount:kc-capstone-013:legacy
+    verb: get
+    resource: secrets
+    expect: false
+  - name: client still gets the page
+    type: exec
+    pod: client
+    timeout: 45s
+    command:
+    - wget
+    - -qO-
+    - -T
+    - '3'
+    - http://legacy
+- title: Only the client
+  description: 'Make `legacy` reachable only from Pods labelled `app: client`. Pod `stranger` must not reach it.'
+  solution:
+    notes: Policies see the container port, 8080, not the Service's 80.
+    manifests: |
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: legacy-from-client
+      spec:
+        podSelector: {matchLabels: {app: legacy}}
+        policyTypes: [Ingress]
+        ingress:
+          - from:
+              - podSelector:
+                  matchLabels: {app: client}
+            ports:
+              - {protocol: TCP, port: 8080}
+  checks:
+  - name: client still gets the page
+    type: exec
+    pod: client
+    timeout: 45s
+    command:
+    - wget
+    - -qO-
+    - -T
+    - '3'
+    - http://legacy
+  - name: stranger can't reach legacy
+    type: exec
+    pod: stranger
+    timeout: 20s
+    command:
+    - wget
+    - -qO-
+    - -T
+    - '3'
+    - http://legacy
+    fail: true
+hints:
+- 'Task 1: the label is `pod-security.kubernetes.io/enforce: restricted`. A server dry run of the Deployment''s Pod spec, or the rollout''s events, list what the profile rejects.'
+- 'Task 2: delete RoleBinding `legacy-edit`; `automountServiceAccountToken: false` in the Pod template. Task 3: the container listens on 8080.'
+docs:
+- title: Pod Security Standards
+  url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  summary: What the baseline and restricted profiles allow
+- title: Enforce Pod Security Standards with namespace labels
+  url: https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/
+  summary: The enforce, audit and warn labels
+- title: Network Policies
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+  summary: How ingress and egress rules select Pods, namespaces and ports
+  explain: networkpolicies.spec.ingress
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: legacy
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: legacy-edit
+    subjects:
+      - kind: ServiceAccount
+        name: legacy
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: edit
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: legacy
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: legacy}
+      template:
+        metadata:
+          labels: {app: legacy}
+        spec:
+          serviceAccountName: legacy
+          containers:
+            - name: web
+              image: nginxinc/nginx-unprivileged:1.27-alpine
+              ports:
+                - containerPort: 8080
+              securityContext:
+                runAsUser: 0
+                privileged: true
+                allowPrivilegeEscalation: true
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: legacy
+    spec:
+      selector: {app: legacy}
+      ports:
+        - port: 80
+          targetPort: 8080
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: stranger
+      labels: {app: stranger}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor:
+  - deployment/legacy
+  - pod/client
+  - pod/stranger
+solution:
+  notes: |
+    Hardening in layers: Pod Security stops dangerous Pod specs at admission, removing the token and the binding takes
+    away what a compromised Pod could do with the API, and a NetworkPolicy limits who can reach it. Each step keeps the
+    app serving, which is the real constraint in practice.

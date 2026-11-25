@@ -1,0 +1,181 @@
+id: capstone-011
+title: The 3 a.m. page
+category: capstone
+resource: apps
+resources:
+- deployments
+- services
+- networkpolicies
+type: incident
+difficulty: 8
+tags:
+- cka
+- ckad
+prereqs:
+- svc-004
+- netpol-002
+- deploy-002
+requires:
+- cilium
+description: |
+  **PAGER**: `api` is down in `kc-capstone-011`. The frontend (Pod `client`, label `role: frontend`) gets nothing from
+  `http://api`. Last night someone ran a cost-saving script, someone else "tidied up" the Service, and security
+  tightened the network policies. Nobody remembers the details.
+
+  Restore service: `client` gets the API's page from `http://api`, served by **2** available replicas. The security
+  rules stay: policy `default-deny` stays as it is, and only `role: frontend` Pods may reach `api` (Pod `stranger`
+  must not). There is more than one fault.
+hints:
+- 'Walk the path: are there Pods? Does the Service find them? Does the policy let the traffic in on the right port?'
+- '`kubectl get deploy api`, `kubectl get endpointslices -l kubernetes.io/service-name=api` and `kubectl describe networkpolicy allow-frontend`.'
+- 'Three faults: the Deployment was scaled to 0, the Service selects `app: apl`, and `allow-frontend` opens port 8080 while nginx listens on 80.'
+docs:
+- title: Debug Services
+  url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+  summary: 'Step by step: endpoints, selectors, ports and DNS'
+- title: Network Policies
+  url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+  summary: How ingress and egress rules select Pods, namespaces and ports
+  explain: networkpolicies.spec.ingress
+- title: Deployments
+  url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+  summary: Rollouts, strategies and the status a Deployment reports
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: api-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "api ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 0
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - name: http
+                  containerPort: 80
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts:
+                - name: conf
+                  mountPath: /etc/nginx/conf.d
+          volumes:
+            - name: conf
+              configMap:
+                name: api-conf
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: apl}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {role: frontend}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: stranger
+      labels: {role: stranger}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: default-deny
+    spec:
+      podSelector: {}
+      policyTypes: [Ingress]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-frontend
+    spec:
+      podSelector: {matchLabels: {app: api}}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {role: frontend}
+          ports:
+            - {protocol: TCP, port: 8080}
+  waitFor:
+  - pod/client
+  - pod/stranger
+solution:
+  notes: |
+    Outages at 3 a.m. are rarely one fault. Walk the request's path and fix each hop: Pods (scaled to 0), Service
+    (selector typo, so no endpoints), NetworkPolicy (wrong port: policies see the container port). Fixing one and
+    retesting shows the next. The rules that stay (`default-deny`, frontend only) are why the fix is in `allow-frontend`,
+    not in deleting policies.
+  script: |
+    kubectl scale deployment api -n "$KC_NS" --replicas=2
+    kubectl patch service api -n "$KC_NS" -p '{"spec":{"selector":{"app":"api"}}}'
+    kubectl patch networkpolicy allow-frontend -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/ingress/0/ports/0/port","value":80}]'
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+checks:
+- name: every request from client gets the API
+  type: script
+  timeout: 90s
+  run: |
+    got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://api || echo failed; done' | sort -u | tr '\n' ' ')
+    [ "$got" = "api ok " ] || { echo "answers: $got"; exit 1; }
+- name: api runs 2 available replicas
+  resource: deployments
+  objName: api
+  timeout: 60s
+  assert:
+  - path: .status.availableReplicas
+    equals: 2
+- name: stranger can't reach api
+  type: exec
+  pod: stranger
+  timeout: 20s
+  command:
+  - wget
+  - -qO-
+  - -T
+  - '3'
+  - http://api
+  fail: true
+- name: default-deny is unchanged
+  resource: networkpolicies
+  objName: default-deny
+  assert:
+  - path: .metadata.generation
+    equals: 1
+    message: default-deny was changed
