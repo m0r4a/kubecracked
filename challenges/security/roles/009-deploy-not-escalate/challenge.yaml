@@ -1,0 +1,138 @@
+id: role-010
+title: Deploy, but never escalate
+category: security
+resource: roles
+resources:
+- rolebindings
+- namespaces
+type: rbac
+difficulty: 7
+tags:
+- cka
+- cks
+prereqs:
+- role-001
+description: |
+  The CI pipeline's ServiceAccount `ci` in `kc-role-010` is bound to the built-in `admin` ClusterRole (RoleBinding
+  `ci-admin`), "to make it work". Security wants least privilege. In `kc-role-010`, `ci` must be able to:
+
+  - create, update, patch and delete Deployments, and get, list and watch Deployments and Pods;
+
+  and must **not** be able to:
+
+  - read Secrets, create Roles or RoleBindings, or open a shell in a Pod;
+  - escalate through its Deployments: the namespace must **enforce** the `baseline` Pod Security Standard, so that
+    privileged Pods are rejected.
+hints:
+- 'Replace the binding to `admin` with your own Role and RoleBinding: `admin` can manage RBAC in the namespace and read Secrets.'
+- 'Whoever can create Deployments can create any Pod through them: Pod Security (`pod-security.kubernetes.io/enforce: baseline`) is what stops a privileged one.'
+docs:
+- title: 'RBAC: privilege escalation prevention'
+  url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#privilege-escalation-prevention-and-bootstrapping
+  summary: Why creating workloads or bindings can mean more power
+  explain: roles.rules
+- title: Pod Security Standards
+  url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  summary: What the baseline and restricted profiles allow
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: ci
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: ci-admin
+    subjects: [{kind: ServiceAccount, name: ci}]
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: admin}
+solution:
+  notes: |
+    `admin` lets its holder manage Roles and RoleBindings in the namespace and read every Secret: far more than a
+    pipeline needs. A Role scoped to Deployments (and reading Pods) covers it. But creating Deployments still means
+    creating Pods with any spec, so the namespace's Pod Security level is what keeps `ci` from running a privileged Pod
+    and taking over a node: RBAC and admission work together.
+  script: |
+    kubectl delete rolebinding ci-admin -n "$KC_NS"
+    kubectl label namespace "$KC_NS" pod-security.kubernetes.io/enforce=baseline --overwrite
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: ci-deployer
+    rules:
+      - apiGroups: [apps]
+        resources: [deployments]
+        verbs: [get, list, watch, create, update, patch, delete]
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list, watch]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: ci-deployer
+    subjects: [{kind: ServiceAccount, name: ci}]
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-deployer}
+    YAML
+checks:
+- name: ci can create deployments
+  type: can-i
+  as: system:serviceaccount:kc-role-010:ci
+  verb: create
+  resource: deployments
+  group: apps
+  expect: true
+- name: ci can patch deployments
+  type: can-i
+  as: system:serviceaccount:kc-role-010:ci
+  verb: patch
+  resource: deployments
+  group: apps
+  expect: true
+- name: ci can delete deployments
+  type: can-i
+  as: system:serviceaccount:kc-role-010:ci
+  verb: delete
+  resource: deployments
+  group: apps
+  expect: true
+- name: ci can list pods
+  type: can-i
+  as: system:serviceaccount:kc-role-010:ci
+  verb: list
+  resource: pods
+  expect: true
+- name: ci cannot read secrets
+  type: can-i
+  as: system:serviceaccount:kc-role-010:ci
+  verb: get
+  resource: secrets
+  expect: false
+- name: ci cannot create rolebindings
+  type: can-i
+  as: system:serviceaccount:kc-role-010:ci
+  verb: create
+  resource: rolebindings
+  group: rbac.authorization.k8s.io
+  expect: false
+- name: ci cannot create roles
+  type: can-i
+  as: system:serviceaccount:kc-role-010:ci
+  verb: create
+  resource: roles
+  group: rbac.authorization.k8s.io
+  expect: false
+- name: ci cannot exec into pods
+  type: can-i
+  as: system:serviceaccount:kc-role-010:ci
+  verb: create
+  resource: pods
+  subresource: exec
+  expect: false
+- name: privileged Pods are rejected
+  type: script
+  run: |
+    out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o name --overrides='{"spec":{"containers":[{"name":"kc-probe","image":"busybox:1.37","securityContext":{"privileged":true}}]}}' 2>&1) && { echo "a privileged Pod is still accepted"; exit 1; }
+    echo "$out" | grep -q PodSecurity || { echo "the Pod was rejected, but not by Pod Security: $out"; exit 1; }

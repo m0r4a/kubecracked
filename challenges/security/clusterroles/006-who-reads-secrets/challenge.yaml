@@ -1,0 +1,140 @@
+id: crole-006
+title: Who can read the secrets?
+category: security
+resource: clusterroles
+resources:
+- rolebindings
+- serviceaccounts
+- roles
+type: troubleshoot
+difficulty: 7
+tags:
+- cka
+- cks
+prereqs:
+- crole-001
+description: |
+  An audit asks a precise question about namespace `kc-crole-006`: **which of its ServiceAccounts can read (`get`)
+  Secrets there?** Permissions come from several RoleBindings, some to Roles and some to built-in ClusterRoles.
+
+  Write the ServiceAccount names (just the name, like `ci`), **one per line**, into `answer.txt` in the workspace.
+  Don't change any permission: answer the question as things stand.
+hints:
+- '`kubectl auth can-i get secrets --as=system:serviceaccount:kc-crole-006:<name> -n kc-crole-006`, for every ServiceAccount (`kubectl get sa`).'
+- 'Don''t trust names: what do the built-in `edit`, `view` and `admin` allow on Secrets? And don''t forget the ServiceAccount every namespace has.'
+docs:
+- title: 'RBAC: user-facing roles'
+  url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles
+  summary: What view, edit and admin allow, Secrets included
+  explain: clusterroles.rules
+- title: kubectl auth can-i
+  url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/
+  summary: Ask the API server what a subject may do, impersonating it
+files:
+  answer.txt: ''
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: ci
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: monitor
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: backup
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: intern
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: secret-reader
+    rules:
+      - apiGroups: [""]
+        resources: [secrets]
+        verbs: [get, list]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: pod-reader
+    rules:
+      - apiGroups: [""]
+        resources: [pods, pods/log]
+        verbs: [get, list]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: backup-secrets
+    subjects: [{kind: ServiceAccount, name: backup}]
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: secret-reader}
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: ci-deploys
+    subjects: [{kind: ServiceAccount, name: ci}]
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edit}
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: monitor-view
+    subjects: [{kind: ServiceAccount, name: monitor}]
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: intern-pods
+    subjects: [{kind: ServiceAccount, name: intern}]
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: pod-reader}
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: legacy-setup
+    subjects: [{kind: ServiceAccount, name: default}]
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: admin}
+    ---
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: db-password
+    stringData: {password: hunter2}
+solution:
+  notes: |
+    `backup` reads Secrets through its Role; `ci` through `edit`, which includes Secrets (that's why `edit` is powerful:
+    it can read every credential in the namespace); `default` through `admin`, from a forgotten binding. `view`
+    deliberately excludes Secrets, so `monitor` can't, and `intern` only reads Pods. Asking the API server with
+    `kubectl auth can-i --as` is more reliable than reading bindings by eye.
+  script: |
+    printf 'backup\nci\ndefault\n' > "$KC_WORKSPACE/answer.txt"
+checks:
+- name: answer.txt lists exactly the ServiceAccounts that can read Secrets
+  type: script
+  run: |
+    got=$(grep -v '^[[:space:]]*#' "$KC_WORKSPACE/answer.txt" | tr 'A-Z, ' 'a-z\n\n' | sed 's/.*://; /^$/d' | sort -u | tr '\n' ' ')
+    [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+    want=""
+    for sa in $(kubectl get serviceaccounts -n "$KC_NS" -o jsonpath='{.items[*].metadata.name}'); do
+      [ "$(kubectl auth can-i get secrets --as="system:serviceaccount:$KC_NS:$sa" -n "$KC_NS")" = yes ] && want="$want$sa\n"
+    done
+    want=$(printf "$want" | sort -u | tr '\n' ' ')
+    [ "$got" = "$want" ] || { echo "that's not the list (or it has extra names): $got"; exit 1; }
+- name: the permissions are unchanged
+  type: script
+  run: |
+    for sa in backup ci default; do
+      [ "$(kubectl auth can-i get secrets --as="system:serviceaccount:$KC_NS:$sa" -n "$KC_NS")" = yes ] || { echo "$sa can no longer read Secrets: don't change the permissions"; exit 1; }
+    done

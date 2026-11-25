@@ -1,0 +1,199 @@
+id: pdb-009
+title: Maintenance is blocked
+category: policy
+resource: poddisruptionbudgets
+resources:
+- deployments
+type: troubleshoot
+difficulty: 7
+tags:
+- cka
+prereqs:
+- pdb-001
+description: |
+  Every node drain hangs on `kc-pdb-009`. The namespace runs three Deployments, and the team's real rules are:
+
+  - `api` (3 replicas): never fewer than **2** running during a drain;
+  - `worker` (2 replicas): never fewer than **1**;
+  - `cache` (1 replica): it can go entirely, it refills by itself.
+
+  Fix the PodDisruptionBudgets so a Pod of each Deployment can be evicted, while the budgets still enforce those
+  rules, with **exactly one** budget for `api` and one for `worker`. Don't change the Deployments. `kc verify` asks the
+  Eviction API with dry runs.
+hints:
+- '`kubectl get pdb`: look at ALLOWED DISRUPTIONS, and at which Pods each budget selects.'
+- An eviction fails when a Pod is covered by more than one budget, whatever they say.
+- '`api-pdb` asks for 100%; `worker` has two budgets; `cache-pdb` allows nothing for a Deployment that can lose everything.'
+docs:
+- title: 'Disruptions: PodDisruptionBudgets'
+  url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+  summary: Voluntary disruptions, evictions and budgets
+  explain: poddisruptionbudgets.spec.minAvailable
+- title: Configure a PodDisruptionBudget
+  url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+  summary: minAvailable vs maxUnavailable, percentages, and one budget per app
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: main
+              image: busybox:1.37
+              command: [sleep, "86400"]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: worker
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: worker}
+      template:
+        metadata:
+          labels: {app: worker}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: main
+              image: busybox:1.37
+              command: [sleep, "86400"]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cache
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: main
+              image: busybox:1.37
+              command: [sleep, "86400"]
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: api-pdb
+    spec:
+      minAvailable: "100%"
+      selector:
+        matchLabels: {app: api}
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: worker-a
+    spec:
+      minAvailable: 1
+      selector:
+        matchLabels: {app: worker}
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: worker-b
+    spec:
+      maxUnavailable: 0
+      selector:
+        matchLabels: {app: worker}
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: cache-pdb
+    spec:
+      maxUnavailable: 0
+      selector:
+        matchLabels: {app: cache}
+  waitFor:
+  - deployment/api
+  - deployment/worker
+  - deployment/cache
+solution:
+  notes: |
+    Three different mistakes block drains: `minAvailable: 100%` allows zero disruptions; two budgets on the same Pods
+    make every eviction of them fail (the API refuses to choose); and a budget of `maxUnavailable: 0` on something that
+    may disappear protects nothing worth protecting. Each Deployment gets at most one budget that states its real
+    rule.
+  script: |
+    kubectl patch pdb api-pdb -n "$KC_NS" --type merge -p '{"spec":{"minAvailable":2}}'
+    kubectl delete pdb worker-b -n "$KC_NS"
+    kubectl delete pdb cache-pdb -n "$KC_NS"
+checks:
+- name: an api Pod can be evicted
+  type: script
+  timeout: 60s
+  run: |
+    evict() {
+      body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"},\"deleteOptions\":{\"dryRun\":[\"All\"]}}"
+      kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body" 2>&1
+    }
+    p=$(kubectl get pods -n "$KC_NS" -l app=api --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+    [ -n "$p" ] || { echo "no api Pod is running"; exit 1; }
+    out=$(evict "$p") || { echo "evicting an api Pod is refused: ${out##*: }"; exit 1; }
+- name: a worker Pod can be evicted
+  type: script
+  timeout: 60s
+  run: |
+    evict() {
+      body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"},\"deleteOptions\":{\"dryRun\":[\"All\"]}}"
+      kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body" 2>&1
+    }
+    p=$(kubectl get pods -n "$KC_NS" -l app=worker --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+    [ -n "$p" ] || { echo "no worker Pod is running"; exit 1; }
+    out=$(evict "$p") || { echo "evicting an worker Pod is refused: ${out##*: }"; exit 1; }
+- name: the cache Pod can be evicted
+  type: script
+  timeout: 60s
+  run: |
+    evict() {
+      body="{\"apiVersion\":\"policy/v1\",\"kind\":\"Eviction\",\"metadata\":{\"name\":\"$1\"},\"deleteOptions\":{\"dryRun\":[\"All\"]}}"
+      kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/$1/eviction" -f - <<< "$body" 2>&1
+    }
+    p=$(kubectl get pods -n "$KC_NS" -l app=cache --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+    [ -n "$p" ] || { echo "no cache Pod is running"; exit 1; }
+    out=$(evict "$p") || { echo "evicting an cache Pod is refused: ${out##*: }"; exit 1; }
+- name: one budget per app keeps the rules
+  type: script
+  timeout: 30s
+  run: |
+    pdbs=$(kubectl get pdb -n "$KC_NS" -o jsonpath='{range .items[*]}{.spec.selector.matchLabels.app} {.status.desiredHealthy}{"\n"}{end}')
+    for rule in api:2 worker:1; do
+      app=${rule%%:*}; min=${rule##*:}
+      n=$(echo "$pdbs" | awk -v a="$app" '$1 == a' | grep -c . || true)
+      [ "$n" = 1 ] || { echo "$app has $n budgets"; exit 1; }
+      h=$(echo "$pdbs" | awk -v a="$app" '$1 == a {print $2}')
+      [ "${h:-0}" -ge "$min" ] || { echo "the $app budget guarantees $h Pods, it must guarantee $min"; exit 1; }
+    done
+- name: Deployment api is unchanged
+  resource: deployments
+  objName: api
+  assert:
+  - path: .metadata.generation
+    equals: 1
+    message: Deployment api was changed
+- name: Deployment worker is unchanged
+  resource: deployments
+  objName: worker
+  assert:
+  - path: .metadata.generation
+    equals: 1
+    message: Deployment worker was changed
