@@ -237,7 +237,7 @@ const filterColumnWidth = 30
 
 // filterColumns lays the groups out in as many columns as fit the window.
 // A group is never split: its title and every option stay in one column.
-// Groups are spread so the tallest column is as short as possible.
+// Groups are spread so the columns have about the same height.
 func (m *model) filterColumns() filterGrid {
 	type group struct {
 		title   string
@@ -253,33 +253,29 @@ func (m *model) filterColumns() filterGrid {
 	w, _ := m.docsSize()
 	cols := min(max((w-4)/filterColumnWidth, 1), len(groups))
 
-	// Try every way to put the groups in the columns (6 groups in 3 columns
-	// are 729 ways) and keep the first with the shortest tallest column.
-	sizes := make([]int, len(groups))
-	for i, g := range groups {
-		sizes[i] = 1 + len(g.options) // the title, then the options
+	// Biggest group first, each one into the column that is shortest so far.
+	// A group takes its title, its options and a blank line before it when
+	// the column already has something.
+	bySize := make([]int, len(groups))
+	for i := range groups {
+		bySize[i] = i
 	}
-	assign := make([]int, len(groups))
-	best, bestH := make([]int, len(groups)), 1<<30
-	var try func(i int)
-	try = func(i int) {
-		if i == len(groups) {
-			if h := tallest(sizes, assign, cols); h < bestH {
-				bestH = h
-				copy(best, assign)
-			}
-			return
+	slices.SortStableFunc(bySize, func(a, b int) int { return len(groups[b].options) - len(groups[a].options) })
+	column := make([]int, len(groups)) // column of each group
+	heights := make([]int, cols)
+	for _, i := range bySize {
+		c := slices.Index(heights, slices.Min(heights))
+		if heights[c] > 0 {
+			heights[c]++
 		}
-		for c := range cols {
-			assign[i] = c
-			try(i + 1)
-		}
+		heights[c] += 1 + len(groups[i].options)
+		column[i] = c
 	}
-	try(0)
 
+	// Inside a column, groups keep their order.
 	grid := make(filterGrid, cols)
 	for i, g := range groups {
-		col := &grid[best[i]]
+		col := &grid[column[i]]
 		if len(*col) > 0 {
 			*col = append(*col, filterCell{option: -1}) // a blank line between groups
 		}
@@ -288,21 +284,11 @@ func (m *model) filterColumns() filterGrid {
 			*col = append(*col, filterCell{option: o})
 		}
 	}
-	return slices.DeleteFunc(grid, func(c []filterCell) bool { return len(c) == 0 })
-}
-
-// tallest is the height of the tallest column when group i, of sizes[i]
-// lines, goes to column assign[i]. Groups in a column are separated by a
-// blank line.
-func tallest(sizes, assign []int, cols int) int {
-	heights := make([]int, cols)
-	for i, size := range sizes {
-		if heights[assign[i]] > 0 {
-			heights[assign[i]]++
-		}
-		heights[assign[i]] += size
-	}
-	return slices.Max(heights)
+	grid = slices.DeleteFunc(grid, func(c []filterCell) bool { return len(c) == 0 })
+	// Columns in the order of their first group: cell 0 is its title, cell 1
+	// its first option.
+	slices.SortFunc(grid, func(a, b []filterCell) int { return a[1].option - b[1].option })
+	return grid
 }
 
 // order lists the options top to bottom, column by column: the order j/k
