@@ -1,0 +1,107 @@
+id: svc-024
+title: Every container ready, no Pod Ready
+category: networking
+resource: services
+resources: [pods, endpointslices, deployments]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+prereqs: [svc-004]
+description: |
+  Deployment `catalog` in `kc-svc-024` was moved here from a cloud cluster. Its Pods are `Running`, their
+  container is ready, the readiness probe passes, and still Service `catalog` has **no ready endpoints**: `kubectl get pods` shows `READINESS GATES 0/1`.
+
+  Get Service `catalog` to send traffic to the **3** `catalog` Pods. Pod `client` must get an answer from
+  `http://catalog`. Keep the readiness probe.
+hints:
+  - "`kubectl get pods -o wide` has a `READINESS GATES` column. `kubectl describe pod`: look at the Conditions list."
+  - "A readiness gate waits for a Pod condition that some external controller (here, the cloud's load balancer controller) is supposed to set. Is that controller running in this cluster?"
+  - "Remove `readinessGates` from the Pod template."
+docs:
+  - title: Pod lifecycle, Pod readiness
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-readiness-gate
+    summary: Readiness gates, the extra conditions a Pod needs before it counts as Ready
+    explain: pods.spec.readinessGates
+  - title: EndpointSlices
+    url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+    summary: Which Pods a Service sends traffic to, and the ready condition of each endpoint
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: catalog
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: catalog}
+      template:
+        metadata:
+          labels: {app: catalog}
+        spec:
+          readinessGates:
+            - conditionType: target-health.elbv2.k8s.aws/catalog-tg
+          containers:
+            - name: catalog
+              image: nginx:1.27-alpine
+              ports: [{containerPort: 80}]
+              readinessProbe:
+                httpGet: {path: /, port: 80}
+                periodSeconds: 3
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: catalog
+    spec:
+      selector: {app: catalog}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [pod/client]
+  script: |
+    for _ in $(seq 1 45); do
+      n=$(kubectl get pods -n "$KC_NS" -l app=catalog -o jsonpath='{range .items[*]}{.status.containerStatuses[0].ready}{"\n"}{end}' | grep -c true || true)
+      [ "$n" = 3 ] && break
+      sleep 2
+    done
+    [ "$n" = 3 ] || { echo "the catalog containers aren't ready"; exit 1; }
+solution:
+  notes: |
+    A Pod is Ready only when all its containers are ready **and** every condition listed in `readinessGates` is
+    `True`. Those conditions are set by an external controller, here the AWS Load Balancer Controller, which
+    doesn't exist in this cluster, so the condition is never set and the Pods never become Ready: the EndpointSlice
+    keeps them as not ready. Dropping the gate from the template fixes it. (Patching the condition by hand with
+    `kubectl patch --subresource status` would only fix the current Pods.)
+  script: |
+    kubectl patch deployment catalog -n "$KC_NS" --type json -p '[{"op":"remove","path":"/spec/template/spec/readinessGates"}]'
+    kubectl rollout status deployment/catalog -n "$KC_NS" --timeout=120s
+checks:
+  - name: Service catalog has 3 ready endpoints
+    type: script
+    timeout: 60s
+    run: |
+      n=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=catalog -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c true || true)
+      [ "$n" = 3 ] || { echo "Service catalog has $n ready endpoints, expected 3"; exit 1; }
+  - name: client gets an answer from http://catalog
+    type: exec
+    pod: client
+    command: [wget, -qO-, -T, "3", http://catalog]
+    output: {contains: nginx}
+  - name: catalog keeps its readiness probe
+    resource: deployments
+    objName: catalog
+    assert:
+      - path: '.spec.template.spec.containers[0].readinessProbe.httpGet.path'
+        equals: /
+        message: catalog lost its readiness probe
+      - path: .spec.replicas
+        equals: 3
