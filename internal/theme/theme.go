@@ -14,7 +14,6 @@ var (
 	Lavender = lipgloss.Color("#C4B5FD")
 	Lilac    = lipgloss.Color("#E9D5FF")
 	Deep     = lipgloss.Color("#2E1065")
-	DeepAlt  = lipgloss.Color("#1E1B4B")
 	Muted    = lipgloss.Color("#7C7A99")
 	Faint    = lipgloss.Color("#4B4870")
 	Shade    = lipgloss.Color("#15122A") // solid background of floating windows
@@ -33,8 +32,7 @@ var (
 	Bad      = lipgloss.NewStyle().Foreground(Fail).Bold(true)
 	Warning  = lipgloss.NewStyle().Foreground(Warn)
 	Badge    = lipgloss.NewStyle().Foreground(White).Background(Indigo).Padding(0, 1)
-	BadgeAlt = lipgloss.NewStyle().Foreground(White).Background(Deep).Padding(0, 1)
-	Logo     = lipgloss.NewStyle().Foreground(White).Background(Violet).Bold(true).Padding(0, 1)
+	Logo     =lipgloss.NewStyle().Foreground(White).Background(Violet).Bold(true).Padding(0, 1)
 )
 
 // Difficulty renders a 10-step bar, shading from indigo to purple.
