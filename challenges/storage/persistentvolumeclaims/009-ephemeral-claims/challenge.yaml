@@ -1,0 +1,88 @@
+id: pvc-009
+title: Scratch space that comes and goes with the Pod
+category: storage
+resource: persistentvolumeclaims
+resources: [deployments, pods]
+type: build
+difficulty: 4
+tags: [cka, ckad]
+requires: [default-storage]
+prereqs: [pvc-001]
+description: |
+  The image renderer in `kc-pvc-009` needs a scratch disk per Pod: too big for memory, private to each Pod, and gone
+  when the Pod is gone. A single shared PVC doesn't fit (two replicas would share it), and nobody wants to create
+  claims by hand for every replica.
+
+  Create Deployment `renderer` in `kc-pvc-009`:
+
+  - 2 replicas, label `app=renderer`, image `busybox:1.37` running `sleep 86400`
+  - a volume called `scratch` mounted at `/scratch`, backed by a **PersistentVolumeClaim created for each Pod**
+    from the cluster's default StorageClass, `ReadWriteOnce`, `100Mi`, and deleted together with its Pod
+
+  Every Pod must be able to write to `/scratch`.
+hints:
+  - "There's a volume type that embeds a claim template right inside the Pod spec. Look for `ephemeral` in `kubectl explain pod.spec.volumes`."
+  - "`ephemeral.volumeClaimTemplate.spec` takes the same fields as a PVC spec. The claim is named `<pod>-<volume>` and owned by the Pod."
+docs:
+  - title: Ephemeral volumes
+    url: https://kubernetes.io/docs/concepts/storage/ephemeral-volumes/
+    summary: emptyDir, CSI ephemeral and generic ephemeral volumes, and when to use each one
+    explain: pods.spec.volumes.ephemeral.volumeClaimTemplate
+  - title: Persistent volumes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+    summary: Claims, binding and the lifecycle of a volume
+solution:
+  notes: |
+    A **generic ephemeral volume** (`volumes[].ephemeral.volumeClaimTemplate`) makes Kubernetes create one PVC per
+    Pod, named `<pod name>-<volume name>` and owned by the Pod, so the garbage collector deletes it with the Pod.
+    The storage is real provisioned storage (here local-path), unlike `emptyDir`, but its lifetime is the Pod's.
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: renderer
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: renderer}
+      template:
+        metadata:
+          labels: {app: renderer}
+        spec:
+          containers:
+            - name: renderer
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - {name: scratch, mountPath: /scratch}
+          volumes:
+            - name: scratch
+              ephemeral:
+                volumeClaimTemplate:
+                  spec:
+                    accessModes: [ReadWriteOnce]
+                    resources:
+                      requests:
+                        storage: 100Mi
+checks:
+  - name: renderer has 2 available replicas
+    resource: deployments
+    objName: renderer
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+  - name: every renderer Pod has its own bound claim, owned by the Pod
+    type: script
+    timeout: 60s
+    run: |
+      pods=$(kubectl get pods -n "$KC_NS" -l app=renderer --field-selector status.phase=Running -o jsonpath='{.items[*].metadata.name}')
+      [ -n "$pods" ] || { echo "no running renderer Pods"; exit 1; }
+      for p in $pods; do
+        claim=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.spec.volumes[?(@.name=="scratch")].ephemeral.volumeClaimTemplate.spec.resources.requests.storage}')
+        [ "$claim" = 100Mi ] || { echo "Pod $p has no ephemeral claim template of 100Mi for volume scratch"; exit 1; }
+        info=$(kubectl get pvc "$p-scratch" -n "$KC_NS" -o jsonpath='{.status.phase} {.metadata.ownerReferences[0].kind} {.spec.accessModes[0]}' 2>/dev/null) || { echo "Pod $p has no claim $p-scratch"; exit 1; }
+        [ "$info" = "Bound Pod ReadWriteOnce" ] || { echo "claim $p-scratch is \"$info\", expected Bound, owned by its Pod, ReadWriteOnce"; exit 1; }
+        kubectl exec -n "$KC_NS" "$p" -- sh -c 'echo ok > /scratch/probe && grep -q ok /scratch/probe' || { echo "Pod $p can't write to /scratch"; exit 1; }
+        kubectl exec -n "$KC_NS" "$p" -- sh -c 'grep -q " /scratch " /proc/mounts' || { echo "/scratch is not a mounted volume in Pod $p"; exit 1; }
+      done

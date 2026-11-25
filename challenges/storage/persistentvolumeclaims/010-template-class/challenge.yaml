@@ -1,0 +1,182 @@
+id: pvc-010
+title: The third replica never gets a disk
+category: storage
+resource: persistentvolumeclaims
+resources: [statefulsets]
+type: troubleshoot
+difficulty: 6
+tags: [cka, ckad]
+requires: [default-storage]
+prereqs: [sts-001, pvc-002]
+description: |
+  StatefulSet `queue` in `kc-pvc-010` ran 2 replicas for months. Yesterday someone "moved it to faster disks" and
+  scaled it to 3. `queue-0` and `queue-1` still run, but `queue-2` has been Pending ever since. There is no
+  faster StorageClass in this cluster.
+
+  Get `queue` to **3 ready replicas**, with every claim created from the cluster's **default StorageClass**, so
+  that future replicas get a disk too.
+
+  - The data of `queue-0` and `queue-1` must survive: claims `data-queue-0` and `data-queue-1` must be the same
+    objects (kc compares their UIDs) and still hold `/data/segment.log`.
+  - Keep the StatefulSet's name, selector, service name and Pod template.
+hints:
+  - "`kubectl get pvc`: compare the StorageClass of `data-queue-2` with the other two, then `kubectl get sc`."
+  - "Try editing `spec.volumeClaimTemplates` on the StatefulSet. Which fields does the API let you change?"
+  - "`kubectl delete sts queue --cascade=orphan` removes the StatefulSet but leaves its Pods and claims. A new StatefulSet with the same selector adopts them; the Pending claim has to go too."
+docs:
+  - title: StatefulSets, stable storage
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-storage
+    summary: One claim per replica from volumeClaimTemplates, kept when Pods are deleted or rescheduled
+    explain: statefulsets.spec.volumeClaimTemplates
+  - title: Garbage collection
+    url: https://kubernetes.io/docs/concepts/architecture/garbage-collection/
+    summary: Owners and dependents, and what --cascade=orphan keeps alive
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: queue
+    spec:
+      clusterIP: None
+      selector: {app: queue}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: queue
+    spec:
+      serviceName: queue
+      replicas: 2
+      selector:
+        matchLabels: {app: queue}
+      template:
+        metadata:
+          labels: {app: queue}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: queue
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - {name: data, mountPath: /data}
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 50Mi
+  waitFor: [statefulset/queue]
+  script: |
+    for i in 0 1; do
+      kubectl exec -n "$KC_NS" "queue-$i" -- sh -c "echo segment-$i > /data/segment.log"
+    done
+    kubectl get pvc data-queue-0 data-queue-1 -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' > "$KC_WORKSPACE/.keep"
+    kubectl delete statefulset queue -n "$KC_NS" --cascade=orphan --wait=true
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: queue
+    spec:
+      serviceName: queue
+      replicas: 3
+      selector:
+        matchLabels: {app: queue}
+      template:
+        metadata:
+          labels: {app: queue}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: queue
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - {name: data, mountPath: /data}
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            storageClassName: fast-ssd
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 50Mi
+    YAML
+    for _ in $(seq 1 30); do
+      phase=$(kubectl get pvc data-queue-2 -n "$KC_NS" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+      [ "$phase" = Pending ] && break
+      sleep 2
+    done
+    [ "$phase" = Pending ] || { echo "data-queue-2 isn't Pending"; exit 1; }
+solution:
+  notes: |
+    `volumeClaimTemplates` can't be changed on an existing StatefulSet, and existing claims are never touched by it:
+    `queue-0` and `queue-1` kept their old claims, while `queue-2` got a new one asking for `fast-ssd`, a class
+    that doesn't exist. The way out keeps the data: delete the StatefulSet with `--cascade=orphan` (Pods and
+    claims stay), delete the Pending claim (and the Pending Pod), and create the StatefulSet again without
+    `storageClassName` (or with the default class). It adopts the running Pods and creates a good `data-queue-2`.
+  script: |
+    kubectl delete statefulset queue -n "$KC_NS" --cascade=orphan --wait=true
+    kubectl delete pod queue-2 -n "$KC_NS" --wait=true
+    kubectl delete pvc data-queue-2 -n "$KC_NS" --wait=true
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: queue
+    spec:
+      serviceName: queue
+      replicas: 3
+      selector:
+        matchLabels: {app: queue}
+      template:
+        metadata:
+          labels: {app: queue}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: queue
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - {name: data, mountPath: /data}
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 50Mi
+    YAML
+    kubectl rollout status statefulset/queue -n "$KC_NS" --timeout=120s
+checks:
+  - name: queue has 3 ready replicas
+    resource: statefulsets
+    objName: queue
+    timeout: 120s
+    assert:
+      - path: .status.readyReplicas
+        equals: 3
+  - name: new claims come from the default StorageClass
+    type: script
+    run: |
+      def=$(kubectl get sc -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{end}')
+      tpl=$(kubectl get sts queue -n "$KC_NS" -o jsonpath='{.spec.volumeClaimTemplates[?(@.metadata.name=="data")].spec.storageClassName}')
+      [ -z "$tpl" ] || [ "$tpl" = "$def" ] || { echo "the claim template still asks for StorageClass \"$tpl\""; exit 1; }
+      cls=$(kubectl get pvc data-queue-2 -n "$KC_NS" -o jsonpath='{.status.phase} {.spec.storageClassName}' 2>/dev/null) || { echo "claim data-queue-2 doesn't exist"; exit 1; }
+      [ "$cls" = "Bound $def" ] || { echo "data-queue-2 is \"$cls\", expected Bound on \"$def\""; exit 1; }
+  - name: the data of queue-0 and queue-1 survived
+    type: script
+    run: |
+      now=$(kubectl get pvc data-queue-0 data-queue-1 -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' 2>/dev/null || true)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "data-queue-0 or data-queue-1 was deleted or recreated: their data is gone"; exit 1; }
+      for i in 0 1; do
+        kubectl exec -n "$KC_NS" "queue-$i" -- grep -q "segment-$i" /data/segment.log || { echo "queue-$i lost /data/segment.log"; exit 1; }
+      done

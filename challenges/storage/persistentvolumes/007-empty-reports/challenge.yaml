@@ -1,0 +1,173 @@
+id: pv-007
+title: The volume is there, the reports aren't
+category: storage
+resource: persistentvolumes
+resources: [persistentvolumeclaims, storageclasses, pods]
+type: troubleshoot
+difficulty: 4
+tags: [cka]
+requires: [default-storage]
+prereqs: [pv-001]
+description: |
+  The storage admin restored last year's reports onto PersistentVolume **`kc-pv-007`** and told the team to claim
+  it. Pod `reports` in `kc-pv-007` uses PVC `reports-data`, and it runs fine, but `/reports` is empty: no sign of
+  `2025.txt`.
+
+  Get Pod `reports` Running with `/reports/2025.txt` from `kc-pv-007`, through a PVC still called
+  `reports-data`. Don't change the PersistentVolume: it's the admin's.
+hints:
+  - "`kubectl get pvc reports-data` and `kubectl get pv`: which volume did the claim get, and what's the state of `kc-pv-007`?"
+  - "Compare `storageClassName` on the PV and on the claim. What happens to a claim that doesn't set one when the cluster has a default class?"
+  - "`storageClassName: \"\"` (an empty string) asks for a volume with no class; `volumeName` picks a specific one. A claim's class can't be changed: recreate it."
+docs:
+  - title: Persistent volumes, class
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#class-1
+    summary: How claims match volumes by class, and what an empty class means compared to an unset one
+    explain: persistentvolumeclaims.spec.storageClassName
+  - title: Reserving a PersistentVolume
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reserving-a-persistentvolume
+    summary: Binding a claim to one specific volume with volumeName
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: restore
+    spec:
+      nodeName: "$node"
+      restartPolicy: Never
+      containers:
+        - name: restore
+          image: busybox:1.37
+          command: [sh, -c, "echo 'total revenue 2025: 4.2M' > /disk/2025.txt"]
+          volumeMounts:
+            - {name: disk, mountPath: /disk}
+      volumes:
+        - name: disk
+          hostPath:
+            path: /tmp/kc-pv-007
+            type: DirectoryOrCreate
+    YAML
+    kubectl wait pod/restore -n "$KC_NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=90s
+    kubectl delete pod restore -n "$KC_NS" --wait=true
+    kubectl apply -f - <<YAML
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-pv-007
+    spec:
+      capacity:
+        storage: 100Mi
+      accessModes: [ReadWriteOnce]
+      persistentVolumeReclaimPolicy: Retain
+      storageClassName: ""
+      hostPath:
+        path: /tmp/kc-pv-007
+      nodeAffinity:
+        required:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - {key: kubernetes.io/hostname, operator: In, values: ["$node"]}
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: reports-data
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reports
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: reports
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - {name: data, mountPath: /reports}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: reports-data
+    YAML
+    kubectl wait pod/reports -n "$KC_NS" --for=condition=Ready --timeout=120s
+solution:
+  notes: |
+    A claim with **no** `storageClassName` gets the cluster's default class (the DefaultStorageClass admission
+    plugin fills it in), so the provisioner created a brand new, empty volume for it. `kc-pv-007` has no class
+    (`""`), and only a claim that explicitly asks for `storageClassName: ""` can bind to it. The class can't be
+    changed on an existing claim: delete the Pod and the claim, recreate the claim with `storageClassName: ""`
+    (and `volumeName: kc-pv-007` to be explicit), then the Pod.
+  script: |
+    kubectl delete pod reports -n "$KC_NS" --wait=true
+    kubectl delete pvc reports-data -n "$KC_NS" --wait=true
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: reports-data
+    spec:
+      storageClassName: ""
+      volumeName: kc-pv-007
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reports
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: reports
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - {name: data, mountPath: /reports}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: reports-data
+    YAML
+checks:
+  - name: reports-data is bound to kc-pv-007
+    resource: persistentvolumeclaims
+    objName: reports-data
+    timeout: 60s
+    assert:
+      - path: .status.phase
+        equals: Bound
+      - path: .spec.volumeName
+        equals: kc-pv-007
+  - name: reports reads /reports/2025.txt
+    type: exec
+    pod: reports
+    timeout: 90s
+    command: [cat, /reports/2025.txt]
+    output: {contains: "4.2M"}
+  - name: kc-pv-007 was not changed
+    resource: persistentvolumes
+    objName: kc-pv-007
+    namespace: ""
+    assert:
+      - path: .spec.storageClassName
+        equals: ""
+      - path: .spec.hostPath.path
+        equals: /tmp/kc-pv-007
+      - path: .spec.persistentVolumeReclaimPolicy
+        equals: Retain
+cleanup:
+  resources:
+    - {resource: persistentvolumes, name: kc-pv-007}

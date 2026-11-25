@@ -1,0 +1,115 @@
+id: cleanup-008
+title: Volumes nobody claims anymore
+category: storage
+resource: persistentvolumes
+resources: [persistentvolumeclaims]
+type: cleanup
+difficulty: 4
+tags: [cka]
+prereqs: [pv-002]
+description: |
+  Years of `Retain` volumes: class `kc-cleanup-008` has six PersistentVolumes (`kc-cleanup-008-a` to `-f`). Some
+  belong to claims in `kc-cleanup-008`, some are left over from claims deleted long ago.
+
+  Delete every volume of class `kc-cleanup-008` that is **`Released`**, except the ones labelled
+  **`hold=legal`**, which must stay as they are. Everything else stays too: the volumes in use, the spare one
+  that was never claimed, and every claim in `kc-cleanup-008` (kc compares their UIDs, so deleting the
+  namespace or recreating anything won't pass).
+hints:
+  - "`kubectl get pv -L hold` shows each volume's phase (`STATUS`) and its `hold` label side by side."
+  - "A label selector can combine conditions: `-l '!hold'` matches objects without that label. Phase isn't a label, so check the list before you delete."
+docs:
+  - title: Persistent volumes, phases
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#phase
+    summary: Available, Bound, Released and Failed, and what each one means for the data
+  - title: Persistent volumes, reclaiming
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming
+    summary: Why a Retain volume stays Released until an admin deals with it
+    explain: persistentvolumes.spec.persistentVolumeReclaimPolicy
+setup:
+  script: |
+    pv() {
+      cat <<YAML
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-cleanup-008-$1
+      labels: {$2}
+    spec:
+      capacity:
+        storage: 10Mi
+      accessModes: [ReadWriteOnce]
+      persistentVolumeReclaimPolicy: Retain
+      storageClassName: kc-cleanup-008
+      hostPath:
+        path: /tmp/kc-cleanup-008-$1
+        type: DirectoryOrCreate
+    ---
+    YAML
+    }
+    claim() {
+      cat <<YAML
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: $1
+    spec:
+      storageClassName: kc-cleanup-008
+      volumeName: kc-cleanup-008-$2
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 10Mi
+    ---
+    YAML
+    }
+    { pv a "team: billing"; pv b "team: billing"; pv c "team: billing, hold: legal"; pv d "team: search"
+      pv e "team: search"; pv f "team: search"; } | kubectl apply -f -
+    { claim billing-db a; claim old-billing b; claim old-audit c; claim search-index d; claim old-search e; } | kubectl apply -n "$KC_NS" -f -
+    for _ in $(seq 1 30); do
+      n=$(kubectl get pvc -n "$KC_NS" -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' | grep -c Bound || true)
+      [ "$n" = 5 ] && break
+      sleep 2
+    done
+    [ "$n" = 5 ] || { echo "the claims didn't bind"; exit 1; }
+    kubectl delete pvc old-billing old-audit old-search -n "$KC_NS" --wait=true
+    for _ in $(seq 1 30); do
+      n=$(kubectl get pv kc-cleanup-008-b kc-cleanup-008-c kc-cleanup-008-e -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' | grep -c Released || true)
+      [ "$n" = 3 ] && break
+      sleep 2
+    done
+    [ "$n" = 3 ] || { echo "the old volumes aren't Released"; exit 1; }
+    { kubectl get pv kc-cleanup-008-a kc-cleanup-008-c kc-cleanup-008-d kc-cleanup-008-f -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+      kubectl get pvc -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+    } | sort > "$KC_WORKSPACE/.keep"
+solution:
+  notes: |
+    `Released` means the claim is gone but the volume (and its data) is still there, waiting for an admin. Phases
+    aren't labels, so list first (`kubectl get pv -L hold`) and delete by name, or filter with JSONPath. Bound
+    volumes and the `Available` spare must stay, and so must the Released one under legal hold.
+  script: |
+    for pv in $(kubectl get pv -l '!hold' -o jsonpath='{range .items[?(@.status.phase=="Released")]}{.metadata.name}{" "}{end}'); do
+      case "$pv" in kc-cleanup-008-*) kubectl delete pv "$pv" ;; esac
+    done
+checks:
+  - name: no Released volume without a legal hold is left
+    type: script
+    timeout: 30s
+    run: |
+      left=$(kubectl get pv -l '!hold' -o jsonpath='{range .items[?(@.spec.storageClassName=="kc-cleanup-008")]}{.metadata.name} {.status.phase}{"\n"}{end}' | awk '$2 == "Released" {print $1}')
+      [ -z "$left" ] || { echo "still there: $(echo $left)"; exit 1; }
+  - name: the volumes in use, the spare, the one on hold and every claim are the same objects
+    type: script
+    run: |
+      now=$( { kubectl get pv kc-cleanup-008-a kc-cleanup-008-c kc-cleanup-008-d kc-cleanup-008-f -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+               kubectl get pvc -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}'
+             } 2>/dev/null | sort)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "something that had to stay was deleted or recreated"; exit 1; }
+cleanup:
+  resources:
+    - {resource: persistentvolumes, name: kc-cleanup-008-a}
+    - {resource: persistentvolumes, name: kc-cleanup-008-b}
+    - {resource: persistentvolumes, name: kc-cleanup-008-c}
+    - {resource: persistentvolumes, name: kc-cleanup-008-d}
+    - {resource: persistentvolumes, name: kc-cleanup-008-e}
+    - {resource: persistentvolumes, name: kc-cleanup-008-f}

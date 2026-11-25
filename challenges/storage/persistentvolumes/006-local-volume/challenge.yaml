@@ -1,0 +1,161 @@
+id: pv-006
+title: A disk that lives on one node
+category: storage
+resource: persistentvolumes
+resources: [storageclasses, persistentvolumeclaims, pods]
+type: build
+difficulty: 5
+tags: [cka]
+prereqs: [pv-001]
+description: |
+  An old archive sits on one node's disk, in directory `/tmp/kc-pv-006`. ConfigMap `disk-info` in `kc-pv-006`
+  says which node (`node`) and the path (`path`). There's no provisioner for it: you'll wire it up by hand, the
+  way local SSDs are exposed to Pods.
+
+  1. StorageClass **`kc-pv-006-local`** with no provisioner (`kubernetes.io/no-provisioner`) that delays binding
+     until a Pod uses the claim.
+  2. PersistentVolume **`kc-pv-006`**: a **`local`** volume (not `hostPath`) at that path, `200Mi`,
+     `ReadWriteOnce`, reclaim policy `Retain`, class `kc-pv-006-local`, usable only on that node.
+  3. In `kc-pv-006`, PVC **`archive`** (class `kc-pv-006-local`, `200Mi`) and Pod **`reader`** (`busybox:1.37`,
+     `sleep 86400`) mounting it at `/archive`.
+
+  `reader` must see the archive's `index.txt` in `/archive`. Both objects of steps 1 and 2 are cluster-scoped:
+  clean them up when you're done.
+hints:
+  - "A `local` PersistentVolume must have `nodeAffinity`: the API rejects one without it. Use the node from `disk-info` with key `kubernetes.io/hostname`."
+  - "`volumeBindingMode: WaitForFirstConsumer` on the class makes the claim wait for the Pod, so the scheduler places Pod and volume together."
+  - "You don't need a `nodeSelector` on the Pod: the volume's node affinity is enough for the scheduler."
+docs:
+  - title: Volumes, local
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#local
+    summary: Local volumes, their required node affinity and why they need delayed binding
+    explain: persistentvolumes.spec.local
+  - title: Storage classes, local
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/#local
+    summary: A class with no provisioner and WaitForFirstConsumer for statically created local volumes
+    explain: storageclasses.volumeBindingMode
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap disk-info -n "$KC_NS" --from-literal=node="$node" --from-literal=path=/tmp/kc-pv-006
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: prep
+    spec:
+      nodeName: "$node"
+      restartPolicy: Never
+      containers:
+        - name: prep
+          image: busybox:1.37
+          command: [sh, -c, "echo 'archive 2019-2024: 1342 invoices' > /disk/index.txt"]
+          volumeMounts:
+            - {name: disk, mountPath: /disk}
+      volumes:
+        - name: disk
+          hostPath:
+            path: /tmp/kc-pv-006
+            type: DirectoryOrCreate
+    YAML
+    kubectl wait pod/prep -n "$KC_NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=90s
+    kubectl delete pod prep -n "$KC_NS" --wait=true
+solution:
+  notes: |
+    A `local` volume is a disk or directory on one node. Unlike `hostPath`, the scheduler knows where it is: its
+    mandatory `nodeAffinity` makes every Pod using it land on that node. Nothing provisions it, so the class uses
+    `kubernetes.io/no-provisioner`, and `WaitForFirstConsumer` delays binding until a Pod is scheduled, so the
+    claim never binds to a volume on a node the Pod can't run on.
+  script: |
+    node=$(kubectl get configmap disk-info -n "$KC_NS" -o jsonpath='{.data.node}')
+    kubectl apply -f - <<YAML
+    apiVersion: storage.k8s.io/v1
+    kind: StorageClass
+    metadata:
+      name: kc-pv-006-local
+    provisioner: kubernetes.io/no-provisioner
+    volumeBindingMode: WaitForFirstConsumer
+    ---
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-pv-006
+    spec:
+      capacity:
+        storage: 200Mi
+      accessModes: [ReadWriteOnce]
+      persistentVolumeReclaimPolicy: Retain
+      storageClassName: kc-pv-006-local
+      local:
+        path: /tmp/kc-pv-006
+      nodeAffinity:
+        required:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - {key: kubernetes.io/hostname, operator: In, values: ["$node"]}
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: archive
+    spec:
+      storageClassName: kc-pv-006-local
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 200Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reader
+    spec:
+      containers:
+        - name: reader
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - {name: archive, mountPath: /archive}
+      volumes:
+        - name: archive
+          persistentVolumeClaim:
+            claimName: archive
+    YAML
+checks:
+  - name: StorageClass kc-pv-006-local has no provisioner and waits for the first consumer
+    resource: storageclasses
+    objName: kc-pv-006-local
+    namespace: ""
+    assert:
+      - path: .provisioner
+        equals: kubernetes.io/no-provisioner
+      - path: .volumeBindingMode
+        equals: WaitForFirstConsumer
+  - name: kc-pv-006 is a local Retain volume of 200Mi on the archive's node
+    type: script
+    run: |
+      node=$(kubectl get configmap disk-info -n "$KC_NS" -o jsonpath='{.data.node}')
+      got=$(kubectl get pv kc-pv-006 -o jsonpath='{.spec.local.path} {.spec.capacity.storage} {.spec.persistentVolumeReclaimPolicy} {.spec.storageClassName}' 2>/dev/null) || { echo "PersistentVolume kc-pv-006 doesn't exist"; exit 1; }
+      [ "$got" = "/tmp/kc-pv-006 200Mi Retain kc-pv-006-local" ] || { echo "kc-pv-006 is \"$got\", expected a local path /tmp/kc-pv-006, 200Mi, Retain, class kc-pv-006-local"; exit 1; }
+      kubectl get pv kc-pv-006 -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[*].matchExpressions[*].values[*]}' | grep -qw "$node" || { echo "kc-pv-006 isn't tied to node $node"; exit 1; }
+  - name: archive is bound to kc-pv-006
+    resource: persistentvolumeclaims
+    objName: archive
+    timeout: 60s
+    assert:
+      - path: .status.phase
+        equals: Bound
+      - path: .spec.volumeName
+        equals: kc-pv-006
+  - name: reader sees the archive
+    type: exec
+    pod: reader
+    timeout: 90s
+    command: [cat, /archive/index.txt]
+    output: {contains: "1342 invoices"}
+cleanup:
+  resources:
+    - {resource: persistentvolumes, name: kc-pv-006}
+    - {resource: storageclasses, name: kc-pv-006-local}

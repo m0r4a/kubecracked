@@ -1,0 +1,122 @@
+id: sc-002
+title: A class that never deletes data
+category: storage
+resource: storageclasses
+resources: [persistentvolumeclaims, persistentvolumes]
+type: build
+difficulty: 4
+tags: [cka]
+requires: [default-storage]
+prereqs: [sc-001]
+description: |
+  The finance team lost a database when someone deleted its claim: the default StorageClass deletes the volume with
+  it. They want their own class whose volumes **survive** their claims.
+
+  1. Create StorageClass **`kc-sc-002-keep`**, with the **same provisioner as the cluster's default class**,
+     reclaim policy `Retain` and binding delayed until a Pod uses the claim. It must **not** become the default.
+  2. In `kc-sc-002`, create PVC **`ledger`** (`ReadWriteOnce`, `50Mi`) on that class and Pod **`writer`**
+     (`busybox:1.37`, `sleep 86400`) mounting it at `/data`.
+
+  The volume provisioned for `ledger` must have reclaim policy `Retain`. Cleaning up is part of the job: a
+  retained volume outlives its namespace, so `kc cleaned` checks that none is left.
+hints:
+  - "`kubectl get sc`: the default class is marked `(default)`. Its `PROVISIONER` column is what you need."
+  - "A StorageClass has `reclaimPolicy` and `volumeBindingMode` at the top level, next to `provisioner` (no `spec`)."
+  - "To clean up: a `Retain` volume stays `Released` after its claim is gone. Delete it yourself (or switch it to `Delete` before deleting the claim, so the provisioner also removes its data)."
+docs:
+  - title: Storage classes
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/
+    summary: Provisioner, reclaim policy, binding mode and the default class
+    explain: storageclasses.reclaimPolicy
+  - title: Persistent volumes, reclaiming
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming
+    summary: What Retain and Delete do to a volume once its claim is deleted
+solution:
+  notes: |
+    Dynamically provisioned volumes take the reclaim policy of their class, and the default is `Delete`. A class
+    with `reclaimPolicy: Retain` keeps the volume (in phase `Released`) when the claim goes away, so an admin can
+    recover the data. The price is cleanup: those volumes stay until someone deletes them. `WaitForFirstConsumer`
+    lets the scheduler pick the node before the volume is created, which matters for node-local provisioners.
+  script: |
+    prov=$(kubectl get sc -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.provisioner}{end}')
+    kubectl apply -f - <<YAML
+    apiVersion: storage.k8s.io/v1
+    kind: StorageClass
+    metadata:
+      name: kc-sc-002-keep
+    provisioner: $prov
+    reclaimPolicy: Retain
+    volumeBindingMode: WaitForFirstConsumer
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: ledger
+    spec:
+      storageClassName: kc-sc-002-keep
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: writer
+    spec:
+      containers:
+        - name: writer
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: ledger
+    YAML
+checks:
+  - name: kc-sc-002-keep retains volumes, waits for a consumer and uses the default provisioner
+    type: script
+    run: |
+      def=$(kubectl get sc -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name} {.provisioner}{"\n"}{end}')
+      [ "$(echo "$def" | grep -c .)" = 1 ] || { echo "the cluster must have exactly one default StorageClass, it has: $(echo $def)"; exit 1; }
+      got=$(kubectl get sc kc-sc-002-keep -o jsonpath='{.provisioner} {.reclaimPolicy} {.volumeBindingMode}' 2>/dev/null) || { echo "StorageClass kc-sc-002-keep doesn't exist"; exit 1; }
+      want="${def#* } Retain WaitForFirstConsumer"
+      [ "$got" = "$want" ] || { echo "kc-sc-002-keep is \"$got\", expected \"$want\""; exit 1; }
+  - name: writer is Running with ledger mounted at /data
+    type: exec
+    pod: writer
+    timeout: 90s
+    command: [sh, -c, "grep -q ' /data ' /proc/mounts && echo ok > /data/probe"]
+  - name: the volume of ledger is retained
+    type: script
+    timeout: 30s
+    run: |
+      pv=$(kubectl get pvc ledger -n "$KC_NS" -o jsonpath='{.spec.storageClassName} {.spec.volumeName}' 2>/dev/null) || { echo "PVC ledger doesn't exist"; exit 1; }
+      [ "${pv%% *}" = kc-sc-002-keep ] || { echo "ledger uses class \"${pv%% *}\", not kc-sc-002-keep"; exit 1; }
+      [ -n "${pv#* }" ] || { echo "ledger isn't bound yet"; exit 1; }
+      policy=$(kubectl get pv "${pv#* }" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}')
+      [ "$policy" = Retain ] || { echo "the volume of ledger has reclaim policy $policy"; exit 1; }
+cleanup:
+  script: |
+    for pv in $(kubectl get pv -o jsonpath='{range .items[?(@.spec.storageClassName=="kc-sc-002-keep")]}{.metadata.name}{" "}{end}'); do
+      kubectl patch pv "$pv" --type merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
+    done
+    kubectl delete pod --all -n kc-sc-002 --ignore-not-found --wait=true --timeout=60s
+    kubectl delete pvc --all -n kc-sc-002 --ignore-not-found --wait=true --timeout=60s
+    for _ in $(seq 1 30); do
+      left=$(kubectl get pv -o jsonpath='{range .items[?(@.spec.storageClassName=="kc-sc-002-keep")]}{.metadata.name}{" "}{end}')
+      [ -z "$left" ] && break
+      sleep 2
+    done
+    [ -z "$left" ] || kubectl delete pv $left --wait=false
+  resources:
+    - {resource: storageclasses, name: kc-sc-002-keep}
+  checks:
+    - name: no volume of class kc-sc-002-keep is left
+      type: script
+      run: |
+        left=$(kubectl get pv -o jsonpath='{range .items[?(@.spec.storageClassName=="kc-sc-002-keep")]}{.metadata.name}{" "}{end}')
+        [ -z "$left" ] || { echo "retained volumes still there: $left"; exit 1; }

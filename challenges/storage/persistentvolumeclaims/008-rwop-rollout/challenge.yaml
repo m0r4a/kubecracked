@@ -1,0 +1,121 @@
+id: pvc-008
+title: Every release hangs
+category: storage
+resource: persistentvolumeclaims
+resources: [deployments]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+requires: [default-storage]
+prereqs: [pvc-001]
+description: |
+  Deployment `ledger` in `kc-pvc-008` (1 replica) keeps its data on PVC `ledger-data`. Release v2 (image
+  `busybox:1.37`) went out an hour ago and the rollout still hasn't finished. The team says the previous release
+  hung the same way and someone "fixed it by deleting Pods".
+
+  Finish the rollout to `busybox:1.37` and make sure **the next release won't hang** for the same reason.
+
+  - The data on `ledger-data` must survive: don't delete or recreate the claim (kc compares its UID), and
+    `/data/ledger.txt` must still be there.
+  - `ledger` stays at 1 replica: the app can't share its data with a second copy of itself.
+hints:
+  - "`kubectl get pods` shows two Pods of `ledger`. `kubectl describe` the Pending one: what does the scheduler say about the claim?"
+  - "`kubectl get pvc ledger-data`: look at its access mode. With a rolling update, can the new Pod start before the old one stops?"
+  - "A Deployment strategy that stops the old Pod first fixes this rollout and every later one."
+docs:
+  - title: Persistent volumes, access modes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes
+    summary: ReadWriteOnce, ReadOnlyMany, ReadWriteMany and ReadWriteOncePod, and what each one allows
+    explain: persistentvolumeclaims.spec.accessModes
+  - title: Deployment strategy
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy
+    summary: Recreate versus RollingUpdate, and how maxSurge and maxUnavailable shape a rollout
+    explain: deployments.spec.strategy
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: ledger-data
+    spec:
+      accessModes: [ReadWriteOncePod]
+      resources:
+        requests:
+          storage: 50Mi
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: ledger
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: ledger}
+      template:
+        metadata:
+          labels: {app: ledger}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: ledger
+              image: busybox:1.36
+              command: [sleep, "86400"]
+              volumeMounts:
+                - {name: data, mountPath: /data}
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: ledger-data
+  waitFor: [deployment/ledger]
+  script: |
+    kubectl exec -n "$KC_NS" deploy/ledger -- sh -c 'echo "2026-11-25 opening balance 1000" > /data/ledger.txt'
+    kubectl get pvc ledger-data -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.pvc-uid"
+    kubectl set image deployment/ledger -n "$KC_NS" ledger=busybox:1.37
+    for _ in $(seq 1 30); do
+      pending=$(kubectl get pods -n "$KC_NS" -l app=ledger --field-selector status.phase=Pending -o name)
+      [ -n "$pending" ] && break
+      sleep 2
+    done
+    [ -n "$pending" ] || { echo "the new ledger Pod isn't Pending"; exit 1; }
+solution:
+  notes: |
+    The claim is `ReadWriteOncePod`: only one Pod in the whole cluster may use it. A RollingUpdate starts the new
+    Pod first (maxSurge 1 for 1 replica) and only stops the old one once the new one is available, but the new one
+    can't be scheduled while the old one holds the claim. Deleting the old Pod by hand unblocks one rollout, not
+    the next. `strategy: Recreate` (or RollingUpdate with `maxSurge: 0` and `maxUnavailable: 1`) stops the old
+    Pod first, which is what a single-writer volume needs. The access mode itself can't be changed without
+    recreating the claim.
+  script: |
+    kubectl patch deployment ledger -n "$KC_NS" --type merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
+    kubectl rollout status deployment/ledger -n "$KC_NS" --timeout=120s
+checks:
+  - name: ledger runs busybox:1.37 with 1 available, up to date replica
+    resource: deployments
+    objName: ledger
+    timeout: 90s
+    assert:
+      - path: '.spec.template.spec.containers[?(@.name=="ledger")].image'
+        equals: busybox:1.37
+      - path: .spec.replicas
+        equals: 1
+      - path: .status.replicas
+        equals: 1
+        message: the rollout hasn't finished, an old and a new Pod still coexist
+      - path: .status.updatedReplicas
+        equals: 1
+      - path: .status.availableReplicas
+        equals: 1
+  - name: the next release won't wait for a second Pod on the claim
+    type: script
+    run: |
+      s=$(kubectl get deployment ledger -n "$KC_NS" -o jsonpath='{.spec.strategy.type} {.spec.strategy.rollingUpdate.maxSurge}')
+      case "$s" in
+        Recreate*|"RollingUpdate 0"|"RollingUpdate 0%") ;;
+        *) echo "the strategy is still \"$s\": a new Pod still has to start while the old one holds the claim"; exit 1 ;;
+      esac
+  - name: ledger-data is the same claim, with its data
+    type: script
+    run: |
+      uid=$(kubectl get pvc ledger-data -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "PVC ledger-data is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.pvc-uid")" ] || { echo "PVC ledger-data was deleted and recreated: the data is lost"; exit 1; }
+      kubectl exec -n "$KC_NS" deploy/ledger -- grep -q "opening balance" /data/ledger.txt || { echo "/data/ledger.txt is missing in the running Pod"; exit 1; }
