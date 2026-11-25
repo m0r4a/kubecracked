@@ -435,6 +435,22 @@ func Points(ch *challenge.Challenge, p store.Progress) int {
 	return max(1, int(math.Round(float64(ch.Points())*factor)))
 }
 
+// LockedBy returns the prereqs of ch that aren't completed yet, or nil when
+// locks are off. A challenge already started (bypassing the lock) or
+// completed isn't locked any more.
+func LockedBy(ch *challenge.Challenge, prog map[string]store.Progress, locksOn bool) []string {
+	if p := prog[ch.ID]; !locksOn || p.Started() || p.Done() {
+		return nil
+	}
+	var out []string
+	for _, id := range ch.Prereqs {
+		if !prog[id].Done() {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // CleanupBonus is the extra score for a verified cleanup.
 func CleanupBonus(ch *challenge.Challenge) int { return ch.Difficulty * 2 }
 

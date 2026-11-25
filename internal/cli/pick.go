@@ -14,22 +14,6 @@ import (
 	"github.com/m0r4a/kubecracked/internal/theme"
 )
 
-// lockedBy returns the prereqs of ch that aren't completed yet, or nil when
-// locks are off in the config. A challenge already started (bypassing the
-// lock) or completed isn't locked any more.
-func (a *App) lockedBy(ch *challenge.Challenge, prog map[string]store.Progress) []string {
-	if p := prog[ch.ID]; !a.Config.LocksEnabled() || p.Started() || p.Done() {
-		return nil
-	}
-	var out []string
-	for _, p := range ch.Prereqs {
-		if !prog[p].Done() {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 // startable lists the challenges you can start now, in catalog order: not
 // completed, not locked, shown by the config filters and available on the
 // cluster.
@@ -37,7 +21,7 @@ func (a *App) startable(prog map[string]store.Progress, env kube.Env) []*challen
 	var out []*challenge.Challenge
 	for _, ch := range a.Catalog.Challenges {
 		p := prog[ch.ID]
-		if p.Done() || len(a.lockedBy(ch, prog)) > 0 || !a.Config.Filters.Visible(ch, false, env.Missing(ch.Requires)) {
+		if p.Done() || len(runner.LockedBy(ch, prog, a.Config.LocksEnabled())) > 0 ||!a.Config.Filters.Visible(ch, false, env.Missing(ch.Requires)) {
 			continue
 		}
 		out = append(out, ch)

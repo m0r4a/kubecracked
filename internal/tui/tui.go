@@ -225,19 +225,9 @@ func (m *model) missing(ch *challenge.Challenge) []string {
 	return m.env.Missing(ch.Requires)
 }
 
-// locked returns the prereqs of ch that aren't done yet. A challenge you
-// already started (bypassing the lock) or completed isn't locked any more.
+// locked returns the prereqs of ch that aren't done yet (runner.LockedBy).
 func (m *model) locked(ch *challenge.Challenge) []string {
-	if p := m.prog[ch.ID]; !m.cfg.LocksEnabled() || p.Started() || p.Done() {
-		return nil
-	}
-	var out []string
-	for _, p := range ch.Prereqs {
-		if !m.prog[p].Done() {
-			out = append(out, p)
-		}
-	}
-	return out
+	return runner.LockedBy(ch, m.prog, m.cfg.LocksEnabled())
 }
 
 func (m *model) rebuild() {
