@@ -317,7 +317,7 @@ func NamespaceFor(override *string, ch *Challenge) string {
 // Validate returns every problem found in the challenge definition.
 func (c *Challenge) Validate() []error {
 	var errs []error
-	add := func(f string, a ...any) { errs = append(errs, fmt.Errorf("%s: "+f, append([]any{c.ID}, a...)...)) }
+	add := func(f string, a ...any) { errs = append(errs, fmt.Errorf("%s: %s", c.ID, fmt.Sprintf(f, a...))) }
 	if c.ID == "" {
 		add("missing id")
 	}

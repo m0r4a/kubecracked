@@ -1,10 +1,11 @@
 package challenge
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"path"
-	"sort"
+	"slices"
 
 	"sigs.k8s.io/yaml"
 )
@@ -105,24 +106,17 @@ func (c *Catalog) sort() {
 		}
 		return 1 << 20
 	}
-	sort.SliceStable(c.Challenges, func(i, j int) bool {
-		a, b := c.Challenges[i], c.Challenges[j]
-		if ra, rb := rank(catRank, a.Category), rank(catRank, b.Category); ra != rb {
-			return ra < rb
-		}
-		if a.Category != b.Category {
-			return a.Category < b.Category
-		}
-		if ra, rb := rank(resRank, a.Category+"/"+a.Resource), rank(resRank, b.Category+"/"+b.Resource); ra != rb {
-			return ra < rb
-		}
-		if a.Resource != b.Resource {
-			return a.Resource < b.Resource
-		}
-		if a.Difficulty != b.Difficulty {
-			return a.Difficulty < b.Difficulty
-		}
-		return a.ID < b.ID
+	// By category, then resource (both in categories.yaml order, unknown ones
+	// last and by name), then difficulty, then id.
+	slices.SortStableFunc(c.Challenges, func(a, b *Challenge) int {
+		return cmp.Or(
+			cmp.Compare(rank(catRank, a.Category), rank(catRank, b.Category)),
+			cmp.Compare(a.Category, b.Category),
+			cmp.Compare(rank(resRank, a.Category+"/"+a.Resource), rank(resRank, b.Category+"/"+b.Resource)),
+			cmp.Compare(a.Resource, b.Resource),
+			cmp.Compare(a.Difficulty, b.Difficulty),
+			cmp.Compare(a.ID, b.ID),
+		)
 	})
 }
 
