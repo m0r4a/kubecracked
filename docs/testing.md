@@ -145,14 +145,17 @@ If something fails only in a big parallel run, rerun it alone (`-p 1`) before as
 
 ### Full regression
 
-`just dev-test` (= `--all -p 8`) would run node challenges next to everything else, so a full run has two halves:
+`just regression` runs it all. `just dev-test` (= `--all -p 8`) would run node challenges next to everything else,
+so the recipe splits the catalog in two halves:
 
-1. One at a time (`-p 1`): the `operations` category plus every challenge that `requires: [node-changes]`
-   (they label, taint or fill real nodes).
-2. Everything else with `-p 8`.
+1. One at a time (`-p 1`): the `operations` category plus every challenge that requires `node-changes` (they
+   label, taint or fill real nodes) or `node-access`.
+2. Everything else with `-p 8` (`-c <every other category> --skip node-changes,node-access`).
 
-Then the same two with `--negative`. On a kind cluster it takes a bit over an hour. The last full run
-(2026-11-24, 268 challenges) found two timing bugs that single runs had missed: a pipe ending in `awk '{...; exit}'`
+Then the same two with `--negative`, and `--sabotage` for the cleanup challenges. While it runs, the recipe stops
+your own kind cluster (`kubecracked`, about 2 GB of RAM) and starts it again at the end, waiting until its nodes
+and system Pods are Ready. On a kind cluster it takes about an hour and a half (404 challenges, 2026-11-25, all
+green). An earlier full run (2026-11-24, 268 challenges) found two timing bugs that single runs had missed: a pipe ending in `awk '{...; exit}'`
 under `pipefail` (SIGPIPE, exit 141) and a setup that didn't wait for the kubelet to restart a static Pod whose
 back-off grows with every stop.
 
