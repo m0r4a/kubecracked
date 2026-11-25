@@ -1,0 +1,117 @@
+id: svc-026
+title: Every client looks like a node
+category: networking
+resource: services
+resources: [deployments, daemonsets, nodes]
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+requires: [node-access, multi-worker]
+prereqs: [svc-003]
+description: |
+  Service `api` in `kc-svc-026` is a NodePort (port **30626**) that partners call from outside the cluster. The
+  rate limiter in `api` blocks by client IP, but every request appears to come from a node's IP, so one busy
+  partner gets everybody blocked. (`api` answers with the client address it sees.)
+
+  Fix it so that:
+
+  - `api` sees the **real client IP** of requests from outside the cluster
+  - **every node** still answers on port 30626 (partners use any node IP)
+
+  Keep the Service a NodePort on 30626, and keep the rate limiter as it is (the app's config).
+
+  > kc checks from a container on the `kind` Docker network, outside the cluster, against every node's IP.
+hints:
+  - "With the default `externalTrafficPolicy: Cluster`, a node may forward a request to a Pod on another node, and it rewrites the source address to its own on the way (SNAT)."
+  - "`externalTrafficPolicy: Local` keeps the client IP, because a node only sends traffic to its own Pods. What happens on a node that has none?"
+  - "Run an `api` Pod on every node that receives traffic: a DaemonSet, or enough replicas spread one per node (anti-affinity or topology spread)."
+docs:
+  - title: Service, traffic policies
+    url: https://kubernetes.io/docs/reference/networking/virtual-ips/#traffic-policies
+    summary: externalTrafficPolicy Cluster versus Local, and what each does to the source IP
+    explain: services.spec.externalTrafficPolicy
+  - title: Using source IP
+    url: https://kubernetes.io/docs/tutorials/services/source-ip/
+    summary: How the client IP is preserved, or not, for each type of Service
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: api-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "client $remote_addr\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: api
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - {name: conf, mountPath: /etc/nginx/conf.d}
+          volumes:
+            - name: conf
+              configMap: {name: api-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      type: NodePort
+      selector: {app: api}
+      ports:
+        - {port: 80, nodePort: 30626}
+  waitFor: [deployment/api]
+solution:
+  notes: |
+    With `externalTrafficPolicy: Cluster` (the default), a node that receives a NodePort request may forward it
+    to a Pod on another node and SNATs it to its own IP, so the Pod sees a node as the client. `Local` keeps the
+    client's address, but a node only sends traffic to its own Pods: nodes without one drop the request (that's
+    what the health check node port is for, with real load balancers). So `Local` needs a Pod on every node that
+    receives traffic: here one replica per worker, spread with a topology spread constraint (a DaemonSet works
+    too). Required pod anti-affinity would also place them, but it's symmetric: during the rollout the old Pod
+    keeps the new one off its node, and the rollout hangs.
+  script: |
+    kubectl patch service api -n "$KC_NS" --type merge -p '{"spec":{"externalTrafficPolicy":"Local"}}'
+    workers=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name | grep -c .)
+    kubectl patch deployment api -n "$KC_NS" --type merge -p '{"spec":{"replicas":'"$workers"',"template":{"spec":{"topologySpreadConstraints":[
+      {"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"DoNotSchedule","nodeTaintsPolicy":"Honor",
+       "labelSelector":{"matchLabels":{"app":"api"}},"matchLabelKeys":["pod-template-hash"]}]}}}}'
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+checks:
+  - name: api is still a NodePort on 30626, with its config
+    type: script
+    run: |
+      s=$(kubectl get service api -n "$KC_NS" -o jsonpath='{.spec.type} {.spec.ports[0].nodePort}')
+      [ "$s" = "NodePort 30626" ] || { echo "Service api is \"$s\", expected NodePort 30626"; exit 1; }
+      kubectl get configmap api-conf -n "$KC_NS" -o jsonpath='{.data.default\.conf}' | grep -q 'client $remote_addr' || { echo "ConfigMap api-conf was changed"; exit 1; }
+  - name: every worker answers on 30626 with the real client IP
+    type: script
+    timeout: 90s
+    run: |
+      for n in $(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}'); do
+        ip=$(kubectl get node "$n" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
+        out=$(docker run --rm --network kind curlimages/curl:8.23.0 sh -c "echo \$(hostname -i) \$(curl -s -m 4 http://$ip:30626/ || echo none)" 2>/dev/null)
+        set -- $out
+        [ "${2:-}" = client ] || { echo "node $n didn't answer on port 30626"; exit 1; }
+        [ "$3" = "$1" ] || { echo "through node $n, api saw $3 instead of the client $1"; exit 1; }
+      done

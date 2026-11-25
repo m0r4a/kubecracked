@@ -1,0 +1,130 @@
+id: netpol-019
+title: Only the provider's addresses
+category: networking
+resource: networkpolicies
+type: network
+difficulty: 4
+tags: [cka, ckad, cks]
+requires: [cilium, internet]
+prereqs: [netpol-003]
+description: |
+  Pod `payments` in `kc-netpol-019` calls an external payment provider over HTTPS. Compliance wants its outgoing
+  traffic locked down to exactly what it needs:
+
+  - HTTPS (TCP **443**) to the provider's range **`1.1.1.0/24`**, **except `1.1.1.2`** (the provider's sandbox,
+    forbidden in production)
+  - DNS lookups through the cluster DNS (port 53, UDP and TCP)
+  - nothing else: no other address on the internet, and no Pod or Service in the cluster
+
+  Create NetworkPolicy `payments-egress` for that. Other Pods in the namespace keep their traffic as is.
+hints:
+  - "An egress rule can target addresses outside the cluster with `ipBlock: {cidr: ..., except: [...]}`; an `except` entry is a CIDR too (`/32` for one address)."
+  - "Once a Pod has an egress policy, DNS is blocked too unless a rule allows it: `to` the `kube-system` namespace, Pods `k8s-app: kube-dns`, port 53 on UDP and TCP."
+docs:
+  - title: Network Policies, ipBlock
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/#networkpolicy-resource
+    summary: ipBlock with cidr and except, and why it's meant for addresses outside the cluster
+    explain: networkpolicies.spec.egress.to.ipBlock
+  - title: Declare Network Policy
+    url: https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/
+    summary: Writing a policy and testing it from client Pods
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: payments
+      labels: {app: payments}
+    spec:
+      containers:
+        - name: payments
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: web
+      labels: {app: web}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: other
+      labels: {app: other}
+    spec:
+      containers:
+        - name: other
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [pod/payments, pod/web, pod/other]
+solution:
+  notes: |
+    `ipBlock` selects addresses by CIDR, and `except` cuts holes in it. It's meant for traffic leaving the cluster:
+    implementations may not apply it to Pod IPs (Cilium doesn't). An egress policy blocks everything it doesn't
+    allow, DNS included, so name resolution needs its own rule to the cluster DNS Pods.
+  manifests: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: payments-egress
+    spec:
+      podSelector:
+        matchLabels: {app: payments}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - ipBlock:
+                cidr: 1.1.1.0/24
+                except: [1.1.1.2/32]
+          ports:
+            - {protocol: TCP, port: 443}
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kube-system}
+              podSelector:
+                matchLabels: {k8s-app: kube-dns}
+          ports:
+            - {protocol: UDP, port: 53}
+            - {protocol: TCP, port: 53}
+checks:
+  - name: payments reaches the provider at 1.1.1.1 over HTTPS
+    type: exec
+    pod: payments
+    timeout: 60s
+    command: [curl, -sk, -m, "5", -o, /dev/null, https://1.1.1.1]
+  - name: payments can't reach the sandbox 1.1.1.2
+    type: exec
+    pod: payments
+    command: [curl, -sk, -m, "4", -o, /dev/null, https://1.1.1.2]
+    fail: true
+  - name: payments can't reach other internet addresses
+    type: exec
+    pod: payments
+    command: [curl, -sk, -m, "4", -o, /dev/null, https://8.8.8.8]
+    fail: true
+  - name: payments can't reach Pods or Services in the cluster
+    type: exec
+    pod: payments
+    command: [curl, -s, -m, "4", -o, /dev/null, http://web]
+    fail: true
+  - name: payments still resolves names
+    type: exec
+    pod: payments
+    command: [nslookup, kubernetes.default.svc.cluster.local]
+  - name: other Pods keep their traffic
+    type: exec
+    pod: other
+    command: [curl, -s, -m, "4", -o, /dev/null, http://web]

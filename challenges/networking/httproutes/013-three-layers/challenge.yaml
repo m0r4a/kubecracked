@@ -1,0 +1,165 @@
+id: hr-013
+title: Accepted, then routed, then found
+category: networking
+resource: httproutes
+resources: [gateways, services]
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+requires: [gateway-api]
+prereqs: [hr-004, hr-010]
+description: |
+  Gateway `shop-gw` in `kc-hr-013` has two listeners: `public` (port 80, hostnames `*.shop.kubecracked.local`)
+  and `admin` (port 8080, hostname `admin.internal`). HTTPRoute `catalog` should publish Service `catalog` on the
+  public listener for **`catalog.shop.kubecracked.local`**, for every path (`/`, `/products/1`, ...). Nothing
+  reaches it, and there's more than one reason.
+
+  Fix the **HTTPRoute** so that `http://catalog.shop.kubecracked.local/products/1` and `/` through the Gateway are
+  answered by Service `catalog`. Don't change the Gateway or the Service.
+
+  > kc's kind cluster gives every Gateway an address that Pods in the cluster can reach. From Pod `client`:
+  > `curl --resolve catalog.shop.kubecracked.local:80:<gateway address> http://catalog.shop.kubecracked.local/products/1`.
+hints:
+  - "`kubectl describe httproute catalog`: read the `Accepted` condition first. A route that isn't attached to any listener routes nothing."
+  - "Compare the route's `parentRefs` (`sectionName`) and `hostnames` with the Gateway's listeners: both must match the listener you want."
+  - "Once it's attached and `/` works, try `/products/1`: which path match type matches only one exact path?"
+docs:
+  - title: HTTPRoute
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/
+    summary: parentRefs with sectionName, hostnames, and path match types
+    explain: httproutes.spec.parentRefs
+  - title: Gateway API troubleshooting
+    url: https://gateway-api.sigs.k8s.io/docs/concepts/troubleshooting/
+    summary: Accepted, ResolvedRefs and the reasons a route isn't attached
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: catalog
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: catalog}
+      template:
+        metadata:
+          labels: {app: catalog}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - {name: conf, mountPath: /etc/nginx/conf.d}
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: catalog
+    spec:
+      selector: {app: catalog}
+      ports: [{port: 80}]
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: shop-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: public
+          protocol: HTTP
+          port: 80
+          hostname: "*.shop.kubecracked.local"
+        - name: admin
+          protocol: HTTP
+          port: 8080
+          hostname: admin.internal
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: catalog
+    spec:
+      parentRefs:
+        - name: shop-gw
+          sectionName: web
+      hostnames: [catalog.shop.kubecracked.com]
+      rules:
+        - matches:
+            - path: {type: Exact, value: /}
+          backendRefs:
+            - name: catalog
+              port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      containers:
+        - name: client
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/catalog, pod/client]
+  script: |
+    kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.metadata.generation}' > "$KC_WORKSPACE/.gw-gen"
+solution:
+  notes: |
+    Three faults, each hidden behind the previous one:
+
+    1. `sectionName: web` names no listener (they're `public` and `admin`), so the route attaches to nothing:
+       `Accepted` is `False` with `NoMatchingParent`.
+    2. With `sectionName: public`, the hostname `catalog.shop.kubecracked.com` doesn't intersect the listener's
+       `*.shop.kubecracked.local`: `NoMatchingListenerHostname`.
+    3. Once attached, `Exact` on `/` matches only `/` itself. `PathPrefix` on `/` matches every path.
+
+    Read the route's status conditions in order: attachment, then hostnames, then matches and backends.
+  script: |
+    kubectl patch httproute catalog -n "$KC_NS" --type=json -p '[
+      {"op":"replace","path":"/spec/parentRefs/0/sectionName","value":"public"},
+      {"op":"replace","path":"/spec/hostnames/0","value":"catalog.shop.kubecracked.local"},
+      {"op":"replace","path":"/spec/rules/0/matches/0/path/type","value":"PathPrefix"}]'
+checks:
+  - name: HTTPRoute catalog is accepted by the public listener
+    resource: httproutes.gateway.networking.k8s.io
+    objName: catalog
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: catalog isn't attached to shop-gw (kubectl describe httproute catalog)
+      - path: '.spec.parentRefs[0].sectionName'
+        in: [public, ""]
+        message: catalog must attach to the public listener
+  - name: / and /products/1 reach catalog through the Gateway
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "shop-gw has no address yet"; exit 1; }
+      for path in / /products/1; do
+        out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --resolve catalog.shop.kubecracked.local:80:$ip "http://catalog.shop.kubecracked.local$path" || true)
+        case "$out" in "catalog-"*" $path") ;; *) echo "$path was answered by: ${out:-nothing}"; exit 1;; esac
+      done
+  - name: the Gateway is unchanged
+    type: script
+    run: |
+      g=$(kubectl get gateway shop-gw -n "$KC_NS" -o jsonpath='{.metadata.generation}')
+      [ "$g" = "$(cat "$KC_WORKSPACE/.gw-gen")" ] || { echo "Gateway shop-gw was changed"; exit 1; }
