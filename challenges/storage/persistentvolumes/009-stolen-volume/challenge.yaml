@@ -1,0 +1,240 @@
+id: pv-009
+title: Someone else got our volume
+category: storage
+resource: persistentvolumes
+resources: [persistentvolumeclaims, deployments]
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+prereqs: [pv-005]
+description: |
+  The storage admin restored the reports archive onto PersistentVolume **`kc-pv-009-reports`** (class
+  `kc-pv-009-manual`, 1Gi) for claim `reports` in `kc-pv-009`. Before `reports` was created, another team created
+  claim `scratch` (same class, 500Mi) for their temporary files, and it bound to that volume. Now `reports` is
+  `Pending` and Deployment `reader` can't start.
+
+  Fix it:
+
+  - `reports` is bound to `kc-pv-009-reports`, and `reader` (1 available replica) sees the archive's `index.txt`
+  - the other team keeps a working `scratch` claim (500Mi, same class) on a new PersistentVolume
+    **`kc-pv-009-scratch`** (500Mi, `ReadWriteOnce`, `Retain`, a `hostPath` at `/tmp/kc-pv-009-scratch`), and
+    Deployment `scratch-writer` runs again (1 available replica)
+  - `kc-pv-009-reports` is **reserved for `reports`**, so no other claim can ever take it again
+
+  Don't delete the archive volume or its data.
+hints:
+  - "`kubectl get pv,pvc`: which claim is bound to which volume? Any claim whose size and class fit can bind to any Available volume."
+  - "Free the volume: stop `scratch-writer`, delete claim `scratch` (the volume is Retain, so it becomes Released), then edit the volume's `spec.claimRef` to point at `reports` (namespace and name, no uid)."
+  - "A `claimRef` on a PV pre-binds it to one claim; `volumeName` on a PVC asks for one volume. Use both for `scratch` and its new volume."
+docs:
+  - title: Persistent volumes, reserving a PersistentVolume
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reserving-a-persistentvolume
+    summary: Pre-binding a volume to a claim with claimRef, and a claim to a volume with volumeName
+    explain: persistentvolumes.spec.claimRef
+  - title: Persistent volumes, binding
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#binding
+    summary: How the control plane matches claims to volumes, first come first served
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create configmap where -n "$KC_NS" --from-literal=node="$node"
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: restore
+    spec:
+      nodeName: "$node"
+      restartPolicy: Never
+      containers:
+        - name: restore
+          image: busybox:1.37
+          command: [sh, -c, "echo 'reports archive 2020-2025: 812 files' > /disk/index.txt"]
+          volumeMounts:
+            - {name: disk, mountPath: /disk}
+      volumes:
+        - name: disk
+          hostPath:
+            path: /tmp/kc-pv-009-reports
+            type: DirectoryOrCreate
+    YAML
+    kubectl wait pod/restore -n "$KC_NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=90s
+    kubectl delete pod restore -n "$KC_NS" --wait=true
+    kubectl apply -f - <<YAML
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-pv-009-reports
+    spec:
+      capacity:
+        storage: 1Gi
+      accessModes: [ReadWriteOnce]
+      persistentVolumeReclaimPolicy: Retain
+      storageClassName: kc-pv-009-manual
+      hostPath:
+        path: /tmp/kc-pv-009-reports
+      nodeAffinity:
+        required:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - {key: kubernetes.io/hostname, operator: In, values: ["$node"]}
+    YAML
+    kubectl get pv kc-pv-009-reports -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.pv-uid"
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: scratch
+    spec:
+      storageClassName: kc-pv-009-manual
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 500Mi
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: scratch-writer
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: scratch-writer}
+      template:
+        metadata:
+          labels: {app: scratch-writer}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: writer
+              image: busybox:1.37
+              command: [sh, -c, 'while true; do date > /scratch/last-run; sleep 10; done']
+              volumeMounts:
+                - {name: scratch, mountPath: /scratch}
+          volumes:
+            - name: scratch
+              persistentVolumeClaim:
+                claimName: scratch
+    YAML
+    kubectl rollout status deployment/scratch-writer -n "$KC_NS" --timeout=120s
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: reports
+    spec:
+      storageClassName: kc-pv-009-manual
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 1Gi
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: reader
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: reader}
+      template:
+        metadata:
+          labels: {app: reader}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: reader
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              volumeMounts:
+                - {name: reports, mountPath: /reports}
+          volumes:
+            - name: reports
+              persistentVolumeClaim:
+                claimName: reports
+    YAML
+solution:
+  notes: |
+    Static volumes go to the first claim whose class, access mode and size fit: `scratch` (500Mi) fit in the 1Gi
+    volume and got there first. To give it back: stop the writer, delete `scratch` (with `Retain` the volume
+    becomes Released and keeps its data), and set the volume's `claimRef` to `reports`: that also **reserves** it,
+    so no other claim can take it. The new volume for `scratch` gets a `claimRef` too, and the claim a
+    `volumeName`, so both sides are pinned.
+  script: |
+    kubectl scale deployment scratch-writer -n "$KC_NS" --replicas=0
+    kubectl wait pod -n "$KC_NS" -l app=scratch-writer --for=delete --timeout=60s
+    kubectl delete pvc scratch -n "$KC_NS" --wait=true
+    kubectl patch pv kc-pv-009-reports --type merge -p '{"spec":{"claimRef":{"namespace":"'"$KC_NS"'","name":"reports","uid":null,"resourceVersion":null}}}'
+    kubectl apply -f - <<YAML
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-pv-009-scratch
+    spec:
+      capacity:
+        storage: 500Mi
+      accessModes: [ReadWriteOnce]
+      persistentVolumeReclaimPolicy: Retain
+      storageClassName: kc-pv-009-manual
+      claimRef:
+        namespace: $KC_NS
+        name: scratch
+      hostPath:
+        path: /tmp/kc-pv-009-scratch
+        type: DirectoryOrCreate
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: scratch
+    spec:
+      storageClassName: kc-pv-009-manual
+      volumeName: kc-pv-009-scratch
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 500Mi
+    YAML
+    kubectl scale deployment scratch-writer -n "$KC_NS" --replicas=1
+    kubectl rollout status deployment/reader -n "$KC_NS" --timeout=120s
+    kubectl rollout status deployment/scratch-writer -n "$KC_NS" --timeout=120s
+checks:
+  - name: reports is bound to kc-pv-009-reports, the original volume
+    type: script
+    timeout: 60s
+    run: |
+      v=$(kubectl get pvc reports -n "$KC_NS" -o jsonpath='{.status.phase} {.spec.volumeName}')
+      [ "$v" = "Bound kc-pv-009-reports" ] || { echo "claim reports is \"$v\""; exit 1; }
+      uid=$(kubectl get pv kc-pv-009-reports -o jsonpath='{.metadata.uid}')
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.pv-uid")" ] || { echo "kc-pv-009-reports was recreated"; exit 1; }
+  - name: reader sees the archive
+    type: script
+    timeout: 90s
+    run: |
+      a=$(kubectl get deployment reader -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      [ "$a" = 1 ] || { echo "reader has ${a:-0} available replicas"; exit 1; }
+      kubectl exec -n "$KC_NS" deploy/reader -- grep -q "812 files" /reports/index.txt || { echo "reader doesn't see the archive's index.txt"; exit 1; }
+  - name: scratch works on its own volume kc-pv-009-scratch
+    type: script
+    timeout: 90s
+    run: |
+      v=$(kubectl get pvc scratch -n "$KC_NS" -o jsonpath='{.status.phase} {.spec.volumeName} {.spec.storageClassName}' 2>/dev/null) || { echo "claim scratch doesn't exist"; exit 1; }
+      [ "$v" = "Bound kc-pv-009-scratch kc-pv-009-manual" ] || { echo "claim scratch is \"$v\""; exit 1; }
+      p=$(kubectl get pv kc-pv-009-scratch -o jsonpath='{.spec.capacity.storage} {.spec.persistentVolumeReclaimPolicy} {.spec.hostPath.path}')
+      [ "$p" = "500Mi Retain /tmp/kc-pv-009-scratch" ] || { echo "kc-pv-009-scratch is \"$p\""; exit 1; }
+      a=$(kubectl get deployment scratch-writer -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      [ "$a" = 1 ] || { echo "scratch-writer has ${a:-0} available replicas"; exit 1; }
+  - name: kc-pv-009-reports is reserved for reports
+    resource: persistentvolumes
+    objName: kc-pv-009-reports
+    namespace: ""
+    assert:
+      - path: .spec.claimRef.name
+        equals: reports
+      - path: .spec.claimRef.namespace
+        equals: kc-pv-009
+cleanup:
+  resources:
+    - {resource: persistentvolumes, name: kc-pv-009-reports}
+    - {resource: persistentvolumes, name: kc-pv-009-scratch}

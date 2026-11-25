@@ -1,0 +1,96 @@
+id: cm-016
+title: Too big for one ConfigMap
+category: config
+resource: configmaps
+resources: [deployments]
+type: troubleshoot
+difficulty: 6
+tags: [ckad, cka]
+prereqs: [cm-013, pods-020]
+description: |
+  Deployment `geo` in `kc-cm-016` needs two lookup tables in `/data/geo/`: `countries.csv` and `cities.csv` (they're
+  in `geo/` in your workspace). It mounts ConfigMap `geo-data` there, but that ConfigMap doesn't exist, and
+  `kubectl create configmap geo-data --from-file=geo/` fails.
+
+  Get the two files into `/data/geo/` of the `geo` Pods, **byte for byte**, from ConfigMaps, with `geo` at
+  **1 available replica**. Keep the image and the command, and the files' names and directory.
+hints:
+  - "Read the error of `kubectl create configmap`: what's the limit, and how big are the files together (`du -b geo/*`)?"
+  - "Each file fits alone. Two ConfigMaps, one per file, can still show up in one directory."
+  - "A `projected` volume merges several ConfigMaps into one mount point: `sources: [{configMap: {name: geo-countries}}, {configMap: {name: geo-cities}}]`."
+docs:
+  - title: ConfigMaps
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    summary: What ConfigMaps hold, and their 1 MiB size limit
+    explain: configmaps.binaryData
+  - title: Projected volumes
+    url: https://kubernetes.io/docs/concepts/storage/projected-volumes/
+    summary: Several ConfigMaps, Secrets and more in one directory
+    explain: pods.spec.volumes.projected.sources
+setup:
+  script: |
+    mkdir -p geo
+    # Deterministic tables, about 600 KB and 640 KB: together over the 1 MiB limit.
+    [ -f geo/countries.csv ] || awk 'BEGIN { print "code,name,population"; for (i = 0; i < 24000; i++) printf "C%05d,Country number %05d,%d\n", i, i, i * 7919 % 100000000 }' > geo/countries.csv
+    [ -f geo/cities.csv ] || awk 'BEGIN { print "id,country,name,lat,lon"; for (i = 0; i < 16000; i++) printf "%06d,C%05d,City %06d,%.4f,%.4f\n", i, i % 24000, i, (i * 37 % 18000) / 100 - 90, (i * 53 % 36000) / 100 - 180 }' > geo/cities.csv
+    md5sum geo/countries.csv geo/cities.csv | awk '{print $1}' > "$KC_WORKSPACE/.sums"
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: geo
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: geo}
+      template:
+        metadata:
+          labels: {app: geo}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: geo
+              image: busybox:1.37
+              command: [sh, -c, 'wc -l /data/geo/countries.csv /data/geo/cities.csv && sleep 86400']
+              volumeMounts:
+                - {name: geo, mountPath: /data/geo}
+          volumes:
+            - name: geo
+              configMap:
+                name: geo-data
+    YAML
+solution:
+  notes: |
+    A ConfigMap (like a Secret) holds at most **1 MiB** of data, a limit that comes from etcd's maximum object size.
+    Each table fits on its own, so one ConfigMap per file works, and a `projected` volume puts both in the same
+    directory. Data much bigger than this doesn't belong in ConfigMaps at all: use a volume, an image, or an init
+    container that downloads it.
+  script: |
+    kubectl create configmap geo-countries -n "$KC_NS" --from-file=geo/countries.csv
+    kubectl create configmap geo-cities -n "$KC_NS" --from-file=geo/cities.csv
+    kubectl patch deployment geo -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/template/spec/volumes/0","value":
+      {"name":"geo","projected":{"sources":[{"configMap":{"name":"geo-countries"}},{"configMap":{"name":"geo-cities"}}]}}}]'
+    kubectl rollout status deployment/geo -n "$KC_NS" --timeout=120s
+checks:
+  - name: geo has 1 available replica
+    resource: deployments
+    objName: geo
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+      - path: .status.updatedReplicas
+        equals: 1
+  - name: both tables are in /data/geo, byte for byte
+    type: script
+    run: |
+      got=$(kubectl exec -n "$KC_NS" deploy/geo -- md5sum /data/geo/countries.csv /data/geo/cities.csv 2>/dev/null | awk '{print $1}') || { echo "can't read /data/geo in geo"; exit 1; }
+      [ "$got" = "$(cat "$KC_WORKSPACE/.sums")" ] || { echo "the files in /data/geo aren't the tables from the workspace"; exit 1; }
+  - name: they come from ConfigMaps, with the same image and command
+    type: script
+    run: |
+      cms=$(kubectl get deployment geo -n "$KC_NS" -o jsonpath='{.spec.template.spec.volumes[*].configMap.name} {.spec.template.spec.volumes[*].projected.sources[*].configMap.name}')
+      [ -n "$(echo $cms)" ] || { echo "geo doesn't mount any ConfigMap"; exit 1; }
+      for cm in $cms; do kubectl get configmap "$cm" -n "$KC_NS" >/dev/null 2>&1 || { echo "ConfigMap $cm doesn't exist"; exit 1; }; done
+      c=$(kubectl get deployment geo -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].image} {.spec.template.spec.containers[0].command[2]}')
+      case "$c" in "busybox:1.37 wc -l /data/geo/countries.csv /data/geo/cities.csv && sleep 86400") ;; *) echo "the image or the command was changed"; exit 1 ;; esac

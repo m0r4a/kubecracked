@@ -1,0 +1,128 @@
+id: cm-017
+title: The config push that emptied the endpoints
+category: config
+resource: configmaps
+resources: [deployments, endpointslices]
+type: incident
+difficulty: 6
+tags: [ckad, cka]
+prereqs: [cm-002, deploy-004]
+description: |
+  Deployment `pricing` in `kc-cm-017` (3 replicas) reads its rules from ConfigMap `pricing-rules`, mounted as
+  files, and reloads them on the fly. Ten minutes ago someone applied a new version of the ConfigMap. Since then
+  every `pricing` Pod is unready, Service `pricing` has no endpoints, and checkout can't compute prices.
+
+  The last good version is `rules-good.conf` in your workspace (it's what Git had before the change).
+
+  **Restore service now**: Service `pricing` must get its 3 Pods back. The Pods hold a cache that takes ten
+  minutes to warm up, so **don't restart or recreate them** (kc compares their UIDs), and don't change the
+  Deployment.
+hints:
+  - "`kubectl describe pod`: which probe fails? Then compare `kubectl get configmap pricing-rules -o yaml` with `rules-good.conf`."
+  - "`kubectl rollout undo` only knows the Pod template, and the template didn't change: the ConfigMap did. Put the good rules back into the ConfigMap itself."
+  - "Mounted ConfigMaps are refreshed by the kubelet, which takes up to a minute or two. Verify again after that, without restarting anything."
+docs:
+  - title: ConfigMaps, mounted ConfigMaps are updated automatically
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically
+    summary: How and how fast a ConfigMap change reaches Pods that mount it
+  - title: Configure a Pod to use a ConfigMap
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+    summary: Creating a ConfigMap from a file, and the ways Pods consume it
+    explain: configmaps.data
+files:
+  rules-good.conf: |
+    currency=EUR
+    vat=21
+    rounding=0.05
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: pricing
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: pricing}
+      template:
+        metadata:
+          labels: {app: pricing}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: pricing
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - |
+                  # Reload the rules every 2 seconds; refuse to serve with an unknown currency.
+                  while true; do
+                    cur=$(sed -n 's/^currency=//p' /etc/pricing/rules.conf)
+                    case "$cur" in
+                      EUR|USD) echo ok > /tmp/status ;;
+                      *) echo "unknown currency $cur" > /tmp/status ;;
+                    esac
+                    sleep 2
+                  done
+              readinessProbe:
+                exec:
+                  command: [grep, -qx, ok, /tmp/status]
+                periodSeconds: 3
+              volumeMounts:
+                - {name: rules, mountPath: /etc/pricing}
+          volumes:
+            - name: rules
+              configMap:
+                name: pricing-rules
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: pricing
+    spec:
+      selector: {app: pricing}
+      ports: [{port: 80}]
+  script: |
+    kubectl create configmap pricing-rules -n "$KC_NS" --from-file=rules.conf=rules-good.conf --dry-run=client -o yaml | kubectl apply -n "$KC_NS" -f -
+    kubectl rollout status deployment/pricing -n "$KC_NS" --timeout=120s
+    kubectl get pods -n "$KC_NS" -l app=pricing -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort > "$KC_WORKSPACE/.pods"
+    # The bad push: a typo in the currency.
+    printf 'currency=EURO\nvat=21\nrounding=0.05\n' > "$KC_WORKSPACE/.bad.conf"
+    kubectl create configmap pricing-rules -n "$KC_NS" --from-file=rules.conf="$KC_WORKSPACE/.bad.conf" --dry-run=client -o yaml | kubectl apply -n "$KC_NS" -f -
+    rm -f "$KC_WORKSPACE/.bad.conf"
+    for _ in $(seq 1 90); do
+      ready=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=pricing -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c true || true)
+      [ "$ready" = 0 ] && break
+      sleep 2
+    done
+    [ "$ready" = 0 ] || { echo "pricing still has $ready ready endpoints after the bad push"; exit 1; }
+solution:
+  notes: |
+    The rollout history only covers the Pod template, and the template never changed: `kubectl rollout undo`
+    would do nothing useful here. The broken thing is the ConfigMap, so the fix is the ConfigMap's previous
+    content. The kubelet refreshes mounted ConfigMaps on its own sync loop (up to about a minute, plus its cache),
+    the app reloads the file, the readiness probe passes again and the endpoints come back, with no restart.
+    Versioned ConfigMaps (a new name per change, like kustomize's generator) make this kind of rollback a plain
+    `rollout undo`.
+  script: |
+    kubectl create configmap pricing-rules -n "$KC_NS" --from-file=rules.conf=rules-good.conf --dry-run=client -o yaml | kubectl apply -n "$KC_NS" -f -
+checks:
+  - name: Service pricing has its 3 Pods back
+    type: script
+    timeout: 180s
+    run: |
+      ready=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=pricing -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}{"\n"}{end}' | grep -c true || true)
+      [ "$ready" = 3 ] || { echo "Service pricing has $ready ready endpoints. If you just fixed the config, the kubelet needs up to a minute or two to refresh it: verify again"; exit 1; }
+  - name: pricing-rules holds the good rules
+    type: script
+    run: |
+      got=$(kubectl get configmap pricing-rules -n "$KC_NS" -o jsonpath='{.data.rules\.conf}')
+      [ "$got" = "$(cat rules-good.conf)" ] || { echo "pricing-rules doesn't hold the content of rules-good.conf"; exit 1; }
+  - name: the Pods and the Deployment weren't touched
+    type: script
+    run: |
+      now=$(kubectl get pods -n "$KC_NS" -l app=pricing -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.pods")" ] || { echo "pricing Pods were restarted or recreated: their caches are cold"; exit 1; }
+      g=$(kubectl get deployment pricing -n "$KC_NS" -o jsonpath='{.metadata.generation}')
+      [ "$g" = 1 ] || { echo "Deployment pricing was changed"; exit 1; }

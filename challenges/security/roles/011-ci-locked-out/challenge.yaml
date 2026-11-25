@@ -1,0 +1,126 @@
+id: role-011
+title: The release is blocked by a hardening
+category: security
+resource: roles
+resources: [rolebindings, serviceaccounts]
+type: incident
+difficulty: 5
+tags: [cka, cks]
+prereqs: [role-003]
+description: |
+  The CI pipeline releases Deployment `web` in `kc-role-011` as ServiceAccount `deployer`, with exactly these two
+  commands:
+
+  ```
+  kubectl set image deployment/web web=nginx:1.27-alpine
+  kubectl rollout status deployment/web
+  ```
+
+  Yesterday the security team "tightened" Role `deployer`. Today's urgent release fails with `Forbidden`.
+
+  Unblock the pipeline now, **without undoing the hardening**: `deployer` must be able to run both commands and
+  nothing it couldn't do before the outage beyond that. In particular it must **not** be able to delete
+  Deployments, read Secrets or touch anything outside `kc-role-011`, and it must not be bound to the built-in
+  `admin`, `edit` or `cluster-admin` roles. Don't release `web` yourself: the pipeline will.
+hints:
+  - "`kubectl auth can-i --list --as=system:serviceaccount:kc-role-011:deployer -n kc-role-011` shows what it can do now."
+  - "Which verbs does each command need? `set image` changes the object; `rollout status` reads and watches it."
+  - "`kubectl set image ... --dry-run=server --as=system:serviceaccount:kc-role-011:deployer` tests the first command without releasing anything."
+docs:
+  - title: Using RBAC authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: Roles, verbs and resources, and how to grant exactly what a workload needs
+    explain: roles.rules.verbs
+  - title: RBAC good practices
+    url: https://kubernetes.io/docs/concepts/security/rbac-good-practices/
+    summary: Least privilege, and the permissions that are dangerous to grant
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.26-alpine
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: deployer
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: deployer
+    rules:
+      - apiGroups: [apps]
+        resources: [deployments]
+        verbs: [get, list]
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: deployer
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: deployer}
+    subjects:
+      - {kind: ServiceAccount, name: deployer}
+  waitFor: [deployment/web]
+solution:
+  notes: |
+    `kubectl set image` sends a PATCH to the Deployment, and `kubectl rollout status` GETs it and then WATCHes it
+    until the rollout ends. The hardening removed `patch` and `watch`. Adding back exactly those two verbs on
+    `deployments` unblocks the release; binding `edit` or `admin` "to make it work" would also hand over Secrets,
+    deletes and much more. In an incident, the smallest change that restores service is also the safest.
+  script: |
+    kubectl patch role deployer -n "$KC_NS" --type json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get","list","watch","patch"]}]'
+checks:
+  - name: the pipeline's commands are allowed
+    type: script
+    run: |
+      as=system:serviceaccount:$KC_NS:deployer
+      out=$(kubectl set image deployment/web web=nginx:1.27-alpine -n "$KC_NS" --dry-run=server --as="$as" 2>&1) || { echo "kubectl set image as deployer fails: $(echo "$out" | tail -1)"; exit 1; }
+      for verb in get watch; do
+        [ "$(kubectl auth can-i "$verb" deployments.apps/web -n "$KC_NS" --as="$as")" = yes ] || { echo "deployer can't $verb Deployment web, which kubectl rollout status needs"; exit 1; }
+      done
+  - name: deployer can't delete Deployments
+    type: can-i
+    as: system:serviceaccount:kc-role-011:deployer
+    verb: delete
+    group: apps
+    resource: deployments
+    expect: false
+  - name: deployer can't read Secrets
+    type: can-i
+    as: system:serviceaccount:kc-role-011:deployer
+    verb: get
+    resource: secrets
+    expect: false
+  - name: deployer can't touch other namespaces
+    type: can-i
+    as: system:serviceaccount:kc-role-011:deployer
+    verb: patch
+    group: apps
+    resource: deployments
+    namespace: default
+    expect: false
+  - name: deployer isn't bound to a broad built-in role, and web wasn't released by hand
+    type: script
+    run: |
+      wide=$( { kubectl get rolebindings -n "$KC_NS" -o jsonpath='{range .items[*]}{.roleRef.name} {.subjects[*].name}{"\n"}{end}'
+                kubectl get clusterrolebindings -o jsonpath='{range .items[*]}{.roleRef.name} {.subjects[*].name}{"\n"}{end}'
+              } | awk '$1 ~ /^(admin|edit|cluster-admin)$/ && / deployer/' )
+      [ -z "$wide" ] || { echo "deployer is bound to a broad role: $wide"; exit 1; }
+      img=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].image}')
+      [ "$img" = nginx:1.26-alpine ] || { echo "web was released by hand ($img): leave the release to the pipeline"; exit 1; }

@@ -1,0 +1,116 @@
+id: quota-008
+title: The defaults ate the quota
+category: policy
+resource: resourcequotas
+resources: [limitranges, deployments]
+type: troubleshoot
+difficulty: 6
+tags: [cka, ckad]
+prereqs: [quota-001, limits-001]
+description: |
+  Deployment `api` in `kc-quota-008` has 2 replicas, but only 1 Pod exists. Each Pod runs the app and a small
+  log-shipping sidecar; neither container sets any resources. The namespace has ResourceQuota `team` and
+  LimitRange `defaults` from the platform team, and you can't change either.
+
+  Get `api` to **2 available replicas**. Measured usage: the app container needs at most **128Mi** of memory,
+  the sidecar at most **32Mi**. Keep both containers.
+hints:
+  - "`kubectl describe rs -l app=api`: why can't the second Pod be created? Then `kubectl describe quota team`."
+  - "A container with no resources gets them from the LimitRange's defaults. How much memory limit does one Pod end up with, and how much is left in the quota?"
+  - "Set explicit requests and limits on both containers, sized to what they really use: 128Mi for the app, 32Mi for the sidecar."
+docs:
+  - title: Resource quotas
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+    summary: Quotas on requests and limits, and why every Pod then needs them
+    explain: resourcequotas.status.used
+  - title: Limit ranges
+    url: https://kubernetes.io/docs/concepts/policy/limit-range/
+    summary: The default requests and limits admission fills in for containers without them
+    explain: limitranges.spec.limits.default
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: defaults
+    spec:
+      limits:
+        - type: Container
+          default: {memory: 256Mi, cpu: 200m}
+          defaultRequest: {memory: 128Mi, cpu: 50m}
+    ---
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: team
+    spec:
+      hard:
+        requests.memory: 512Mi
+        limits.memory: 900Mi
+        limits.cpu: "2"
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: app
+              image: nginx:1.27-alpine
+            - name: shipper
+              image: busybox:1.37
+              command: [sh, -c, 'while true; do sleep 30; done']
+  script: |
+    for _ in $(seq 1 30); do
+      n=$(kubectl get pods -n "$KC_NS" -l app=api -o name | grep -c . || true)
+      ev=$(kubectl get events -n "$KC_NS" --field-selector reason=FailedCreate -o name | grep -c . || true)
+      [ "$n" = 1 ] && [ "$ev" -ge 1 ] && break
+      sleep 2
+    done
+    [ "$n" = 1 ] && [ "$ev" -ge 1 ] || { echo "expected 1 api Pod and a FailedCreate event"; exit 1; }
+solution:
+  notes: |
+    The LimitRange gives every container without resources a 256Mi memory limit. Two containers per Pod make
+    512Mi of limits per Pod, and the quota allows 900Mi in the namespace: one Pod fits, the second is rejected at
+    admission (`exceeded quota: team, requested: limits.memory=512Mi`), so it never appears. Defaults are a
+    safety net, not a size: explicit resources matching real usage (128Mi + 32Mi) let both replicas fit, with room
+    for a rolling update.
+  script: |
+    kubectl patch deployment api -n "$KC_NS" --type strategic -p '{"spec":{"template":{"spec":{"containers":[
+      {"name":"app","resources":{"requests":{"memory":"64Mi","cpu":"50m"},"limits":{"memory":"128Mi","cpu":"200m"}}},
+      {"name":"shipper","resources":{"requests":{"memory":"16Mi","cpu":"10m"},"limits":{"memory":"32Mi","cpu":"50m"}}}]}}}}'
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+checks:
+  - name: api has 2 available replicas, with both containers
+    resource: deployments
+    objName: api
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.replicas
+        equals: 2
+      - path: '.spec.template.spec.containers[*].name'
+        equals: app shipper
+        message: api must keep the containers app and shipper
+  - name: the containers' memory limits match their real usage
+    type: script
+    run: |
+      l=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[?(@.name=="app")].resources.limits.memory} {.spec.template.spec.containers[?(@.name=="shipper")].resources.limits.memory}')
+      set -- $l
+      [ -n "${1:-}" ] && [ -n "${2:-}" ] || { echo "both containers need their own memory limit, the LimitRange default is far too big"; exit 1; }
+  - name: the quota and the LimitRange are untouched
+    type: script
+    run: |
+      q=$(kubectl get resourcequota team -n "$KC_NS" -o jsonpath='{.spec.hard.limits\.memory} {.spec.hard.requests\.memory}') || { echo "ResourceQuota team is gone"; exit 1; }
+      [ "$q" = "900Mi 512Mi" ] || { echo "ResourceQuota team was changed"; exit 1; }
+      d=$(kubectl get limitrange defaults -n "$KC_NS" -o jsonpath='{.spec.limits[0].default.memory}') || { echo "LimitRange defaults is gone"; exit 1; }
+      [ "$d" = 256Mi ] || { echo "LimitRange defaults was changed"; exit 1; }
