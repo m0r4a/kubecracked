@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
 	"github.com/m0r4a/kubecracked/internal/cluster"
+	"github.com/m0r4a/kubecracked/internal/runner"
 	"github.com/m0r4a/kubecracked/internal/theme"
 )
 
@@ -107,24 +109,30 @@ func clusterCmd(app **App) *cobra.Command {
 		},
 	}
 
+	var force bool
 	repair := &cobra.Command{
 		Use:   "repair",
 		Short: "Undo whatever the node challenges broke (kubelet, containerd, static Pods, node files)",
-		Long: "Runs the reset of every node challenge: it restores the files they changed on every node, restarts\n" +
-			"the services they stopped and deletes their namespaces. Your progress is kept. If the cluster is still\n" +
-			"broken after this, recreate it with kc cluster down and kc cluster up.",
+		Long: "Looks for what node challenges break (API server not ready, nodes not Ready, kubelet or containerd\n" +
+			"stopped, backups of node files they changed, their namespaces) and, if it finds anything, runs the reset\n" +
+			"of every node challenge: it restores the files on every node, restarts the services and deletes the\n" +
+			"namespaces. Your progress is kept. If the cluster is still broken after this, recreate it with\n" +
+			"kc cluster down and kc cluster up.",
+		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			return repairNodes(*app)
+			return repairNodes(*app, force)
 		},
 	}
+	repair.Flags().BoolVar(&force, "force", false, "run every reset even when nothing looks broken")
 
 	cmd.AddCommand(up, down, status, env, repair)
 	return cmd
 }
 
-// repairNodes resets every challenge that breaks nodes. Their cleanup scripts
-// repair all nodes, whatever was broken and whichever challenge was active.
-func repairNodes(a *App) error {
+// repairNodes resets every challenge that breaks nodes, when something
+// looks broken (or force). Their cleanup scripts repair all nodes, whatever
+// was broken and whichever challenge was active.
+func repairNodes(a *App, force bool) error {
 	r, err := a.Runner()
 	if err != nil {
 		return err
@@ -135,23 +143,81 @@ func repairNodes(a *App) error {
 		lipgloss.Println(theme.Dim.Render("node challenges can't run on this cluster, so they broke nothing: nothing to repair"))
 		return nil
 	}
-	var failed []string
+	var nodeChallenges []*challenge.Challenge
 	for _, ch := range a.Catalog.Challenges {
-		if !slices.Contains(ch.Requires, challenge.ReqNodeAccess) {
-			continue
+		if slices.Contains(ch.Requires, challenge.ReqNodeAccess) {
+			nodeChallenges = append(nodeChallenges, ch)
 		}
-		lipgloss.Println(theme.Accent.Render("repairing what " + ch.ID + " breaks"))
-		if err := r.Reset(ctx, ch, false, stepLog); err != nil {
-			lipgloss.Println(theme.Bad.Render("  " + theme.IconFail + " " + oneLine(err.Error())))
+	}
+	broken := brokenByNodeChallenges(ctx, r, nodeChallenges)
+	if len(broken) == 0 && !force {
+		lipgloss.Println(theme.Ok.Render(theme.IconPass+" nothing to repair") +
+			theme.Dim.Render(": the API server is ready, every node is Ready with kubelet and containerd running, and no node challenge left files or namespaces (--force resets them anyway)"))
+		return nil
+	}
+	for _, b := range broken {
+		lipgloss.Println(theme.Warning.Render("  " + theme.IconItem + " " + b))
+	}
+	lipgloss.Println(theme.Accent.Render(fmt.Sprintf("resetting the %d node challenges...", len(nodeChallenges))))
+	var failed []string
+	for _, ch := range nodeChallenges {
+		if err := r.Reset(ctx, ch, false, nil); err != nil {
+			lipgloss.Println(theme.Bad.Render("  " + theme.IconFail + " " + ch.ID + ": " + oneLine(err.Error())))
 			failed = append(failed, ch.ID)
 		}
 	}
-	if len(failed) > 0 {
-		return fmt.Errorf("could not fully reset %s; if the cluster is still broken, run kc cluster down and kc cluster up",
-			strings.Join(failed, ", "))
+	left := brokenByNodeChallenges(ctx, r, nodeChallenges)
+	for _, b := range left {
+		lipgloss.Println(theme.Bad.Render("  " + theme.IconFail + " still: " + b))
+	}
+	if len(failed) > 0 || len(left) > 0 {
+		return errors.New("the cluster isn't fully repaired; if it stays broken, run kc cluster down and kc cluster up")
 	}
 	lipgloss.Println(theme.Ok.Render(theme.IconPass + " nodes repaired"))
 	return nil
+}
+
+// nodeCheck lists, one line per problem, the backups node challenges leave
+// (<file>.kc-orig) and kubelet or containerd not running, on every node.
+const nodeCheck = `for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+  kc_node "$n" 'find /etc /var/lib/kubelet -maxdepth 4 -name "*.kc-orig" 2>/dev/null | sed "s|^|$(hostname): backup |"; for s in kubelet containerd; do systemctl is-active --quiet $s || echo "$(hostname): $s is not running"; done'
+done
+kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' |
+  while read -r name ready; do [ "$ready" = True ] || echo "$name: not Ready"; done
+`
+
+// brokenByNodeChallenges lists what looks broken by node challenges: the API
+// server not ready, nodes not Ready, services stopped, backups of node files
+// and the challenges' namespaces.
+func brokenByNodeChallenges(ctx context.Context, r *runner.Runner, chs []*challenge.Challenge) []string {
+	if err := r.Kube.Healthy(ctx); err != nil {
+		// Nothing else can be checked through the API.
+		return []string{oneLine(err.Error())}
+	}
+	var out []string
+	res := r.Kube.Settings.Bash(ctx, nodeCheck, nil, "")
+	for _, l := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	if res.ExitCode != 0 {
+		out = append(out, "checking the nodes failed: "+oneLine(res.Output()))
+	}
+	existing := r.Kube.Settings.Kubectl(ctx, "", "get", "namespaces", "-o", "jsonpath={.items[*].metadata.name}")
+	nsList := strings.Fields(existing.Stdout)
+	for _, ch := range chs {
+		nss := ch.Cleanup.Namespaces
+		if ch.NS() != "" {
+			nss = append([]string{ch.NS()}, nss...)
+		}
+		for _, ns := range nss {
+			if slices.Contains(nsList, ns) {
+				out = append(out, ch.ID+" left namespace "+ns)
+			}
+		}
+	}
+	return out
 }
 
 // oneLine joins a multi-line error into one line of at most 160 characters.

@@ -19,6 +19,7 @@ func TestStepsNameTheWorkspaceFile(t *testing.T) {
 	}{
 		{"cluster-only build", challenge.Challenge{ID: "x", Type: challenge.TypeBuild}, ""},
 		{"command-driven", challenge.Challenge{ID: "x", Type: challenge.TypeImperative}, ""},
+		{"troubleshoot", challenge.Challenge{ID: "x", Type: challenge.TypeTroubleshoot}, ""},
 		{"answer", challenge.Challenge{ID: "x", Type: challenge.TypeTroubleshoot, Files: map[string]string{"answer.txt": ""}}, "answer.txt"},
 		{"starter file", challenge.Challenge{ID: "x", Type: challenge.TypeFix, Files: map[string]string{"solution.yaml": "kind: Deployment"}}, "solution.yaml"},
 		{"other starter file", challenge.Challenge{ID: "x", Type: challenge.TypeHelm, Files: map[string]string{"values.yaml": ""}}, "values.yaml"},

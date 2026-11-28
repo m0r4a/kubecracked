@@ -306,6 +306,8 @@ func (r *Runner) Steps(ch *challenge.Challenge) []Step {
 		}
 	case commandDriven(ch):
 		return []Step{{Key: "t", Text: "open a shell in the workspace and solve it with kubectl/helm" + ns}, verify}
+	case ch.Type == challenge.TypeTroubleshoot || ch.Type == challenge.TypeFix:
+		return []Step{{Key: "t", Text: "open a shell in the workspace, find what's wrong with kubectl" + ns + " and fix it"}, verify}
 	default:
 		return []Step{
 			{Key: "t", Text: "open a shell in the workspace and create the objects with kubectl" + ns +

@@ -158,7 +158,8 @@ Glues catalog + kube + store + engine. Read this right after the engine.
 - **`Steps(ch)`** returns the "How to solve" guide (key + text) shown in the TUI detail pane and by `kc start`. It's
   derived, not configured: always `t` (shell) and `v`. When the challenge declares `files:` or has a `file` check
   on `solution.yaml`, the shell step names that file (it's in the workspace, where the shell opens); otherwise it
-  carries a `--dry-run -o yaml` tip for building. To make a manifest mandatory, add a `file` check on `solution.yaml`, never a flag: it
+  carries a `--dry-run -o yaml` tip for building (troubleshoot and fix challenges say "find what's wrong and fix it"
+  instead). To make a manifest mandatory, add a `file` check on `solution.yaml`, never a flag: it
   changes the guide and is actually verified.
 - **`Reset`** follows the documented order and collects errors with `errors.Join` instead of stopping at the first.
 - **`ApplySolution`** applies `solution.manifests` and runs `solution.script` (self-tests only).
