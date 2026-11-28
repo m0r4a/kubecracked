@@ -1,0 +1,123 @@
+id: sa-007
+title: A kubeconfig that never worked
+category: security
+resource: serviceaccounts
+resources: [configmaps]
+type: troubleshoot
+difficulty: 5
+tags: [cka]
+prereqs: [sa-005]
+description: |
+  The inventory team got a kubeconfig for ServiceAccount `viewer` in `kc-sa-007`. It's
+  **`team.kubeconfig`** in your workspace, and it has never worked: every command fails, each time with a
+  different error.
+
+  Fix the file so that, used on its own,
+
+  ```
+  kubectl --kubeconfig team.kubeconfig get pods
+  ```
+
+  with **no other flags** lists the Pods of `kc-sa-007` (there's an `inventory` Pod). It must keep
+  authenticating as ServiceAccount **`viewer`** (don't put other credentials in it) and keep **verifying** the
+  API server's certificate (no `insecure-skip-tls-verify`).
+hints:
+  - "Read the errors one at a time, and read the file: `kubectl --kubeconfig team.kubeconfig config view` shows contexts, clusters and users, and `config get-contexts` marks the current one."
+  - "`x509: certificate signed by unknown authority` means the CA in the file isn't this cluster's. Every namespace has a ConfigMap `kube-root-ca.crt` with the right one, and your own kubeconfig has it too."
+  - "Once it connects, a `Forbidden` names the namespace it tried. `viewer` may only read its own namespace: check the context's namespace letter by letter."
+docs:
+  - title: Organizing Cluster Access Using kubeconfig Files
+    url: https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
+    summary: Clusters, users and contexts, and how kubectl picks the current one
+  - title: Configure Access to Multiple Clusters
+    url: https://kubernetes.io/docs/tasks/access-application-cluster/configure-access-multiple-clusters/
+    summary: kubectl config set-cluster, set-context and use-context on a kubeconfig file
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: viewer
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: viewer
+    subjects:
+      - kind: ServiceAccount
+        name: viewer
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: view
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: inventory
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  script: |
+    token=$(kubectl create token viewer -n "$KC_NS" --duration=48h)
+    f=team.kubeconfig
+    if [ -f "$f" ]; then
+      # Starting over recreates the ServiceAccount: refresh its token, keep the rest of the user's work.
+      sed -i "s#^\(\s*token:\).*#\1 $token#" "$f"
+      exit 0
+    fi
+    server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+    port=${server##*:}
+    wrong="${server%:*}:$((port == 6443 ? 6444 : 6443))"
+    tmp=$(mktemp -d)
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/ca.key" -out "$tmp/ca.crt" -days 365 -subj "/CN=staging-cluster-ca" 2> /dev/null
+    k="command kubectl --kubeconfig $f"
+    $k config set-cluster inventory --server="$wrong" --certificate-authority="$tmp/ca.crt" --embed-certs > /dev/null
+    $k config set-credentials viewer --token="$token" > /dev/null
+    $k config set-context inventory --cluster=inventory --user=viewer --namespace=kc-sa-07 > /dev/null
+    $k config use-context inventory > /dev/null
+    sed -i 's/^current-context: inventory$/current-context: inventroy/' "$f"
+    rm -rf "$tmp"
+solution:
+  notes: |
+    Four faults, and kubectl reports them one at a time:
+
+    1. **`current-context: inventroy`** names a context that doesn't exist (`context "inventroy" does not exist`).
+       `kubectl config use-context inventory`.
+    2. **The server port is wrong**: `connection refused`. Take the API server's address from your own kubeconfig
+       (`kubectl config view --minify`).
+    3. **The CA is another cluster's**: `x509: certificate signed by unknown authority`. Take this cluster's CA from
+       the `kube-root-ca.crt` ConfigMap (every namespace has it) or from your own kubeconfig, and embed it. Skipping
+       verification would hide the problem and let anyone impersonate the API server.
+    4. **The context's namespace is `kc-sa-07`**: `viewer` is only allowed to read `kc-sa-007`, so the API server
+       answers `Forbidden`. Fix the namespace.
+  script: |
+    server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+    kubectl get configmap kube-root-ca.crt -n "$KC_NS" -o jsonpath='{.data.ca\.crt}' > ca.crt
+    k="command kubectl --kubeconfig team.kubeconfig"
+    $k config use-context inventory
+    $k config set-cluster inventory --server="$server" --certificate-authority=ca.crt --embed-certs
+    $k config set-context inventory --namespace="$KC_NS"
+    rm -f ca.crt
+checks:
+  - name: team.kubeconfig lists the Pods of kc-sa-007 on its own
+    type: script
+    timeout: 30s
+    run: |
+      out=$(command kubectl --kubeconfig "$KC_WORKSPACE/team.kubeconfig" get pods --request-timeout=10s 2>&1) || { echo "$(echo "$out" | tail -1)"; exit 1; }
+      echo "$out" | grep -q '^inventory ' || { echo "it doesn't list Pod inventory: $(echo "$out" | tail -1)"; exit 1; }
+  - name: it still authenticates as ServiceAccount viewer
+    type: script
+    timeout: 30s
+    run: |
+      who=$(command kubectl --kubeconfig "$KC_WORKSPACE/team.kubeconfig" auth whoami -o jsonpath='{.status.userInfo.username}' --request-timeout=10s 2>&1)
+      [ "$who" = "system:serviceaccount:$KC_NS:viewer" ] || { echo "it authenticates as: $who"; exit 1; }
+  - name: it verifies the API server's certificate
+    type: script
+    run: |
+      if grep -q 'insecure-skip-tls-verify: *true' "$KC_WORKSPACE/team.kubeconfig"; then
+        echo "team.kubeconfig skips TLS verification"; exit 1
+      fi

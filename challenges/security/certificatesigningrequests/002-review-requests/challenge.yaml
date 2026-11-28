@@ -1,0 +1,97 @@
+id: csr-002
+title: Review the pending certificate requests
+category: security
+resource: certificatesigningrequests
+type: imperative
+difficulty: 3
+tags: [cka, cks]
+namespace: ""
+description: |
+  Three new people asked for client certificates to use the cluster, and their requests are waiting:
+  `kubectl get csr` shows them as `Pending`. Company policy for client certificates:
+
+  - developers belong to the group (organization) **`kc-devs`**: approve their requests
+  - nobody gets a certificate in a group that is **bound to `cluster-admin`**: certificates can't be revoked,
+    so an admin certificate stays an admin certificate until it expires. **Deny** any request that asks for one
+    (`kubectl get clusterrolebindings -o wide` shows which groups are)
+
+  Review the requests whose names start with `kc-csr-002-` and approve or deny each one. Read what each one
+  really asks for: the name of a request says nothing about its content.
+hints:
+  - "`kubectl get csr` lists them; the requested user and groups are inside the PEM in `.spec.request`, and `kubectl describe csr <name>` decodes the subject for you."
+  - "Compare every group a request asks for with the subjects of the ClusterRoleBindings to `cluster-admin`."
+  - "`kubectl certificate approve <name>` and `kubectl certificate deny <name>`."
+docs:
+  - title: Certificates and Certificate Signing Requests
+    url: https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/
+    summary: How CSRs are approved, denied and signed, and the kube-apiserver-client signer
+    explain: certificatesigningrequests.spec
+  - title: "Authenticating: X509 client certificates"
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authentication/#x509-client-certificates
+    summary: The certificate's CN becomes the user name and each O becomes a group
+setup:
+  script: |
+    tmp=$(mktemp -d)
+    req() { # name, subject
+      openssl req -new -newkey rsa:2048 -nodes -keyout "$tmp/$1.key" -subj "$2" -out "$tmp/$1.csr" 2> /dev/null
+      kubectl apply -f - > /dev/null <<YAML
+    apiVersion: certificates.k8s.io/v1
+    kind: CertificateSigningRequest
+    metadata:
+      name: kc-csr-002-$1
+    spec:
+      request: $(base64 -w0 < "$tmp/$1.csr")
+      signerName: kubernetes.io/kube-apiserver-client
+      expirationSeconds: 86400
+      usages: [client auth]
+    YAML
+    }
+    req alice "/CN=alice/O=kc-devs"
+    kubectl create clusterrolebinding kc-csr-002-platform-admins --clusterrole=cluster-admin --group=kc-platform-admins \
+      --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    req bob "/CN=bob/O=kc-devs/O=kc-platform-admins"
+    req carol "/CN=carol/O=kc-devs"
+    rm -rf "$tmp"
+solution:
+  notes: |
+    A client certificate's CN is the user name and every O is a group. `bob` asks for `kc-devs` **and**
+    `kc-platform-admins`, a group bound to `cluster-admin`: approving it hands out an admin certificate that
+    can't be revoked before it expires. `kubectl describe csr` shows the subject of each request, so you never
+    approve blind. Deny bob's, approve alice's and carol's.
+
+    The API server already refuses the worst case on its own: a request for `system:masters` (the group that
+    skips authorization entirely) with the `kube-apiserver-client` signer is rejected when it's created.
+  script: |
+    kubectl certificate approve kc-csr-002-alice kc-csr-002-carol
+    kubectl certificate deny kc-csr-002-bob
+checks:
+  - name: alice's request is approved
+    resource: certificatesigningrequests
+    objName: kc-csr-002-alice
+    assert:
+      - path: '.status.conditions[?(@.type=="Approved")].status'
+        equals: "True"
+        message: alice's request is not approved
+  - name: carol's request is approved
+    resource: certificatesigningrequests
+    objName: kc-csr-002-carol
+    assert:
+      - path: '.status.conditions[?(@.type=="Approved")].status'
+        equals: "True"
+        message: carol's request is not approved
+  - name: the request for an admin group is denied
+    resource: certificatesigningrequests
+    objName: kc-csr-002-bob
+    assert:
+      - path: '.status.conditions[?(@.type=="Denied")].status'
+        equals: "True"
+        message: the request for an admin group is not denied
+      - path: '.status.conditions[?(@.type=="Approved")].status'
+        notEquals: "True"
+        message: the request for an admin group was approved
+cleanup:
+  resources:
+    - {resource: certificatesigningrequests, name: kc-csr-002-alice}
+    - {resource: certificatesigningrequests, name: kc-csr-002-bob}
+    - {resource: certificatesigningrequests, name: kc-csr-002-carol}
+    - {resource: clusterrolebindings, name: kc-csr-002-platform-admins}
