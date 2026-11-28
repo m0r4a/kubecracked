@@ -5,13 +5,11 @@ package tui
 import (
 	"math/rand/v2"
 	"os"
-	"os/exec"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
-	"github.com/m0r4a/kubecracked/internal/runner"
 )
 
 func (m *model) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -147,8 +145,6 @@ func (m *model) challengeKey(key string, ch *challenge.Challenge, prev pending) 
 		}
 	case "v":
 		return m.verify(ch)
-	case "e":
-		return m.editKey(ch)
 	case "t":
 		if !m.hasWorkspace(ch) {
 			m.setMsg(msgError, "start the challenge first (s)")
@@ -217,22 +213,6 @@ func (m *model) startKey(ch *challenge.Challenge, prev pending) tea.Cmd {
 		activeCh = nil
 	}
 	return m.start(ch, activeCh)
-}
-
-// editKey opens the challenge's main file in the configured editor.
-func (m *model) editKey(ch *challenge.Challenge) tea.Cmd {
-	if !runner.HasMainFile(ch) {
-		m.setMsg(msgInfo, "no file to edit here, only the cluster is checked. Use the shell (t)")
-		return nil
-	}
-	if !m.hasWorkspace(ch) {
-		m.setMsg(msgError, "start the challenge first (s)")
-		return nil
-	}
-	args := append(m.cfg.EditorCmd(), m.r.MainFile(ch))
-	c := exec.Command(args[0], args[1:]...)
-	c.Dir = m.r.Workspace(ch)
-	return tea.ExecProcess(c, func(err error) tea.Msg { return execDoneMsg{err} })
 }
 
 // hintKey reveals the next hint. Before completion it costs points, so it

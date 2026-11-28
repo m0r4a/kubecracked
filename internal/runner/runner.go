@@ -256,62 +256,52 @@ func solutionHeader(ch *challenge.Challenge) string {
 	return b.String()
 }
 
-// HasMainFile reports whether the challenge has a file that is part of the
-// solution: a starter file (answer.txt included) or a checked solution.yaml.
-// Without one, the editor key and step are hidden.
-func HasMainFile(ch *challenge.Challenge) bool {
-	return len(ch.Files) > 0 || checksSolutionFile(ch)
-}
-
-// MainFile is the file opened by the editor: a well-known starter file, else
-// the first starter file in name order, else solution.yaml.
-func (r *Runner) MainFile(ch *challenge.Challenge) string {
-	dir := r.Workspace(ch)
+// mainFile is the workspace file the guide names: a well-known starter file,
+// else the first starter file in name order, else solution.yaml.
+func mainFile(ch *challenge.Challenge) string {
 	for _, name := range []string{"solution.yaml", "answer.txt", "values.yaml"} {
 		if _, ok := ch.Files[name]; ok {
-			return filepath.Join(dir, name)
+			return name
 		}
 	}
 	if names := slices.Sorted(maps.Keys(ch.Files)); len(names) > 0 {
-		return filepath.Join(dir, names[0])
+		return names[0]
 	}
-	return filepath.Join(dir, "solution.yaml")
+	return "solution.yaml"
 }
 
 // Step is one line of the "how to solve" guide.
 type Step struct{ Key, Text string }
 
-// Steps tells the user what to do once a challenge is started. The editor
-// step comes first only when the challenge provides a file that is part of
-// the solution (answer.txt or a starter file) or a file check reads
-// solution.yaml; otherwise the checks only look at the cluster, so the guide
-// is just the shell and verify.
+// Steps tells the user what to do once a challenge is started: open the
+// shell, then verify. When the challenge provides a file that is part of the
+// solution (answer.txt or a starter file) or a file check reads
+// solution.yaml, the shell step names it: it's in the workspace, where the
+// shell opens, to edit with any editor.
 func (r *Runner) Steps(ch *challenge.Challenge) []Step {
-	file := filepath.Base(r.MainFile(ch))
+	file := mainFile(ch)
 	ns := " ($KC_NS = " + orNone(ch.NS()) + ")"
 	verify := Step{Key: "v", Text: "verify"}
 	_, answer := ch.Files["answer.txt"]
 	switch {
 	case answer:
 		return []Step{
-			{Key: "t", Text: "open a shell in the workspace and investigate with kubectl" + ns},
-			{Key: "e", Text: "write your answer in " + file},
-			{Key: "v", Text: "verify"},
+			{Key: "t", Text: "open a shell in the workspace, investigate with kubectl" + ns + " and write your answer in " + file},
+			verify,
 		}
 	case len(ch.Files) > 0:
 		use := "use it with kubectl/helm" + ns
 		if file == "solution.yaml" {
-			use = "run: " + applyCmd(ch, file)
+			use = "fix it and run: " + applyCmd(ch, file)
 		}
 		return []Step{
-			{Key: "e", Text: "open " + file + " (provided starter file)"},
-			{Key: "t", Text: "open a shell in the workspace and " + use},
+			{Key: "t", Text: "open a shell in the workspace, where " + file + " is waiting (provided starter file), and " + use},
 			verify,
 		}
 	case checksSolutionFile(ch):
 		return []Step{
-			{Key: "e", Text: "write your manifest(s) in solution.yaml (it is checked too)"},
-			{Key: "t", Text: "open a shell in the workspace and run: " + applyCmd(ch, "solution.yaml")},
+			{Key: "t", Text: "open a shell in the workspace, write your manifest(s) in solution.yaml (it is checked too) and run: " +
+				applyCmd(ch, "solution.yaml")},
 			verify,
 		}
 	case commandDriven(ch):

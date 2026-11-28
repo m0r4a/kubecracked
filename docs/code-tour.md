@@ -150,17 +150,15 @@ Glues catalog + kube + store + engine. Read this right after the engine.
   created with `kubectl apply` (idempotent, so starting twice is fine) and labelled `kubecracked.dev/challenge=<id>`.
 - **`writeWorkspace`** always rewrites `README.md`, but **never overwrites** existing starter files, so the user's
   work survives a restart.
-- **`HasMainFile`** / **`MainFile`**: whether the challenge has a file that is part of the solution (any `files:`
-  entry, or a `file` check on `solution.yaml`), and which one the TUI's `e` key opens (`solution.yaml`,
-  `answer.txt` or `values.yaml` if declared, else the first starter file by name, else `solution.yaml`). Without
-  one, `e` is hidden from the key bar and the guide.
+- **`mainFile`**: the workspace file the guide names when one is part of the solution (`solution.yaml`,
+  `answer.txt` or `values.yaml` if declared, else the first starter file by name, else `solution.yaml`).
 - **`solutionHeader`** / **`answerHeader`**: the instructions written at the top of a generated `solution.yaml` or an
   empty `answer.txt`. `solution.yaml` is only generated when a `file` check reads it (`checksSolutionFile`).
   Cluster-only challenges get no generated file: the user names their own (`kubectl run ... -o yaml > pod.yaml`).
 - **`Steps(ch)`** returns the "How to solve" guide (key + text) shown in the TUI detail pane and by `kc start`. It's
-  derived, not configured: with a main file, `e` is part of it (first for starter files and a checked
-  `solution.yaml`, second for `answer.txt`); otherwise the guide is just `t` (shell, with a `--dry-run -o yaml`
-  tip for building) and `v`. To make a manifest mandatory, add a `file` check on `solution.yaml`, never a flag: it
+  derived, not configured: always `t` (shell) and `v`. When the challenge declares `files:` or has a `file` check
+  on `solution.yaml`, the shell step names that file (it's in the workspace, where the shell opens); otherwise it
+  carries a `--dry-run -o yaml` tip for building. To make a manifest mandatory, add a `file` check on `solution.yaml`, never a flag: it
   changes the guide and is actually verified.
 - **`Reset`** follows the documented order and collects errors with `errors.Join` instead of stopping at the first.
 - **`ApplySolution`** applies `solution.manifests` and runs `solution.script` (self-tests only).
@@ -185,7 +183,7 @@ Glues catalog + kube + store + engine. Read this right after the engine.
 
 ### `config.go`
 
-- **`Config`**: kubeconfig, context, workspace, database, challengesDir, editor, locks, filters.
+- **`Config`**: kubeconfig, context, workspace, database, challengesDir, editor (for `kc config edit`), locks, filters.
   `UnmarshalStrict` again, so typos in the user's config are reported.
 - **`Path()`**: `$KC_CONFIG`, else `$XDG_CONFIG_HOME/kubecracked/config.yaml`, else `~/.config/...`.
   **`DataDir()`** is the same for `$XDG_DATA_HOME` (progress DB, kind kubeconfigs).

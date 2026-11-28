@@ -85,7 +85,6 @@ value-receiver style with this much state.
 | `opMsg{op, id, err, logs}` | `start()` / `reset()` | `opDone`: clear busy, store logs, status line, `reload()` |
 | `verifyMsg{id, res, err}` | `verify()` | `verified`: store the report, celebrate completion or a task unlock |
 | `cleanMsg` | `cleanCheck()` | `cleanChecked`: store the cleanup report, announce the bonus |
-| `execDoneMsg` | returning from `$EDITOR` | show errors if any |
 | `termOutputMsg{t}` | `term.wait()`: the shell printed something | re-issue `wait()` (the next `View` draws the new screen) |
 | `termExitMsg{t, err}` | `term.wait()`: the shell exited | drop the terminal if `t` is still the current one (a replaced shell's late exit is ignored) |
 | `tea.PasteMsg` | terminal paste | forwarded to the shell when it has focus |
@@ -131,8 +130,8 @@ The returned closure captures `m` but only reads `m.r` (the runner), which is sa
 
 ## External programs
 
-`e` (editor) uses `tea.ExecProcess`, which suspends the TUI, gives the terminal to the child process, and sends
-`execDoneMsg` when it exits.
+There's no editor key (removed 2026-11-27): files a challenge provides are in the workspace, where the embedded
+shell opens, and the guide names them, so any editor in that shell works.
 
 ## The embedded terminal (`t`)
 
@@ -250,9 +249,7 @@ keys        context-dependent key help, truncated to the width
 - `bodyHeight() = height - 5` (header, tabs, status, keys, plus one line of margin).
 - `box()` draws the rounded borders; the left box uses violet, the right one a faint colour.
 - `guide()` draws the **How to solve** box at the top of the detail pane: "press s" before starting, then the
-  `runner.Steps` list (shell / verify, plus edit when the challenge has a file: `runner.HasMainFile`) and the
-  workspace path. The `e` label in the key bar is the
-  actual file name (`viewKeys` uses `runner.MainFile`), and it's hidden when there's no file.
+  `runner.Steps` list (shell, naming the workspace file when there's one, and verify) and the workspace path.
 - `refreshDetail(top)` re-renders the detail pane. Markdown rendering is the expensive part, so it's cached per
   `id/hints/solution/width`. Verification reports and logs are appended uncached (they're cheap).
 - `RenderStats` (stats.go) is a pure function, `(catalog, progress, stats, width) → string`, shared with `kc stats`.

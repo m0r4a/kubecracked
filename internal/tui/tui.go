@@ -147,7 +147,6 @@ type (
 		awarded bool
 		err     error
 	}
-	execDoneMsg struct{ err error }
 )
 
 // Run starts the TUI.
@@ -549,12 +548,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.docs.explain.SetContent(msg.out)
 			m.docs.explain.GotoTop()
 			m.setMsg(msgInfo, "kubectl explain %s, J/K scroll it", msg.path)
-		}
-		return m, nil
-
-	case execDoneMsg:
-		if msg.err != nil {
-			m.setMsg(msgError, "%v", msg.err)
 		}
 		return m, nil
 

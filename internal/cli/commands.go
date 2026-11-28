@@ -662,11 +662,11 @@ func startChallenge(r *runner.Runner, ch *challenge.Challenge, giveUp bool) erro
 		text := st.Text
 		switch st.Key {
 		case "t":
+			// Already in the workspace after the cd above.
 			text = strings.Replace(text, "open a shell in the workspace and ", "", 1)
+			text = strings.Replace(text, "open a shell in the workspace, ", "", 1)
 		case "v":
 			text = "kc verify " + ch.ID
-		case "e":
-			text = "$EDITOR " + filepath.Base(r.MainFile(ch)) + ", " + text
 		}
 		lipgloss.Println("  " + theme.Soft.Render(theme.IconItem+" ") + text)
 	}

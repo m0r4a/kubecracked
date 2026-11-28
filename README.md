@@ -51,9 +51,10 @@ kc gc              # reset what abandoned challenges left in the cluster
 
 After starting a challenge, the **How to solve** box in the detail pane tells you what to do. Usually you open a shell
 (`t`) and create what the challenge asks with kubectl/helm (only the live cluster is checked, so writing a manifest is
-up to you), then verify (`v`). When there's a file to fill in (`answer.txt` or a starter file), `e` opens it.
+up to you), then verify (`v`). When there's a file to fill in (`answer.txt` or a starter file), the guide names it:
+it's in the workspace, where the shell opens.
 
-TUI keys: `s` start - `e` open the challenge's file (when it has one) - `t` shell in workspace (under the description; `alt+v` verify, `alt+q` back) - `v` verify - `h` hint - `S` solution -
+TUI keys: `s` start - `t` shell in workspace (under the description; `alt+v` verify, `alt+q` back) - `v` verify - `h` hint - `S` solution -
 `r` reset - `c` cleanup check - `/` search - `f` filters (space checks options) - `F` toggle config filters - `tab` views.
 
 ## Configure

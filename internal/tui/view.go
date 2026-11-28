@@ -5,7 +5,6 @@ package tui
 import (
 	"fmt"
 	"image/color"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -527,9 +526,6 @@ func (m *model) viewKeys() string {
 		keys = []kb{{termKeyHide, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyDocs, "docs"}, {termKeyNodes, "nodes"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}}
 	case m.tab == tabChallenges:
 		keys = []kb{{"s", "start"}}
-		if ch := m.selected(); ch != nil && runner.HasMainFile(ch) {
-			keys = append(keys, kb{"e", filepath.Base(m.r.MainFile(ch))})
-		}
 		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"h", "hint"}, {"d", "docs"}, {"n", "nodes"}, {"[ ]", "category"}, {"a", "random"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f", "filters"}, {"tab", "view"}, {"q", "quit"}}...)
 	default:
 		keys = []kb{{"↑↓", "scroll"}, {"tab", "view"}, {"q", "quit"}}

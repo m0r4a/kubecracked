@@ -1,39 +1,42 @@
 package runner
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
 )
 
-func TestStepsEditorOnlyWhenAFileMatters(t *testing.T) {
+// TestStepsNameTheWorkspaceFile checks the "how to solve" guide: always the
+// shell then verify, and the shell step names the workspace file when one is
+// part of the solution.
+func TestStepsNameTheWorkspaceFile(t *testing.T) {
 	r := &Runner{WSRoot: t.TempDir()}
 	cases := []struct {
-		name  string
-		ch    challenge.Challenge
-		first string
+		name string
+		ch   challenge.Challenge
+		file string // named by the shell step, "" for none
 	}{
-		{"cluster-only build", challenge.Challenge{ID: "x", Type: challenge.TypeBuild}, "t"},
-		{"command-driven", challenge.Challenge{ID: "x", Type: challenge.TypeImperative}, "t"},
-		{"answer", challenge.Challenge{ID: "x", Type: challenge.TypeTroubleshoot, Files: map[string]string{"answer.txt": ""}}, "t"},
-		{"starter file", challenge.Challenge{ID: "x", Type: challenge.TypeFix, Files: map[string]string{"solution.yaml": "kind: Deployment"}}, "e"},
+		{"cluster-only build", challenge.Challenge{ID: "x", Type: challenge.TypeBuild}, ""},
+		{"command-driven", challenge.Challenge{ID: "x", Type: challenge.TypeImperative}, ""},
+		{"answer", challenge.Challenge{ID: "x", Type: challenge.TypeTroubleshoot, Files: map[string]string{"answer.txt": ""}}, "answer.txt"},
+		{"starter file", challenge.Challenge{ID: "x", Type: challenge.TypeFix, Files: map[string]string{"solution.yaml": "kind: Deployment"}}, "solution.yaml"},
+		{"other starter file", challenge.Challenge{ID: "x", Type: challenge.TypeHelm, Files: map[string]string{"values.yaml": ""}}, "values.yaml"},
 		{"file check on solution.yaml", challenge.Challenge{ID: "x", Type: challenge.TypeBuild,
-			Checks: []challenge.Check{{Type: challenge.CheckFile, Path: "solution.yaml"}}}, "e"},
+			Checks: []challenge.Check{{Type: challenge.CheckFile, Path: "solution.yaml"}}}, "solution.yaml"},
 		{"file check on another file", challenge.Challenge{ID: "x", Type: challenge.TypeHelm,
-			Checks: []challenge.Check{{Type: challenge.CheckFile, Path: "rendered.yaml"}}}, "t"},
+			Checks: []challenge.Check{{Type: challenge.CheckFile, Path: "rendered.yaml"}}}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			steps := r.Steps(&c.ch)
-			if got := steps[0].Key; got != c.first {
-				t.Errorf("%s: first step %q, want %q (%v)", c.name, got, c.first, steps)
+			if len(steps) != 2 || steps[0].Key != "t" || steps[1].Key != "v" {
+				t.Fatalf("Steps() = %v; want a shell step, then verify", steps)
 			}
-			hasEdit := false
-			for _, st := range steps {
-				hasEdit = hasEdit || st.Key == "e"
-			}
-			if hasEdit != HasMainFile(&c.ch) {
-				t.Errorf("%s: editor step %v, HasMainFile %v (%v)", c.name, hasEdit, HasMainFile(&c.ch), steps)
+			for _, name := range []string{"answer.txt", "solution.yaml", "values.yaml"} {
+				if got := strings.Contains(steps[0].Text, name); got != (name == c.file) {
+					t.Errorf("shell step %q names %s: %v; want %v", steps[0].Text, name, got, name == c.file)
+				}
 			}
 		})
 	}

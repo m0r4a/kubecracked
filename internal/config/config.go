@@ -30,7 +30,7 @@ type Config struct {
 	Database string `json:"database,omitempty"`
 	// ChallengesDir loads challenges from disk instead of the embedded set.
 	ChallengesDir string `json:"challengesDir,omitempty"`
-	// Editor opened by the TUI; defaults to $VISUAL, $EDITOR, then vi.
+	// Editor opened by kc config edit; defaults to $VISUAL, $EDITOR, then vi.
 	Editor string `json:"editor,omitempty"`
 	// Locks hides challenges behind their prereqs until those are completed.
 	Locks *bool `json:"locks,omitempty"`
@@ -200,7 +200,7 @@ workspace: ~/kubecracked/workspace
 # (handy when writing your own).
 # challengesDir: ~/src/kubecracked/challenges
 
-# Editor used by the TUI (defaults to $VISUAL, $EDITOR, vi).
+# Editor used by kc config edit (defaults to $VISUAL, $EDITOR, vi).
 # editor: nvim
 
 # Lock challenges until their prerequisites are completed.
