@@ -1,0 +1,122 @@
+id: pods-050
+title: Not crashing, just starved
+category: workloads
+resource: pods
+resources: [deployments]
+type: troubleshoot
+difficulty: 5
+tags: [ckad, cka]
+prereqs: [pods-041]
+description: |
+  Last week the platform team "right-sized" every Deployment in `kc-pods-050`. Since then the Pods of Deployment
+  `indexer` restart every few seconds. They never crash on their own, their logs are clean, and they use almost
+  no memory.
+
+  The container's liveness probe runs a quick self-test that needs about **50ms of CPU**, and gives it 1 second.
+
+  Make `indexer`'s 2 Pods **stop restarting**, without touching the liveness probe. Finance requires a CPU
+  **limit** on every container: keep one, of at most **1 CPU**.
+hints:
+  - "`kubectl describe pod`: why does the kubelet restart the container? `Liveness probe failed` with which message?"
+  - "A probe that takes longer than its `timeoutSeconds` fails. Nothing in the self-test changed: what changed is how much CPU the container may use. `kubectl top pod` and the container's resources tell the story."
+  - "A CPU limit doesn't kill anything, it throttles: the container gets that share of a CPU and then waits. Inside the container, `/sys/fs/cgroup/cpu.stat` counts the throttled periods. Raise the limit."
+docs:
+  - title: Resource Management for Pods and Containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: Requests and limits, and how a CPU limit throttles instead of killing
+    explain: pods.spec.containers.resources.limits
+  - title: Configure Liveness, Readiness and Startup Probes
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+    summary: timeoutSeconds, periodSeconds and failureThreshold of a probe
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: indexer
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: indexer}
+      template:
+        metadata:
+          labels: {app: indexer}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: indexer
+              image: busybox:1.37
+              command: [sh, -c, 'echo "indexer up"; exec sleep 86400']
+              resources:
+                requests: {cpu: 20m, memory: 16Mi}
+                limits: {cpu: 20m, memory: 32Mi}
+              livenessProbe:
+                exec:
+                  command: [sh, -c, 'i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done']
+                timeoutSeconds: 1
+                periodSeconds: 5
+                failureThreshold: 2
+  script: |
+    kubectl rollout status deployment/indexer -n "$KC_NS" --timeout=120s
+    # Wait until the probe has killed a container, so the symptom is there from the start.
+    for _ in $(seq 1 30); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=indexer -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')
+      case "$r" in *[1-9]*) break ;; esac
+      sleep 2
+    done
+    case "$r" in *[1-9]*) ;; *) echo "indexer didn't restart in 60s"; exit 1 ;; esac
+solution:
+  notes: |
+    A CPU limit of `20m` gives the container 2% of a CPU: 2ms of every 100ms period. The self-test needs about
+    50ms of CPU, so it takes several seconds of wall time, the 1-second probe timeout fires, and after two misses
+    the kubelet restarts a perfectly healthy container. The events say `Liveness probe failed: command timed out`;
+    `kubectl top pod` shows the container pinned at its limit, and `cat /sys/fs/cgroup/cpu.stat` inside it shows
+    `nr_throttled` climbing.
+
+    Raise the limit to something the workload actually needs (here `250m` is plenty, and the request can stay
+    lower). Throttling is the classic "right-sizing" failure: nothing crashes, everything gets slow, and probes
+    with tight timeouts turn slowness into restarts.
+  script: |
+    kubectl set resources deployment indexer -n "$KC_NS" --limits=cpu=250m --requests=cpu=50m
+    kubectl rollout status deployment/indexer -n "$KC_NS" --timeout=120s
+checks:
+  - name: indexer has 2 available replicas
+    resource: deployments
+    objName: indexer
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.updatedReplicas
+        equals: 2
+  - name: the liveness probe is unchanged
+    resource: deployments
+    objName: indexer
+    assert:
+      - path: '.spec.template.spec.containers[0].livenessProbe.timeoutSeconds'
+        equals: 1
+        message: the liveness probe's timeout was changed
+      - path: '.spec.template.spec.containers[0].livenessProbe.periodSeconds'
+        equals: 5
+        message: the liveness probe's period was changed
+      - path: '.spec.template.spec.containers[0].livenessProbe.failureThreshold'
+        equals: 2
+        message: the liveness probe's failure threshold was changed
+      - path: '.spec.template.spec.containers[0].livenessProbe.exec.command[2]'
+        contains: "20000"
+        message: the liveness probe's self-test was changed
+  - name: a CPU limit of at most 1 CPU
+    type: script
+    run: |
+      lim=$(kubectl get deployment indexer -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].resources.limits.cpu}')
+      [ -n "$lim" ] || { echo "indexer has no CPU limit"; exit 1; }
+      m=$(echo "$lim" | awk '/m$/ {sub(/m$/, ""); print int($0); next} {print int($0 * 1000)}')
+      [ "$m" -le 1000 ] || { echo "CPU limit $lim is more than 1 CPU"; exit 1; }
+  - name: the Pods stop restarting
+    type: script
+    timeout: 60s
+    run: |
+      before=$(kubectl get pods -n "$KC_NS" -l app=indexer --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{.metadata.name}={.status.containerStatuses[0].restartCount} {end}')
+      sleep 18
+      after=$(kubectl get pods -n "$KC_NS" -l app=indexer --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{.metadata.name}={.status.containerStatuses[0].restartCount} {end}')
+      [ -n "$before" ] && [ "$before" = "$after" ] || { echo "indexer Pods restarted in the last 18s: $before -> $after"; exit 1; }

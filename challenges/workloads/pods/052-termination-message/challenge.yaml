@@ -1,0 +1,91 @@
+id: pods-052
+title: Why it died, without reading the logs
+category: workloads
+resource: pods
+resources: [jobs]
+type: build
+difficulty: 3
+tags: [ckad, cka]
+prereqs: [pods-010]
+description: |
+  Job `migrate` in `kc-pods-052` fails, and the on-call dashboard only shows **why a container ended** from the
+  Pod's status (`.status.containerStatuses[*].state.terminated.message`, the `Message` that
+  `kubectl describe pod` prints). For `migrate` it's empty, so on-call has to dig through logs every time.
+
+  The app prints its error on its last log line and exits. Without changing its **command**, make Job
+  `migrate` run again so that its failed Pod's termination message says why it failed (it mentions
+  `table orders is locked`).
+hints:
+  - "A container can write a message to `/dev/termination-log`, but you can't change the command. Look at the other fields about termination: `kubectl explain pod.spec.containers.terminationMessagePolicy`."
+  - "`FallbackToLogsOnError` uses the end of the logs as the message when the container fails without writing one."
+  - "A Job's Pod template can't be changed after it's created: save it (`kubectl get job migrate -o yaml`), delete the Job and create it again with the change."
+docs:
+  - title: Determine the Reason for Pod Failure
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/determine-reason-pod-failure/
+    summary: Termination messages, where they come from and how to read them
+    explain: pods.spec.containers.terminationMessagePolicy
+  - title: Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+    summary: Jobs, their Pod template and backoffLimit
+setup:
+  manifests: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: migrate
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: migrate
+              image: busybox:1.37
+              command: [sh, -c, 'echo "connecting to db"; sleep 1; echo "migration failed: table orders is locked" >&2; exit 3']
+  script: |
+    kubectl wait job/migrate -n "$KC_NS" --for=condition=Failed --timeout=120s
+solution:
+  notes: |
+    The termination message comes from `/dev/termination-log` (the container's `terminationMessagePath`), which
+    this app never writes. With `terminationMessagePolicy: FallbackToLogsOnError`, when a container fails without
+    a message the kubelet uses the last lines of its logs instead (up to 2048 bytes or 80 lines). It's visible in
+    `kubectl describe pod` and in the Pod's status long after the logs are gone or rotated, and tools that read
+    the status get it for free.
+
+    A Job's Pod template is immutable, so the Job has to be recreated: export it, drop the generated fields
+    (`selector`, the `controller-uid` labels, `status`), add the policy and create it again.
+  script: |
+    kubectl delete job migrate -n "$KC_NS"
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: migrate
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: migrate
+              image: busybox:1.37
+              command: [sh, -c, 'echo "connecting to db"; sleep 1; echo "migration failed: table orders is locked" >&2; exit 3']
+              terminationMessagePolicy: FallbackToLogsOnError
+    YAML
+    kubectl wait job/migrate -n "$KC_NS" --for=condition=Failed --timeout=120s
+checks:
+  - name: migrate's command is unchanged
+    resource: jobs
+    objName: migrate
+    assert:
+      - path: '.spec.template.spec.containers[0].command[2]'
+        contains: table orders is locked
+        message: migrate's command was changed
+  - name: its failed Pod's termination message says why
+    type: script
+    timeout: 60s
+    run: |
+      msg=$(kubectl get pods -n "$KC_NS" -l job-name=migrate -o jsonpath='{range .items[*]}{.status.containerStatuses[0].state.terminated.message}{"\n"}{end}')
+      echo "$msg" | grep -q 'table orders is locked' || { echo "no migrate Pod has a termination message about the locked table"; exit 1; }

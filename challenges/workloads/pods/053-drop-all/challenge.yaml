@@ -1,0 +1,126 @@
+id: pods-053
+title: Hardened until it stopped working
+category: workloads
+resource: pods
+resources: [deployments]
+type: troubleshoot
+difficulty: 5
+tags: [ckad, cks]
+prereqs: [pods-011]
+description: |
+  A security review hardened Deployment `storefront` in `kc-pods-053` (`nginx:1.27-alpine`): its container now
+  drops **every Linux capability** and can't escalate privileges. Since then its Pods crash on start, and
+  Service `storefront` serves nothing to Pod `client`.
+
+  Get `storefront` back to **2 available replicas** serving its page to `client` through `http://storefront`,
+  while keeping the hardening:
+
+  - the container still drops **`ALL`** capabilities, and adds back **only** what nginx needs to start (no
+    `SYS_ADMIN`, `NET_ADMIN`, `ALL` or other broad ones)
+  - `allowPrivilegeEscalation: false`, not privileged, same image
+hints:
+  - "`kubectl logs` on a crashed Pod (`--previous` if it restarted): nginx says exactly which system call was refused."
+  - "The official nginx image starts as root and then hands its cache directories and worker processes to the user `nginx`. Changing a file's owner and switching user each need a capability once `ALL` is dropped."
+  - "Keep `drop: [ALL]` and add back `CHOWN`, `SETUID` and `SETGID` in `capabilities.add`."
+docs:
+  - title: "Configure a Security Context: set capabilities for a container"
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-capabilities-for-a-container
+    summary: Dropping and adding Linux capabilities per container
+    explain: pods.spec.containers.securityContext.capabilities
+  - title: Pod Security Standards
+    url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+    summary: Why the restricted profile drops ALL capabilities, and which one it lets you add back
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: storefront
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: storefront}
+      template:
+        metadata:
+          labels: {app: storefront}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: storefront
+    spec:
+      selector: {app: storefront}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [pod/client]
+  script: |
+    # Wait until the crash is visible, so a verify right after the start doesn't catch a Pod in its first second.
+    for _ in $(seq 1 30); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=storefront -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')
+      case "$r" in *[1-9]*) break ;; esac
+      sleep 2
+    done
+    case "$r" in *[1-9]*) ;; *) echo "storefront didn't crash in 60s"; exit 1 ;; esac
+solution:
+  notes: |
+    Capabilities split root's powers into pieces; `drop: [ALL]` takes all of them, even from a process running as
+    UID 0. The official nginx image starts its master process as root, `chown`s its cache directories to the
+    `nginx` user and starts workers as that user. Without `CHOWN` the first step fails
+    (`chown(... client_temp, 101) failed (1: Operation not permitted)`), and without `SETUID`/`SETGID` the workers
+    can't switch users.
+
+    Adding back exactly those three keeps the hardening meaningful: no `NET_ADMIN`, no `SYS_ADMIN`, no privilege
+    escalation. (Port 80 needs no `NET_BIND_SERVICE` here: containerd lets unprivileged processes bind low ports
+    inside a Pod's network namespace.) The other way out is an image built to run as non-root, such as
+    `nginxinc/nginx-unprivileged`, which needs no capabilities at all; here the image must stay.
+  script: |
+    kubectl patch deployment storefront -n "$KC_NS" --type json -p '[
+      {"op":"add","path":"/spec/template/spec/containers/0/securityContext/capabilities/add","value":["CHOWN","SETUID","SETGID"]}]'
+    kubectl rollout status deployment/storefront -n "$KC_NS" --timeout=120s
+checks:
+  - name: storefront has 2 available replicas of nginx:1.27-alpine
+    resource: deployments
+    objName: storefront
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: '.spec.template.spec.containers[0].image'
+        equals: nginx:1.27-alpine
+  - name: client gets the page from http://storefront
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", http://storefront]
+    output:
+      contains: Welcome to nginx
+  - name: still hardened, only narrow capabilities added back
+    type: script
+    run: |
+      sc='{.spec.template.spec.containers[0].securityContext'
+      drop=$(kubectl get deployment storefront -n "$KC_NS" -o jsonpath="$sc.capabilities.drop}")
+      case "$drop" in *ALL*) ;; *) echo "the container no longer drops ALL capabilities"; exit 1 ;; esac
+      ape=$(kubectl get deployment storefront -n "$KC_NS" -o jsonpath="$sc.allowPrivilegeEscalation}")
+      [ "$ape" = false ] || { echo "allowPrivilegeEscalation is no longer false"; exit 1; }
+      priv=$(kubectl get deployment storefront -n "$KC_NS" -o jsonpath="$sc.privileged}")
+      [ "$priv" != true ] || { echo "the container is privileged"; exit 1; }
+      for c in $(kubectl get deployment storefront -n "$KC_NS" -o jsonpath="$sc.capabilities.add[*]}"); do
+        case "${c#CAP_}" in CHOWN|SETUID|SETGID|FOWNER|DAC_OVERRIDE|NET_BIND_SERVICE) ;; *) echo "capability $c is broader than nginx needs"; exit 1 ;; esac
+      done

@@ -1,0 +1,161 @@
+id: pods-049
+title: Every fix uncovers the next fault
+category: workloads
+resource: pods
+resources: [deployments, services, configmaps]
+type: troubleshoot
+difficulty: 7
+tags: [ckad, cka]
+prereqs: [pods-040]
+description: |
+  Deployment `ledger` in `kc-pods-049` has never served a single request. It's a small web app (busybox `httpd`)
+  that reads the port to listen on from ConfigMap `ledger-config` and serves its pages behind Service `ledger`.
+  Every fault in it hides the next one: the symptom you see changes each time you fix something.
+
+  Make it work:
+
+  - `ledger` has **2 available replicas**, and Pod `client` gets a page containing `ledger` from **`http://ledger`**
+  - the containers keep **`runAsNonRoot: true`**: security won't run this app as root
+  - `ledger` keeps a **liveness probe** on `/healthz` that runs at least every **5 seconds** and fails after at most
+    **3** misses, and the Pods **stop restarting**
+hints:
+  - "Go state by state: `kubectl get pods` first, then `describe` for the events. A Pod that never starts, one that crashes and one that is killed by a probe each leave a different trace."
+  - "busybox runs as root unless told otherwise: `runAsNonRoot` only refuses it, it doesn't pick a user. Once it starts, read the logs: which file does the app look for, and which keys does the ConfigMap have?"
+  - "A container killed by its liveness probe logs nothing: the events say `Liveness probe failed`. Compare the probe's port with the one the app listens on. Last, the Service: `kubectl get endpointslices` and the name of its `targetPort`."
+docs:
+  - title: Debug Running Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+    summary: Events, logs and states of a Pod that doesn't run as expected
+  - title: Configure a Security Context for a Pod or Container
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+    summary: runAsUser, runAsNonRoot and how they combine with the image's user
+    explain: pods.spec.securityContext.runAsNonRoot
+  - title: Configure Liveness, Readiness and Startup Probes
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+    summary: How probes pick their port and what happens when liveness fails
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: ledger-config
+    data:
+      listen-port: "8080"
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: ledger
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: ledger}
+      template:
+        metadata:
+          labels: {app: ledger}
+        spec:
+          terminationGracePeriodSeconds: 1
+          securityContext:
+            runAsNonRoot: true
+          containers:
+            - name: app
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - |
+                  port=$(cat /config/port) || { echo "no port configured in /config/port"; exit 1; }
+                  echo ok > /www/healthz
+                  echo "ledger $(hostname)" > /www/index.html
+                  echo "listening on $port"
+                  exec httpd -f -p "$port" -h /www
+              ports:
+                - {name: web, containerPort: 8080}
+              livenessProbe:
+                httpGet: {path: /healthz, port: 80}
+                periodSeconds: 3
+                failureThreshold: 2
+              volumeMounts:
+                - {name: config, mountPath: /config}
+                - {name: www, mountPath: /www}
+          volumes:
+            - name: config
+              configMap: {name: ledger-config}
+            - name: www
+              emptyDir: {}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: ledger
+    spec:
+      selector: {app: ledger}
+      ports:
+        - {port: 80, targetPort: http}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: client
+          image: busybox:1.37
+          command: [sleep, "86400"]
+  waitFor: [pod/client]
+solution:
+  notes: |
+    Four faults, each one hiding the next:
+
+    1. **CreateContainerConfigError**: `runAsNonRoot: true` with an image that runs as root (busybox has no
+       `USER`). The kubelet refuses to start it. Give it a user: `runAsUser: 1000`, keeping `runAsNonRoot`.
+    2. **CrashLoopBackOff**: the app reads `/config/port`, but the ConfigMap's key is `listen-port`, so the file
+       is `/config/listen-port`. The logs say so. Add a `port` key (or map the key with `items`).
+    3. **Restarts with empty logs**: the liveness probe checks port 80, the app listens on 8080. Every few seconds
+       the kubelet kills a healthy container: only the events show `Liveness probe failed: connection refused`.
+       Point the probe at 8080 (or at the named port `web`).
+    4. **No endpoints**: Service `ledger` targets the port name `http`, and the container's port is named `web`.
+       With an unknown name, the Pods aren't added to the Service's endpoints, so `client` still gets nothing.
+       Use `targetPort: web` (or 8080), or rename the container port.
+
+    The skill is reading each new symptom from scratch instead of assuming the old fault is still there.
+  script: |
+    kubectl patch configmap ledger-config -n "$KC_NS" --type merge -p '{"data":{"port":"8080"}}'
+    kubectl patch deployment ledger -n "$KC_NS" --type json -p '[
+      {"op":"add","path":"/spec/template/spec/securityContext/runAsUser","value":1000},
+      {"op":"replace","path":"/spec/template/spec/containers/0/livenessProbe/httpGet/port","value":8080}]'
+    kubectl patch service ledger -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/ports/0/targetPort","value":"web"}]'
+    kubectl rollout status deployment/ledger -n "$KC_NS" --timeout=120s
+checks:
+  - name: ledger has 2 available replicas
+    resource: deployments
+    objName: ledger
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+  - name: client gets the ledger page from http://ledger
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- wget -qO- -T 3 http://ledger 2>&1 | head -1)
+      echo "$got" | grep -q '^ledger ' || { echo "client got: ${got:-nothing}"; exit 1; }
+  - name: the containers still refuse to run as root
+    type: script
+    run: |
+      pod=$(kubectl get deployment ledger -n "$KC_NS" -o jsonpath='{.spec.template.spec.securityContext.runAsNonRoot}')
+      ctr=$(kubectl get deployment ledger -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].securityContext.runAsNonRoot}')
+      [ "$ctr" = true ] || { [ "$pod" = true ] && [ "$ctr" != false ]; } || { echo "runAsNonRoot is no longer true"; exit 1; }
+  - name: a strict liveness probe on /healthz, and no more restarts
+    type: script
+    timeout: 60s
+    run: |
+      p=$(kubectl get deployment ledger -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.httpGet.path} {.spec.template.spec.containers[0].livenessProbe.periodSeconds} {.spec.template.spec.containers[0].livenessProbe.failureThreshold}')
+      set -- $p
+      [ "${1:-}" = /healthz ] || { echo "the liveness probe doesn't check /healthz"; exit 1; }
+      [ "${2:-10}" -le 5 ] && [ "${3:-3}" -le 3 ] || { echo "the liveness probe was loosened (period ${2:-10}s, threshold ${3:-3})"; exit 1; }
+      before=$(kubectl get pods -n "$KC_NS" -l app=ledger -o jsonpath='{range .items[*]}{.metadata.name}={.status.containerStatuses[0].restartCount} {end}')
+      sleep 15
+      after=$(kubectl get pods -n "$KC_NS" -l app=ledger -o jsonpath='{range .items[*]}{.metadata.name}={.status.containerStatuses[0].restartCount} {end}')
+      [ "$before" = "$after" ] || { echo "ledger Pods restarted in the last 15s: $before -> $after"; exit 1; }

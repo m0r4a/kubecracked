@@ -1,0 +1,115 @@
+id: deploy-034
+title: One feature, two environments, no copies
+category: workloads
+resource: deployments
+type: build
+difficulty: 5
+tags: [ckad, cka]
+prereqs: [deploy-015]
+description: |
+  `app/` in your workspace has a base Deployment `web` and three overlays: `overlays/dev`, `overlays/staging`
+  and `overlays/prod`. Monitoring is coming to **staging and prod**, but not to dev. The same change in two
+  overlays would be copied twice and drift, so make it a reusable kustomize piece instead.
+
+  Create **`app/components/metrics/`**, a kustomize **component**, that adds to Deployment `web`:
+
+  - a second container **`exporter`** (image `busybox:1.37`) serving metrics on port **9113**, for example with
+    `sh -c 'mkdir -p /w && echo "up 1" > /w/metrics && exec httpd -f -p 9113 -h /w'`
+  - the Pod annotations **`prometheus.io/scrape: "true"`** and **`prometheus.io/port: "9113"`**
+
+  Use it from `overlays/staging` and `overlays/prod` (not `dev`), without copying any of it into the overlays, and
+  apply **`overlays/prod`** to `kc-deploy-034`. Don't change `app/base`.
+hints:
+  - "An overlay is a variant; a component is an optional feature several variants opt into. It has `kind: Component` and `apiVersion: kustomize.config.k8s.io/v1alpha1`, and overlays list it under `components:`."
+  - "Inside the component, a strategic merge patch on Deployment `web` can add a container (containers merge by name) and annotations to `spec.template.metadata`."
+  - "Check every variant before applying: `kubectl kustomize app/overlays/dev`, `.../staging`, `.../prod`. Then `kubectl apply -k app/overlays/prod -n kc-deploy-034`."
+docs:
+  - title: Kustomize feature list
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/#kustomize-feature-list
+    summary: Every field a kustomization accepts, including components
+  - title: Declarative Management of Kubernetes Objects Using Kustomize
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
+    summary: Bases, overlays, patches and kubectl apply -k
+setup:
+  script: |
+    find app/base -type f | sort | xargs md5sum > "$KC_WORKSPACE/.base"
+solution:
+  notes: |
+    A **component** (`kind: Component`) is a kustomization that overlays opt into with `components:`. Unlike a
+    base, it doesn't produce objects on its own: it patches the objects of whatever includes it, after the
+    overlay's resources are loaded. That makes it the place for features that some variants have and others
+    don't (monitoring, TLS, a debug sidecar), without copying patches between overlays or adding another layer of
+    bases.
+
+    Here the component holds one strategic merge patch: containers merge by `name`, so `exporter` is added next
+    to `web`, and the annotations land on the Pod template. Rendering each overlay with `kubectl kustomize` is the
+    quick way to see that dev stays plain.
+  script: |
+    mkdir -p app/components/metrics
+    cat > app/components/metrics/kustomization.yaml <<'YAML'
+    apiVersion: kustomize.config.k8s.io/v1alpha1
+    kind: Component
+    patches:
+      - path: exporter.yaml
+    YAML
+    cat > app/components/metrics/exporter.yaml <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      template:
+        metadata:
+          annotations:
+            prometheus.io/scrape: "true"
+            prometheus.io/port: "9113"
+        spec:
+          containers:
+            - name: exporter
+              image: busybox:1.37
+              command: [sh, -c, 'mkdir -p /w && echo "up 1" > /w/metrics && exec httpd -f -p 9113 -h /w']
+    YAML
+    for e in staging prod; do
+      printf 'components:\n  - ../../components/metrics\n' >> app/overlays/$e/kustomization.yaml
+    done
+    kubectl apply -k app/overlays/prod -n "$KC_NS"
+    kubectl rollout status deployment/prod-web -n "$KC_NS" --timeout=120s
+checks:
+  - name: prod-web has 2 available replicas with the exporter and the annotations
+    resource: deployments
+    objName: prod-web
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: '.spec.template.spec.containers[*].name'
+        contains: exporter
+        message: prod-web has no exporter container
+      - path: '.spec.template.spec.containers[?(@.name=="web")].image'
+        equals: nginx:1.27-alpine
+      - path: '.spec.template.metadata.annotations.prometheus\.io/scrape'
+        equals: "true"
+      - path: '.spec.template.metadata.annotations.prometheus\.io/port'
+        equals: "9113"
+  - name: the exporter serves metrics on port 9113
+    type: script
+    timeout: 30s
+    run: |
+      got=$(kubectl exec deployment/prod-web -n "$KC_NS" -c web -- wget -qO- -T 3 http://127.0.0.1:9113/metrics 2>&1)
+      [ -n "$got" ] && ! echo "$got" | grep -qi 'error\|refused\|not found' || { echo "port 9113 answered: ${got:-nothing}"; exit 1; }
+  - name: a component used by staging and prod only, from an untouched base
+    type: script
+    run: |
+      k=app/components/metrics/kustomization.yaml
+      [ -f "$k" ] || { echo "$k doesn't exist"; exit 1; }
+      grep -q '^kind: *Component' "$k" || { echo "app/components/metrics isn't a kustomize Component"; exit 1; }
+      sum=$(find app/base -type f | sort | xargs md5sum)
+      [ "$sum" = "$(cat "$KC_WORKSPACE/.base")" ] || { echo "app/base was changed"; exit 1; }
+      for e in staging prod; do
+        out=$(kubectl kustomize app/overlays/$e 2>&1) || { echo "kubectl kustomize app/overlays/$e fails: $(echo "$out" | tail -1)"; exit 1; }
+        echo "$out" | grep -q 'name: exporter' || { echo "overlays/$e doesn't render the exporter"; exit 1; }
+        grep -q 'components' app/overlays/$e/kustomization.yaml || { echo "overlays/$e doesn't use the component"; exit 1; }
+      done
+      out=$(kubectl kustomize app/overlays/dev 2>&1) || { echo "kubectl kustomize app/overlays/dev fails: $(echo "$out" | tail -1)"; exit 1; }
+      echo "$out" | grep -q 'exporter' && { echo "overlays/dev renders the exporter too"; exit 1; }
+      if grep -rq 'exporter' app/overlays; then echo "the exporter is copied into an overlay instead of the component"; exit 1; fi

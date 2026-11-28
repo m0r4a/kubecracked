@@ -1,0 +1,106 @@
+id: pods-051
+title: Evicted, again and again
+category: workloads
+resource: pods
+resources: [deployments]
+type: troubleshoot
+difficulty: 5
+tags: [ckad, cka]
+prereqs: [pods-013]
+description: |
+  `kubectl get pods -n kc-pods-051` is a wall of `Evicted` Pods from Deployment `thumbs`, and new ones keep
+  joining it. The nodes have plenty of memory and the app never crashes.
+
+  `thumbs` stages about **40Mi** of scratch files under `/tmp` when it starts: that's its job, so don't change
+  its command. Fix it so that:
+
+  - `thumbs` has **2 available replicas** that stay up (no more evictions)
+  - the container keeps an **`ephemeral-storage` limit**, of at most **256Mi**: the nodes' disks are shared
+  - the Evicted Pods are **gone** from the namespace
+hints:
+  - "`kubectl describe` one of the Evicted Pods: the status message says which resource ran out. It isn't memory."
+  - "Files a container writes outside its volumes (and `emptyDir` volumes on disk) count as local ephemeral storage. Compare what the app writes with the container's `ephemeral-storage` limit."
+  - "Evicted Pods aren't cleaned up by the Deployment: they stay as `Failed`. `kubectl delete pods --field-selector=status.phase=Failed` removes them."
+docs:
+  - title: Local ephemeral storage
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#local-ephemeral-storage
+    summary: What counts as ephemeral storage, and what happens when a container exceeds its limit
+    explain: pods.spec.containers.resources.limits
+  - title: Node-pressure eviction
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+    summary: How the kubelet evicts Pods, and why evicted Pods stay around as Failed
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: thumbs
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: thumbs}
+      template:
+        metadata:
+          labels: {app: thumbs}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: thumbs
+              image: busybox:1.37
+              command: [sh, -c, 'dd if=/dev/zero of=/tmp/scratch bs=1M count=40 2>/dev/null; echo "scratch ready"; exec sleep 86400']
+              resources:
+                requests: {memory: 16Mi, ephemeral-storage: 10Mi}
+                limits: {memory: 64Mi, ephemeral-storage: 20Mi}
+  script: |
+    for _ in $(seq 1 60); do
+      n=$(kubectl get pods -n "$KC_NS" -l app=thumbs --field-selector=status.phase=Failed -o name | grep -c . || true)
+      [ "$n" -ge 2 ] && break
+      sleep 3
+    done
+    [ "$n" -ge 2 ] || { echo "no thumbs Pod was evicted in 3 minutes"; exit 1; }
+solution:
+  notes: |
+    The kubelet measures each Pod's local ephemeral storage (the container's writable layer, its logs and its
+    `emptyDir` volumes on disk) and evicts the Pod when it goes over the containers' `ephemeral-storage` limits.
+    `thumbs` writes 40Mi to `/tmp` (its writable layer) with a 20Mi limit: every Pod is evicted seconds after it
+    starts, and the Deployment replaces it, forever. The message on an Evicted Pod says exactly that.
+
+    Raise the limit to what the app needs plus room (here `128Mi`). Another valid fix is mounting an
+    `emptyDir` with `medium: Memory` on `/tmp`: then the files count as memory, not disk (and the memory limit must
+    fit them). Evicted Pods stay as `Failed` objects for you to inspect; delete them with
+    `kubectl delete pods --field-selector=status.phase=Failed`.
+  script: |
+    kubectl set resources deployment thumbs -n "$KC_NS" --limits=ephemeral-storage=128Mi --requests=ephemeral-storage=64Mi
+    kubectl rollout status deployment/thumbs -n "$KC_NS" --timeout=120s
+    kubectl delete pods -n "$KC_NS" --field-selector=status.phase=Failed
+checks:
+  - name: thumbs has 2 available replicas and its command is unchanged
+    resource: deployments
+    objName: thumbs
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: '.spec.template.spec.containers[0].command[2]'
+        contains: count=40
+        message: thumbs' command was changed
+  - name: an ephemeral-storage limit of at most 256Mi
+    type: script
+    run: |
+      lim=$(kubectl get deployment thumbs -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].resources.limits.ephemeral-storage}')
+      [ -n "$lim" ] || { echo "thumbs has no ephemeral-storage limit"; exit 1; }
+      mi=$(echo "$lim" | awk '/Gi$/ {print int($0)*1024; next} /Mi$/ {print int($0); next} /Ki$/ {print int(int($0)/1024); next} /G$/ {print int($0)*954; next} /M$/ {print int(int($0)*0.954); next} {print int($0/1048576)}')
+      [ "$mi" -le 256 ] || { echo "ephemeral-storage limit $lim is more than 256Mi"; exit 1; }
+  - name: no Evicted Pods are left, and none appear
+    type: script
+    timeout: 60s
+    run: |
+      failed() { kubectl get pods -n "$KC_NS" --field-selector=status.phase=Failed -o name | grep -c . || true; }
+      n=$(failed)
+      [ "$n" = 0 ] || { echo "$n Failed (Evicted) Pods are still in the namespace"; exit 1; }
+      before=$(kubectl get pods -n "$KC_NS" -l app=thumbs -o jsonpath='{.items[*].metadata.name}')
+      sleep 20
+      n=$(failed)
+      [ "$n" = 0 ] || { echo "$n thumbs Pods were evicted in the last 20s"; exit 1; }
+      after=$(kubectl get pods -n "$KC_NS" -l app=thumbs -o jsonpath='{.items[*].metadata.name}')
+      [ "$before" = "$after" ] || { echo "thumbs Pods keep being replaced: $before -> $after"; exit 1; }
