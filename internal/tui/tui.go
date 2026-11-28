@@ -126,9 +126,10 @@ type model struct {
 type (
 	envMsg kube.Env
 	opMsg  struct {
-		op, id string
-		err    error
-		logs   []string
+		op   opKind
+		id   string
+		err  error
+		logs []string
 	}
 	verifyMsg struct {
 		id  string
@@ -482,13 +483,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setMsg(msgError, "%s failed: %v", msg.op, oneLine(msg.err.Error()))
 		} else {
 			switch msg.op {
-			case "start":
+			case opStart:
 				m.setMsg(msgOK, "ready - follow How to solve (t opens a shell, v verifies)")
-			case "start over":
+			case opStartOver:
 				m.setMsg(msgOK, "started over - everything is as it was at the start")
 				delete(m.reports, msg.id)
 				delete(m.tips, msg.id)
-			case "reset":
+			case opReset:
 				m.setMsg(msgOK, "reset done")
 				delete(m.reports, msg.id)
 				delete(m.tips, msg.id)

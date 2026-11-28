@@ -513,7 +513,7 @@ func (r *Runner) applyTip(ch *challenge.Challenge, rep verify.Report) string {
 	if rep.Passed() || commandDriven(ch) {
 		return ""
 	}
-	if !slices.ContainsFunc(rep.Results, objectMissing) {
+	if !slices.ContainsFunc(rep.Results, func(res verify.CheckResult) bool { return res.Missing }) {
 		return ""
 	}
 	files := manifestFiles(r.Workspace(ch))
@@ -525,16 +525,6 @@ func (r *Runner) applyTip(ch *challenge.Challenge, rep verify.Report) string {
 	default:
 		return strings.Join(files, ", ") + " have manifests but some objects aren't in the cluster: did you apply them? " + applyCmd(ch, "<file>")
 	}
-}
-
-// objectMissing reports whether a failed check says an object isn't in the
-// cluster ("Pod web not found", "no pods found").
-func objectMissing(res verify.CheckResult) bool {
-	m := res.Message
-	if res.Passed {
-		return false
-	}
-	return strings.HasSuffix(m, " not found") || (strings.HasPrefix(m, "no ") && strings.HasSuffix(m, " found"))
 }
 
 // manifestFiles lists the top-level .yaml/.yml files in dir that contain a

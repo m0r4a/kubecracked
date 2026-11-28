@@ -103,7 +103,7 @@ func devCmd(app **App) *cobra.Command {
 						miss = append(miss, req)
 					}
 				}
-				if sabotage && ch.Type != "cleanup" {
+				if sabotage && ch.Type != challenge.TypeCleanup {
 					continue
 				}
 				if len(miss) > 0 {

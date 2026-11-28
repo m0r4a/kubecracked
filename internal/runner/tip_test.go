@@ -13,7 +13,7 @@ import (
 func TestApplyTip(t *testing.T) {
 	r := &Runner{WSRoot: t.TempDir()}
 	ch := &challenge.Challenge{ID: "pods-001", Type: challenge.TypeBuild}
-	missing := verify.Report{Results: []verify.CheckResult{{Name: "Pod web", Message: "pods web not found"}}}
+	missing := verify.Report{Results: []verify.CheckResult{{Name: "Pod web", Message: "pods web not found", Missing: true}}}
 	wrong := verify.Report{Results: []verify.CheckResult{{Name: "Pod web", Message: "expected 80, got 8080"}}}
 	write := func(name, s string) {
 		dir := r.Workspace(ch)

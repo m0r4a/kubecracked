@@ -26,6 +26,9 @@ type CheckResult struct {
 	Name    string
 	Passed  bool
 	Message string
+	// Missing is set when the check failed because the object it looks at
+	// isn't in the cluster (not applied yet, or deleted).
+	Missing bool
 }
 
 // Report is the outcome of verifying a challenge.
@@ -83,6 +86,19 @@ func (e *Engine) VerifyChecks(ctx context.Context, ch *challenge.Challenge, chec
 	return e.run(ctx, ch, checks, opts)
 }
 
+// Built-in cleanup checks are named "<object> deleted" or "<release>
+// uninstalled".
+const (
+	deletedSuffix     = " deleted"
+	uninstalledSuffix = " uninstalled"
+)
+
+// LeftoverName names what a failed cleanup check found: the object of a
+// built-in check ("namespace kc-x"), or the check's name for the others.
+func LeftoverName(res CheckResult) string {
+	return strings.TrimSuffix(strings.TrimSuffix(res.Name, deletedSuffix), uninstalledSuffix)
+}
+
 // VerifyCleanup checks that everything the challenge created is gone.
 func (e *Engine) VerifyCleanup(ctx context.Context, ch *challenge.Challenge, opts Options) Report {
 	var nss []string
@@ -93,18 +109,18 @@ func (e *Engine) VerifyCleanup(ctx context.Context, ch *challenge.Challenge, opt
 
 	var checks []challenge.Check
 	for _, ns := range nss {
-		checks = append(checks, challenge.Check{Name: "namespace " + ns + " deleted", Resource: "namespaces", ObjName: ns, Absent: true})
+		checks = append(checks, challenge.Check{Name: "namespace " + ns + deletedSuffix, Resource: "namespaces", ObjName: ns, Absent: true})
 	}
 	for _, r := range ch.Cleanup.Resources {
 		ns := r.Namespace
-		checks = append(checks, challenge.Check{Name: fmt.Sprintf("%s/%s deleted", r.Resource, r.Name), Resource: r.Resource, ObjName: r.Name, Namespace: &ns, Absent: true})
+		checks = append(checks, challenge.Check{Name: r.Resource + "/" + r.Name + deletedSuffix, Resource: r.Resource, ObjName: r.Name, Namespace: &ns, Absent: true})
 	}
 	for _, h := range ch.Cleanup.Helm {
 		ns := h.Namespace
 		if ns == "" {
 			ns = ch.NS()
 		}
-		checks = append(checks, challenge.Check{Name: "helm release " + h.Release + " uninstalled", Type: challenge.CheckHelm, Release: h.Release, Namespace: &ns, Absent: true})
+		checks = append(checks, challenge.Check{Name: "helm release " + h.Release + uninstalledSuffix, Type: challenge.CheckHelm, Release: h.Release, Namespace: &ns, Absent: true})
 	}
 	checks = append(checks, ch.Cleanup.Checks...)
 	if len(checks) == 0 {
@@ -156,11 +172,11 @@ func (e *Engine) runOne(ctx context.Context, ch *challenge.Challenge, ck challen
 	var msg string
 	switch ck.Kind() {
 	case challenge.CheckResource:
-		msg = e.checkResource(cctx, ch, ck)
+		msg, res.Missing = e.checkResource(cctx, ch, ck)
 	case challenge.CheckCanI:
 		msg = e.checkCanI(cctx, ch, ck)
 	case challenge.CheckExec:
-		msg = e.checkExec(cctx, ch, ck)
+		msg, res.Missing = e.checkExec(cctx, ch, ck)
 	case challenge.CheckHelm:
 		msg = e.checkHelm(cctx, ch, ck)
 	case challenge.CheckScript:
@@ -177,13 +193,15 @@ func (e *Engine) runOne(ctx context.Context, ch *challenge.Challenge, ck challen
 	return res
 }
 
-func (e *Engine) checkResource(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
+// checkResource also reports whether it failed because the object isn't in
+// the cluster.
+func (e *Engine) checkResource(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) (msg string, missing bool) {
 	m, err := e.K.Resolve(ck.Resource)
 	if err != nil {
 		if ck.Absent {
-			return "" // the type doesn't even exist
+			return "", false // the type doesn't even exist
 		}
-		return fmt.Sprintf("resource type %q not found in cluster", ck.Resource)
+		return fmt.Sprintf("resource type %q not found in cluster", ck.Resource), false
 	}
 	ns := challenge.NamespaceFor(ck.Namespace, ch)
 	what := ck.Resource
@@ -197,40 +215,40 @@ func (e *Engine) checkResource(ctx context.Context, ch *challenge.Challenge, ck 
 		switch {
 		case apierrors.IsNotFound(err):
 		case err != nil:
-			return err.Error()
+			return err.Error(), false
 		default:
 			if ck.Absent && o.GetDeletionTimestamp() != nil {
-				return what + " is still terminating"
+				return what + " is still terminating", false
 			}
 			objs = append(objs, *o)
 		}
 	} else {
 		objs, err = e.K.List(ctx, m, ns, ck.Selector, ck.Fields)
 		if err != nil {
-			return err.Error()
+			return err.Error(), false
 		}
 	}
 
 	if ck.Absent {
 		if len(objs) > 0 {
 			if ck.ObjName != "" {
-				return what + " still exists"
+				return what + " still exists", false
 			}
-			return fmt.Sprintf("%d %s still exist", len(objs), ck.Resource)
+			return fmt.Sprintf("%d %s still exist", len(objs), ck.Resource), false
 		}
-		return ""
+		return "", false
 	}
 	if ck.Count != nil {
 		msg := EvaluateValues([]any{len(objs)}, withLabel(*ck.Count, "count of "+ck.Resource))
 		if msg != "" || len(objs) == 0 {
-			return msg
+			return msg, false
 		}
 	}
 	if len(objs) == 0 {
 		if ck.ObjName != "" {
-			return what + " not found"
+			return what + " not found", true
 		}
-		return "no " + ck.Resource + " found"
+		return "no " + ck.Resource + " found", true
 	}
 
 	// Name the object in the message when there are several.
@@ -246,20 +264,20 @@ func (e *Engine) checkResource(ctx context.Context, ch *challenge.Challenge, ck 
 		for _, o := range objs {
 			msg := check(o)
 			if msg == "" {
-				return ""
+				return "", false
 			}
 			if firstFail == "" {
 				firstFail = msg
 			}
 		}
-		return "none matched: " + firstFail
+		return "none matched: " + firstFail, false
 	}
 	for _, o := range objs {
 		if msg := check(o); msg != "" {
-			return msg
+			return msg, false
 		}
 	}
-	return ""
+	return "", false
 }
 
 func withLabel(a challenge.Assertion, label string) challenge.Assertion {
@@ -322,34 +340,36 @@ func (e *Engine) checkCanI(ctx context.Context, ch *challenge.Challenge, ck chal
 	return ""
 }
 
-func (e *Engine) checkExec(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
+// checkExec also reports whether it failed because the Pod isn't in the
+// cluster.
+func (e *Engine) checkExec(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) (msg string, missing bool) {
 	ns := challenge.NamespaceFor(ck.Namespace, ch)
 	pod := ck.Pod
 	podM, err := e.K.Resolve("pods")
 	if err != nil {
-		return err.Error()
+		return err.Error(), false
 	}
 	// Make sure the pod is up first, otherwise a "must fail" check would pass
 	// just because the pod isn't there.
 	if pod == "" {
 		pods, err := e.K.List(ctx, podM, ns, ck.Selector, "status.phase=Running")
 		if err != nil {
-			return err.Error()
+			return err.Error(), false
 		}
 		if len(pods) == 0 {
-			return "no running pod matches " + ck.Selector
+			return "no running pod matches " + ck.Selector, false
 		}
 		pod = pods[0].GetName()
 	} else {
 		o, err := e.K.Get(ctx, podM, ns, pod)
 		if apierrors.IsNotFound(err) {
-			return "pod " + pod + " not found"
+			return "pod " + pod + " not found", true
 		}
 		if err != nil {
-			return err.Error()
+			return err.Error(), false
 		}
 		if phase, _, _ := unstructured.NestedString(o.Object, "status", "phase"); phase != "Running" {
-			return "pod " + pod + " is not Running (" + phase + ")"
+			return "pod " + pod + " is not Running (" + phase + ")", false
 		}
 	}
 	args := []string{"exec", "-n", ns, pod}
@@ -364,20 +384,20 @@ func (e *Engine) checkExec(ctx context.Context, ch *challenge.Challenge, ck chal
 		// kubectl itself failed (missing binary, wrong container, API error),
 		// the traffic test never happened.
 		if kubectlFailed(r) {
-			return "could not run the test: " + short(lastLine(r.Output()))
+			return "could not run the test: " + short(lastLine(r.Output())), false
 		}
 		if r.ExitCode == 0 {
-			return fmt.Sprintf("`%s` from %s succeeded, but it should fail", strings.Join(ck.Command, " "), pod)
+			return fmt.Sprintf("`%s` from %s succeeded, but it should fail", strings.Join(ck.Command, " "), pod), false
 		}
 	} else if r.ExitCode != 0 {
-		return fmt.Sprintf("`%s` from %s failed: %s", strings.Join(ck.Command, " "), pod, short(lastLine(r.Output())))
+		return fmt.Sprintf("`%s` from %s failed: %s", strings.Join(ck.Command, " "), pod, short(lastLine(r.Output()))), false
 	}
 	if ck.Output != nil {
 		if msg := EvaluateValues([]any{strings.TrimSpace(r.Stdout)}, withLabel(*ck.Output, "output")); msg != "" {
-			return msg
+			return msg, false
 		}
 	}
-	return ""
+	return "", false
 }
 
 // kubectlFailed reports whether kubectl exec failed before or instead of

@@ -82,6 +82,31 @@ func TestResourceChecks(t *testing.T) {
 	}
 }
 
+// TestMissingFlag checks that only "the object isn't there" failures set
+// CheckResult.Missing, which the "did you apply it?" tip relies on.
+func TestMissingFlag(t *testing.T) {
+	e, ch := newEngine(t)
+	cases := []struct {
+		name string
+		ck   challenge.Check
+		want bool
+	}{
+		{"object missing", challenge.Check{Resource: "pods", ObjName: "api"}, true},
+		{"selector finds nothing", challenge.Check{Resource: "pods", Selector: "app=api"}, true},
+		{"exec pod missing", challenge.Check{Type: challenge.CheckExec, Pod: "api", Command: []string{"true"}}, true},
+		{"assert fails", challenge.Check{Resource: "pods", ObjName: "db", Assert: []challenge.Assertion{{Path: ".status.phase", Equals: "Running"}}}, false},
+		{"unknown type", challenge.Check{Resource: "widgets"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.ck.Name = "check"
+			if got := e.runOne(context.Background(), ch, c.ck); got.Missing != c.want {
+				t.Errorf("Missing = %v (message %q); want %v", got.Missing, got.Message, c.want)
+			}
+		})
+	}
+}
+
 func TestCanICheck(t *testing.T) {
 	k, typed := kubetest.New()
 	// The fake API server allows only "get pods".

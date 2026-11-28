@@ -26,6 +26,8 @@ import (
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/m0r4a/kubecracked/internal/challenge"
 )
 
 // Client talks to the cluster kc is configured for.
@@ -283,9 +285,9 @@ func (c *Client) Probe(ctx context.Context) Env {
 		for _, g := range groups.Groups {
 			switch g.Name {
 			case "cilium.io":
-				env.Has["cilium"] = true
+				env.Has[challenge.ReqCilium] = true
 			case "metrics.k8s.io":
-				env.Has["metrics"] = true
+				env.Has[challenge.ReqMetrics] = true
 			}
 		}
 	}
@@ -304,27 +306,27 @@ func (c *Client) Probe(ctx context.Context) Env {
 			}
 		}
 		_, dockerErr := exec.LookPath("docker")
-		env.Has["node-access"] = c.AllowNodeAccess || (kind && dockerErr == nil)
+		env.Has[challenge.ReqNodeAccess] = c.AllowNodeAccess || (kind && dockerErr == nil)
 		// Labels, taints and full nodes only reach the API, so Docker isn't needed.
-		env.Has["node-changes"] = c.AllowNodeAccess || kind
-		env.Has["multi-worker"] = workers >= 2
+		env.Has[challenge.ReqNodeChanges] = c.AllowNodeAccess || kind
+		env.Has[challenge.ReqMultiWorker] = workers >= 2
 	}
 	if ics, err := c.Typed.NetworkingV1().IngressClasses().List(ctx, metav1.ListOptions{}); err == nil && len(ics.Items) > 0 {
-		env.Has["ingress"] = true
+		env.Has[challenge.ReqIngress] = true
 	}
 	if scs, err := c.Typed.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{}); err == nil {
 		for _, sc := range scs.Items {
 			if sc.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" ||
 				sc.Annotations["storageclass.beta.kubernetes.io/is-default-class"] == "true" {
-				env.Has["default-storage"] = true
+				env.Has[challenge.ReqDefaultStorage] = true
 			}
 		}
 	}
 	if _, err := exec.LookPath("helm"); err == nil {
-		env.Has["helm"] = true
+		env.Has[challenge.ReqHelm] = true
 	}
-	env.Has["gateway-api"] = c.hasAcceptedGatewayClass(ctx)
-	env.Has["internet"] = <-internet
+	env.Has[challenge.ReqGatewayAPI] = c.hasAcceptedGatewayClass(ctx)
+	env.Has[challenge.ReqInternet] = <-internet
 	return env
 }
 

@@ -21,6 +21,15 @@ func (m *model) runOp(label, id string, op func() tea.Msg) tea.Cmd {
 	return tea.Batch(m.spin.Tick, op)
 }
 
+// opKind names a long operation, in the "<op> failed" message too.
+type opKind string
+
+const (
+	opStart     opKind = "start"
+	opStartOver opKind = "start over"
+	opReset     opKind = "reset"
+)
+
 // logTo returns a runner.Log that appends each line to logs.
 func logTo(logs *[]string) runner.Log {
 	return func(f string, a ...any) { *logs = append(*logs, fmt.Sprintf(f, a...)) }
@@ -41,11 +50,11 @@ func (m *model) start(ch, prev *challenge.Challenge) tea.Cmd {
 		if prev != nil {
 			log("resetting %s", prev.ID)
 			if err := m.r.Reset(ctx, prev, false, log); err != nil {
-				return opMsg{op: "start", id: ch.ID, err: fmt.Errorf("resetting %s: %w", prev.ID, err), logs: logs}
+				return opMsg{op: opStart, id: ch.ID, err: fmt.Errorf("resetting %s: %w", prev.ID, err), logs: logs}
 			}
 		}
 		err := m.r.Start(ctx, ch, log)
-		return opMsg{op: "start", id: ch.ID, err: err, logs: logs}
+		return opMsg{op: opStart, id: ch.ID, err: err, logs: logs}
 	})
 }
 
@@ -58,10 +67,10 @@ func (m *model) startOver(ch *challenge.Challenge) tea.Cmd {
 		var logs []string
 		log := logTo(&logs)
 		if err := m.r.Reset(ctx, ch, false, log); err != nil {
-			return opMsg{op: "start over", id: ch.ID, err: err, logs: logs}
+			return opMsg{op: opStartOver, id: ch.ID, err: err, logs: logs}
 		}
 		err := m.r.Start(ctx, ch, log)
-		return opMsg{op: "start over", id: ch.ID, err: err, logs: logs}
+		return opMsg{op: opStartOver, id: ch.ID, err: err, logs: logs}
 	})
 }
 
@@ -71,7 +80,7 @@ func (m *model) reset(ch *challenge.Challenge) tea.Cmd {
 		defer cancel()
 		var logs []string
 		err := m.r.Reset(ctx, ch, false, logTo(&logs))
-		return opMsg{op: "reset", id: ch.ID, err: err, logs: logs}
+		return opMsg{op: opReset, id: ch.ID, err: err, logs: logs}
 	})
 }
 

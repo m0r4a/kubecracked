@@ -110,9 +110,7 @@ func leftovers(ctx context.Context, r *runner.Runner, active string) []leftover 
 			l := &leftover{ch: ch}
 			for _, res := range rep.Results {
 				if !res.Passed {
-					// Built-in checks are named "<object> deleted": name the object.
-					name := strings.TrimSuffix(strings.TrimSuffix(res.Name, " deleted"), " uninstalled")
-					l.left = append(l.left, name)
+					l.left = append(l.left, verify.LeftoverName(res))
 				}
 			}
 			found[i] = l
