@@ -24,7 +24,7 @@ docs:
   summary: 'How Pods consume ConfigMaps: environment variables, files, keys and updates'
   explain: configmaps.data
 - title: 'ConfigMap API: binaryData'
-  url: https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/config-map-v1/
+  url: https://kubernetes.io/docs/reference/kubernetes-api/core/config-map-v1/
   summary: data and binaryData, and what each can hold
   explain: configmaps.binaryData
 setup:

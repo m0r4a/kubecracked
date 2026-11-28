@@ -21,7 +21,7 @@ hints:
   - "A Service only publishes ready endpoints by default. A field on the Service makes it publish not-ready ones too."
 docs:
   - title: "Service: publishNotReadyAddresses"
-    url: https://kubernetes.io/docs/reference/kubernetes-api/service-resources/service-v1/#ServiceSpec
+    url: https://kubernetes.io/docs/reference/kubernetes-api/core/service-v1/#ServiceSpec
     summary: The Service field that publishes endpoints whether or not the Pods are ready
     explain: services.spec.publishNotReadyAddresses
   - title: "StatefulSets: stable network ID"

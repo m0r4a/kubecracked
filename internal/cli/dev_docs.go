@@ -98,6 +98,12 @@ func devDocsCmd(app **App) *cobra.Command {
 	return cmd
 }
 
+// noRedirects reports a redirect instead of following it: an old path that
+// redirects still works today, but the link should point at the new page.
+var noRedirects = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // redirectStubs are texts of pages that answer 200 but only redirect elsewhere.
 var redirectStubs = []string{`http-equiv="refresh"`, "You should have been redirected"}
 
@@ -127,11 +133,14 @@ func fetchOnce(ctx context.Context, url string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := noRedirects.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if loc := resp.Header.Get("Location"); resp.StatusCode/100 == 3 && loc != "" {
+		return "", fmt.Errorf("HTTP %d, redirects to %s", resp.StatusCode, loc)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
