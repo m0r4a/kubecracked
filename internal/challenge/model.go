@@ -271,8 +271,8 @@ type ValueRef struct {
 	Path      string  `json:"path"`
 }
 
-// Assertion compares the values found at Path. Exactly one operator should
-// be set.
+// Assertion compares the values found at Path. At most one operator may be
+// set (Validate checks it); with none, the path must resolve to something.
 type Assertion struct {
 	Path        string   `json:"path,omitempty"`
 	Each        bool     `json:"each,omitempty"`
@@ -481,5 +481,46 @@ func (ck Check) problems() []string {
 			out = append(out, fmt.Sprintf("bad timeout %q", ck.Timeout))
 		}
 	}
+	for i, a := range ck.Assert {
+		if n := a.operators(); n > 1 {
+			out = append(out, fmt.Sprintf("assert %d has %d operators, want at most 1", i+1, n))
+		}
+	}
+	if ck.Count != nil {
+		if n := ck.Count.operators(); n > 1 {
+			out = append(out, fmt.Sprintf("count has %d operators, want at most 1", n))
+		}
+		if ck.Count.Len != nil {
+			out = append(out, "count: use equals, not len (the count is already a number)")
+		}
+	}
+	if ck.Output != nil {
+		if n := ck.Output.operators(); n > 1 {
+			out = append(out, fmt.Sprintf("output has %d operators, want at most 1", n))
+		}
+	}
 	return out
+}
+
+// operators counts the operators set on a. gt, gte, lt and lte together are
+// one operator (a range).
+func (a Assertion) operators() int {
+	set := []bool{
+		a.Equals != nil,
+		a.NotEquals != nil,
+		a.Contains != nil,
+		a.NotContains != nil,
+		a.Matches != "",
+		a.Exists != nil,
+		a.In != nil,
+		a.Len != nil,
+		a.Gt != nil || a.Gte != nil || a.Lt != nil || a.Lte != nil,
+	}
+	n := 0
+	for _, ok := range set {
+		if ok {
+			n++
+		}
+	}
+	return n
 }

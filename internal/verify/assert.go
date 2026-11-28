@@ -89,25 +89,6 @@ func num(v any) (float64, bool) {
 	return 0, false
 }
 
-func length(v any) int {
-	switch t := v.(type) {
-	case nil:
-		return 0
-	case string:
-		return len(t)
-	case []any:
-		return len(t)
-	case map[string]any:
-		return len(t)
-	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Slice, reflect.Map, reflect.Array, reflect.String:
-		return rv.Len()
-	}
-	return 1
-}
-
 func pathLabel(a challenge.Assertion) string {
 	if a.Path == "" {
 		return "value"
@@ -254,9 +235,16 @@ func op(vals []any, a challenge.Assertion, fail func(string, ...any) string) str
 		}
 		return fail("got %s, expected one of %v", got, a.In)
 	case a.Len != nil:
+		// One list or map (`.spec.containers`) counts its items; anything
+		// else counts the values found (`.spec.containers[*].name`).
 		n := len(vals)
 		if len(vals) == 1 {
-			n = length(vals[0])
+			switch v := vals[0].(type) {
+			case []any:
+				n = len(v)
+			case map[string]any:
+				n = len(v)
+			}
 		}
 		if n != *a.Len {
 			return fail("expected length %d, got %d", *a.Len, n)

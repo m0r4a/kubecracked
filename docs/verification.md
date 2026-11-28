@@ -214,9 +214,12 @@ The concatenation trick is handy to accept a field set at either of two levels:
 | `exists: true/false` | the path resolves to a non-null value / doesn't |
 | `gt/gte/lt/lte: N` | numeric comparison (numeric strings are parsed) |
 | `in: [a, b]` | the (joined) value is one of the list |
-| `len: N` | length of a single list/map/string, or number of values when there are several |
+| `len: N` | items of a single list or map, otherwise the number of values (`[*].name` with one container is 1) |
 | *(none)* | the path must resolve to something |
 | `each: true` + operator | apply the operator to every extracted value individually |
+
+One operator per assertion (`gt/gte/lt/lte` together count as one): `kc lint` rejects more. `count` takes
+`equals`/`gte`/..., not `len`.
 
 ### Semantics that matter
 

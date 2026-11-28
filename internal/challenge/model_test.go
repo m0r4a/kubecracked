@@ -71,6 +71,12 @@ func TestCheckProblems(t *testing.T) {
 		{Check{Type: CheckScript, Timeout: "soon"}, 2},
 		{Check{Type: CheckCanI, As: "x", Verb: "get"}, 1},
 		{Check{Type: "magic"}, 1},
+		{Check{Resource: "pods", Assert: []Assertion{{Path: ".x", Equals: "a"}}}, 0},
+		{Check{Resource: "pods", Assert: []Assertion{{Path: ".x", Gte: ptr(1.0), Lt: ptr(3.0)}}}, 0}, // a range is one operator
+		{Check{Resource: "pods", Assert: []Assertion{{Path: ".x", Exists: ptr(true), Equals: "a"}}}, 1},
+		{Check{Resource: "pods", Assert: []Assertion{{Path: ".x"}}}, 0}, // no operator: the path must exist
+		{Check{Resource: "pods", Count: &Assertion{Len: ptr(2)}}, 1},
+		{Check{Type: CheckExec, Pod: "p", Command: []string{"true"}, Output: &Assertion{Contains: "a", Matches: "b"}}, 1},
 	}
 	for _, c := range cases {
 		if got := c.ck.problems(); len(got) != c.want {
@@ -100,3 +106,5 @@ func TestGrepQAfterLogs(t *testing.T) {
 		t.Errorf("grepQAfterLogs(bad) = %q", got)
 	}
 }
+
+func ptr[T any](v T) *T { return &v }
