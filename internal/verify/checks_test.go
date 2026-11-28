@@ -75,10 +75,12 @@ func TestResourceChecks(t *testing.T) {
 		{"cluster-scoped", challenge.Check{Resource: "namespaces", ObjName: ns}, ""},
 	}
 	for _, c := range cases {
-		got := run(e, ch, c.ck)
-		if (c.want == "" && got != "") || (c.want != "" && !strings.Contains(got, c.want)) {
-			t.Errorf("%s: message %q; want %q", c.name, got, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			got := run(e, ch, c.ck)
+			if (c.want == "" && got != "") || (c.want != "" && !strings.Contains(got, c.want)) {
+				t.Errorf("%s: message %q; want %q", c.name, got, c.want)
+			}
+		})
 	}
 }
 
@@ -167,9 +169,11 @@ func TestFileAndAnswerChecks(t *testing.T) {
 		{"answer file missing", challenge.Check{Type: challenge.CheckAnswer, Path: "missing.txt"}, "write your answer"},
 	}
 	for _, c := range cases {
-		if got := run(e, ch, c.ck); (c.want == "" && got != "") || (c.want != "" && !strings.Contains(got, c.want)) {
-			t.Errorf("%s: message %q; want %q", c.name, got, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			if got := run(e, ch, c.ck); (c.want == "" && got != "") || (c.want != "" && !strings.Contains(got, c.want)) {
+				t.Errorf("%s: message %q; want %q", c.name, got, c.want)
+			}
+		})
 	}
 
 	write("answer.txt", "# only the header\n")

@@ -31,8 +31,9 @@ instead of package globals, and per-check validation (`Check.problems`).
 
 - **tests** Unit tests now cover every package with logic (table in docs/testing.md), including a TUI golden snapshot
   (`internal/tui/testdata/initial.golden`) and the verify engine's check types against client-go fakes
-  (`kube/kubetest`), all without a cluster. Still thin: `exec` and `helm` checks (they shell out), `cli` (flag and
-  kubeconfig precedence in `newApp`) and TUI key handling beyond the first screen.
+  (`kube/kubetest`), all without a cluster. Since 2026-11-27 also `newApp`'s kubeconfig precedence, `pickExam`,
+  `pickDaily`, `runner.Verify` through tasks and one TUI key flow. Still thin: `exec` and `helm` checks (they shell
+  out), `cluster` (kind and helm), and most TUI key handling.
 - **tests** **`kc dev test --sabotage`** (done 2026-11-24): deletes a cleanup challenge's namespaces and cleanup
   resources and expects verification to fail. All 8 cleanup challenges pass it. It doesn't cover subtler shortcuts
   (recreating a protected object with the same name), which the UID guards handle per challenge.

@@ -29,8 +29,10 @@ func TestKubectlFailed(t *testing.T) {
 		{"api error", kube.Result{ExitCode: 1, Stderr: `Error from server (NotFound): pods "x" not found`}, true},
 	}
 	for _, c := range cases {
-		if got := kubectlFailed(c.r); got != c.want {
-			t.Errorf("%s: kubectlFailed() = %v; want %v", c.name, got, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			if got := kubectlFailed(c.r); got != c.want {
+				t.Errorf("%s: kubectlFailed() = %v; want %v", c.name, got, c.want)
+			}
+		})
 	}
 }

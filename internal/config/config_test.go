@@ -34,12 +34,14 @@ func TestFilters(t *testing.T) {
 		{"available with the filter", Filters{HideUnavailable: true}, false, nil, true, true},
 	}
 	for _, c := range cases {
-		if got := c.f.Allows(pod); got != c.allows {
-			t.Errorf("%s: Allows() = %v; want %v", c.name, got, c.allows)
-		}
-		if got := c.f.Visible(pod, c.done, c.missing); got != c.visible {
-			t.Errorf("%s: Visible() = %v; want %v", c.name, got, c.visible)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.f.Allows(pod); got != c.allows {
+				t.Errorf("%s: Allows() = %v; want %v", c.name, got, c.allows)
+			}
+			if got := c.f.Visible(pod, c.done, c.missing); got != c.visible {
+				t.Errorf("%s: Visible() = %v; want %v", c.name, got, c.visible)
+			}
+		})
 	}
 	if (Filters{}).Active() || !(Filters{HideCompleted: true}).Active() {
 		t.Error("Active() should be false only with no filter set")

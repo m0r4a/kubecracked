@@ -6,12 +6,19 @@ import (
 	"time"
 )
 
-func TestActiveChallenge(t *testing.T) {
+// newStore opens a store in a temp dir, closed when the test ends.
+func newStore(t *testing.T) *Store {
+	t.Helper()
 	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestActiveChallenge(t *testing.T) {
+	s := newStore(t)
 
 	check := func(want string) {
 		t.Helper()
@@ -42,11 +49,7 @@ func TestActiveChallenge(t *testing.T) {
 // (kc deleting the objects, not the user) forfeits the cleanup bonus, while a
 // reset before completion doesn't.
 func TestCleanedByKCLosesBonus(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := newStore(t)
 	points := func(Progress) int { return 30 }
 
 	// Reset before completion: nothing to forfeit yet.
@@ -91,11 +94,7 @@ func TestCleanedByKCLosesBonus(t *testing.T) {
 }
 
 func TestCompletionAndCleanupBonusOnce(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := newStore(t)
 	points := func(Progress) int { return 30 }
 
 	// The bonus needs a completed challenge.
@@ -146,19 +145,21 @@ func TestStreaks(t *testing.T) {
 		{"across DST", []string{"2026-03-28", "2026-03-29", "2026-03-30"}, 3, 3},
 	}
 	for _, c := range cases {
-		perDay := map[string]int{}
-		for _, d := range c.days {
-			perDay[d] = 1
-		}
-		for _, loc := range []string{"UTC", "Europe/Madrid", "America/Mexico_City"} {
-			tz, err := time.LoadLocation(loc)
-			if err != nil {
-				t.Skip(err)
+		t.Run(c.name, func(t *testing.T) {
+			perDay := map[string]int{}
+			for _, d := range c.days {
+				perDay[d] = 1
 			}
-			if cur, best := streaks(perDay, today.In(tz)); cur != c.cur || best != c.best {
-				t.Errorf("%s (%s): streaks() = %d, %d; want %d, %d", c.name, loc, cur, best, c.cur, c.best)
+			for _, loc := range []string{"UTC", "Europe/Madrid", "America/Mexico_City"} {
+				tz, err := time.LoadLocation(loc)
+				if err != nil {
+					t.Skip(err)
+				}
+				if cur, best := streaks(perDay, today.In(tz)); cur != c.cur || best != c.best {
+					t.Errorf("%s (%s): streaks() = %d, %d; want %d, %d", c.name, loc, cur, best, c.cur, c.best)
+				}
 			}
-		}
+		})
 	}
 }
 

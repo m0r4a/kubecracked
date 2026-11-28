@@ -23,16 +23,18 @@ func TestStepsEditorOnlyWhenAFileMatters(t *testing.T) {
 			Checks: []challenge.Check{{Type: challenge.CheckFile, Path: "rendered.yaml"}}}, "t"},
 	}
 	for _, c := range cases {
-		steps := r.Steps(&c.ch)
-		if got := steps[0].Key; got != c.first {
-			t.Errorf("%s: first step %q, want %q (%v)", c.name, got, c.first, steps)
-		}
-		hasEdit := false
-		for _, st := range steps {
-			hasEdit = hasEdit || st.Key == "e"
-		}
-		if hasEdit != HasMainFile(&c.ch) {
-			t.Errorf("%s: editor step %v, HasMainFile %v (%v)", c.name, hasEdit, HasMainFile(&c.ch), steps)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			steps := r.Steps(&c.ch)
+			if got := steps[0].Key; got != c.first {
+				t.Errorf("%s: first step %q, want %q (%v)", c.name, got, c.first, steps)
+			}
+			hasEdit := false
+			for _, st := range steps {
+				hasEdit = hasEdit || st.Key == "e"
+			}
+			if hasEdit != HasMainFile(&c.ch) {
+				t.Errorf("%s: editor step %v, HasMainFile %v (%v)", c.name, hasEdit, HasMainFile(&c.ch), steps)
+			}
+		})
 	}
 }

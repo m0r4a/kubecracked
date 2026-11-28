@@ -25,11 +25,11 @@ The rest, by package:
 | `challenge` | `loader_test.go`, `model_test.go`, `catalog_test.go` | sort order from `categories.yaml`, duplicate ids and unknown fields (`fstest.MapFS`), `Validate` (docs, `files:` paths), per-check problems, the embedded catalog lints clean |
 | `config` | `config_test.go` | `Filters.Allows/Visible/Active`, `Expand`, strict `Load` errors |
 | `store` | `store_test.go` | active challenge, completion once, cleanup bonus (lost after a kc reset), `streaks` (gaps, yesterday, DST), migrations |
-| `runner` | `points_test.go`, `steps_test.go`, `tip_test.go` | points with hints and the solution, the "how to solve" steps, the "did you apply it?" tip |
+| `runner` | `points_test.go`, `steps_test.go`, `tip_test.go`, `verify_test.go` | points with hints and the solution, the "how to solve" steps, the "did you apply it?" tip, `Verify` through the tasks of a challenge |
 | `kube` | `exec_test.go`, `resolve_test.go` | scripts run every line (`bash -c`, not stdin), `Resolve` (plural, `x.group`, `x.version.group`, scope) |
-| `verify` | `checks_test.go`, `assert_test.go`, `engine_test.go` | `resource` (get, selector, any/all, count, absent), `can-i`, `file`, `answer` (fixed and `fromResource`), `script`, `StopOnFail` |
-| `tui` | `snapshot_test.go`, `list_test.go`, `term_shell_test.go` | the first screen against `testdata/initial.golden`, list scrolling, `compact`, the embedded shell's rc files |
-| `cli` | `dev_docs_test.go` | anchor detection for `kc dev docs` |
+| `verify` | `checks_test.go`, `assert_test.go`, `engine_test.go` | `resource` (get, selector, any/all, count, absent), `can-i`, `file`, `answer` (fixed and `fromResource`), `script`, `StopOnFail`, the `Missing` flag, `len` |
+| `tui` | `snapshot_test.go`, `list_test.go`, `term_shell_test.go`, `keys_test.go`, `truncate_test.go` | the first screen against `testdata/initial.golden`, list scrolling, `compact`, the embedded shell's rc files, `!` then `s` `s` on a locked challenge, truncating styled text |
+| `cli` | `dev_docs_test.go`, `app_test.go`, `exam_test.go`, `daily_test.go`, `dev_test.go` | anchor detection for `kc dev docs`, kubeconfig/context precedence in `newApp`, `pickExam`, `pickDaily`, `dev test` outcomes |
 
 Tests that need a cluster use `kube/kubetest.New(objects...)`: a `kube.Client` over client-go's fake dynamic client
 and clientset, with a fixed REST mapper (pods, configmaps, services, namespaces, deployments; plural names only). Add
