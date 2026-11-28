@@ -17,6 +17,13 @@ import (
 	"github.com/m0r4a/kubecracked/internal/verify"
 )
 
+// examOptions are the flags of `kc exam start`.
+type examOptions struct {
+	count, minD, maxD, minutes int
+	tag                        string
+	giveUp                     bool
+}
+
 // examCmd is `kc exam`: a set of random challenges, all set up at once like a
 // certification exam, to solve before a deadline. `kc exam end` grades them.
 func examCmd(app **App) *cobra.Command {
@@ -29,75 +36,21 @@ func examCmd(app **App) *cobra.Command {
 		},
 	}
 
-	var count, minD, maxD, minutes int
-	var tag string
-	var giveUp bool
+	var o examOptions
 	start := &cobra.Command{
 		Use:   "start",
 		Short: "Set up a new exam",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			a := *app
-			if _, running, err := a.Store.CurrentExam(); err != nil {
-				return err
-			} else if running {
-				return errors.New("an exam is already running: kc exam end grades it")
-			}
-			if tag != "" && !slices.Contains(challenge.KnownTags, tag) {
-				return fmt.Errorf("unknown tag %q (known: %v)", tag, challenge.KnownTags)
-			}
-			r, err := a.Runner()
-			if err != nil {
-				return err
-			}
-			prog, err := a.Store.All()
-			if err != nil {
-				return err
-			}
-			env, err := probe(r)
-			if err != nil {
-				return err
-			}
-			if minutes <= 0 {
-				minutes = 12 * count
-			}
-			picked := pickExam(a.Catalog.Challenges, prog, env, tag, minD, maxD, count)
-			if len(picked) < count {
-				return fmt.Errorf("only %d challenges match (tag, levels and this cluster): lower --count or widen the range", len(picked))
-			}
-			ctx, cancel := signalCtx(15 * time.Minute)
-			defer cancel()
-			if err := giveUpActive(ctx, r, picked[0], giveUp); err != nil {
-				return err
-			}
-			var ids []string
-			for i, ch := range picked {
-				lipgloss.Println(theme.Accent.Render(fmt.Sprintf("setting up %d/%d", i+1, len(picked))))
-				if err := r.Reset(ctx, ch, false, nil); err != nil {
-					return err
-				}
-				if err := r.Start(ctx, ch, stepLog); err != nil {
-					return fmt.Errorf("%s: %w", ch.ID, err)
-				}
-				ids = append(ids, ch.ID)
-			}
-			// Every task is set up; none is "the" challenge in progress.
-			if err := a.Store.ClearActive(ids[len(ids)-1]); err != nil {
-				return err
-			}
-			if _, err := a.Store.StartExam(ids, time.Now().Add(time.Duration(minutes)*time.Minute)); err != nil {
-				return err
-			}
-			lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n%s exam started: %d tasks, %d minutes", theme.IconPass, len(ids), minutes)))
-			return examStatus(a)
+			return startExam(*app, o)
 		},
 	}
-	start.Flags().IntVarP(&count, "count", "n", 5, "number of challenges")
-	start.Flags().StringVar(&tag, "tag", "", "only challenges with this tag (cka, ckad, cks)")
-	start.Flags().IntVar(&minD, "min", 1, "minimum difficulty")
-	start.Flags().IntVar(&maxD, "max", 6, "maximum difficulty")
-	start.Flags().IntVar(&minutes, "minutes", 0, "time limit (default 12 minutes per task)")
-	start.Flags().BoolVar(&giveUp, "give-up", false, "reset the challenge in progress first")
+	start.Flags().IntVarP(&o.count, "count", "n", 5, "number of challenges")
+	start.Flags().StringVar(&o.tag, "tag", "", "only challenges with this tag (cka, ckad, cks)")
+	start.Flags().IntVar(&o.minD, "min", 1, "minimum difficulty")
+	start.Flags().IntVar(&o.maxD, "max", 6, "maximum difficulty")
+	start.Flags().IntVar(&o.minutes, "minutes", 0, "time limit (default 12 minutes per task)")
+	start.Flags().BoolVar(&o.giveUp, "give-up", false, "reset the challenge in progress first")
 
 	var keep bool
 	end := &cobra.Command{
@@ -105,70 +58,136 @@ func examCmd(app **App) *cobra.Command {
 		Short: "Grade the running exam and reset its challenges",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			a := *app
-			e, running, err := a.Store.CurrentExam()
-			if err != nil {
-				return err
-			}
-			if !running {
-				return errors.New("no exam is running: kc exam start")
-			}
-			r, err := a.Runner()
-			if err != nil {
-				return err
-			}
-			ctx, cancel := signalCtx(15 * time.Minute)
-			defer cancel()
-			over := time.Since(e.Deadline)
-			var passed []string
-			score, maxScore := 0, 0
-			for _, id := range e.Challenges {
-				ch, ok := a.Catalog.Get(id)
-				if !ok {
-					continue
-				}
-				maxScore += ch.Points()
-				res, err := r.Verify(ctx, ch, verify.Options{NoWait: true})
-				if err != nil {
-					return err
-				}
-				mark := theme.Bad.Render(theme.IconFail)
-				if res.Report.Passed() {
-					mark = theme.Ok.Render(theme.IconPass)
-					passed = append(passed, id)
-					score += ch.Points()
-				}
-				lipgloss.Printf("  %s %-14s %s %s\n", mark, id, theme.Difficulty(ch.Difficulty), ch.Title)
-			}
-			if err := a.Store.EndExam(e.ID, passed, score, maxScore); err != nil {
-				return err
-			}
-			pct := 0
-			if maxScore > 0 {
-				pct = score * 100 / maxScore
-			}
-			lipgloss.Println(theme.Title.Render(fmt.Sprintf("\nscore %d/%d (%d%%), %d of %d tasks", score, maxScore, pct, len(passed), len(e.Challenges))))
-			if over > 0 {
-				lipgloss.Println(theme.Warning.Render(fmt.Sprintf("ended %s after the deadline", over.Round(time.Second))))
-			}
-			if keep {
-				return nil
-			}
-			for _, id := range e.Challenges {
-				if ch, ok := a.Catalog.Get(id); ok {
-					if err := r.Reset(ctx, ch, false, nil); err != nil {
-						lipgloss.Println(theme.Bad.Render("  " + theme.IconFail + " reset " + id + ": " + err.Error()))
-					}
-				}
-			}
-			lipgloss.Println(theme.Dim.Render("the exam's challenges were reset"))
-			return nil
+			return endExam(*app, keep)
 		},
 	}
 	end.Flags().BoolVar(&keep, "keep", false, "don't reset the exam's challenges")
 
 	exam.AddCommand(start, end)
 	return exam
+}
+
+// startExam picks the exam's challenges, sets them all up and starts the
+// clock.
+func startExam(a *App, o examOptions) error {
+	if _, running, err := a.Store.CurrentExam(); err != nil {
+		return err
+	} else if running {
+		return errors.New("an exam is already running: kc exam end grades it")
+	}
+	if o.tag != "" && !slices.Contains(challenge.KnownTags, o.tag) {
+		return fmt.Errorf("unknown tag %q (known: %v)", o.tag, challenge.KnownTags)
+	}
+	r, err := a.Runner()
+	if err != nil {
+		return err
+	}
+	prog, err := a.Store.All()
+	if err != nil {
+		return err
+	}
+	env, err := probe(r)
+	if err != nil {
+		return err
+	}
+	minutes := o.minutes
+	if minutes <= 0 {
+		minutes = 12 * o.count
+	}
+	picked := pickExam(a.Catalog.Challenges, prog, env, o.tag, o.minD, o.maxD, o.count)
+	if len(picked) < o.count {
+		return fmt.Errorf("only %d challenges match (tag, levels and this cluster): lower --count or widen the range", len(picked))
+	}
+	ctx, cancel := signalCtx(15 * time.Minute)
+	defer cancel()
+	if err := giveUpActive(ctx, r, picked[0], o.giveUp); err != nil {
+		return err
+	}
+	var ids []string
+	for i, ch := range picked {
+		lipgloss.Println(theme.Accent.Render(fmt.Sprintf("setting up %d/%d", i+1, len(picked))))
+		if err := r.Reset(ctx, ch, false, nil); err != nil {
+			return err
+		}
+		if err := r.Start(ctx, ch, stepLog); err != nil {
+			return fmt.Errorf("%s: %w", ch.ID, err)
+		}
+		ids = append(ids, ch.ID)
+	}
+	// Every task is set up; none is "the" challenge in progress.
+	if err := a.Store.ClearActive(ids[len(ids)-1]); err != nil {
+		return err
+	}
+	if _, err := a.Store.StartExam(ids, time.Now().Add(time.Duration(minutes)*time.Minute)); err != nil {
+		return err
+	}
+	lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n%s exam started: %d tasks, %d minutes", theme.IconPass, len(ids), minutes)))
+	return examStatus(a)
+}
+
+// endExam grades the running exam and, unless keep, resets its challenges.
+func endExam(a *App, keep bool) error {
+	e, running, err := a.Store.CurrentExam()
+	if err != nil {
+		return err
+	}
+	if !running {
+		return errors.New("no exam is running: kc exam start")
+	}
+	r, err := a.Runner()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signalCtx(15 * time.Minute)
+	defer cancel()
+	over := time.Since(e.Deadline)
+	var passed []string
+	score, maxScore := 0, 0
+	for _, id := range e.Challenges {
+		ch, ok := a.Catalog.Get(id)
+		if !ok {
+			continue
+		}
+		maxScore += ch.Points()
+		res, err := r.Verify(ctx, ch, verify.Options{NoWait: true})
+		if err != nil {
+			return err
+		}
+		mark := theme.Bad.Render(theme.IconFail)
+		if res.Report.Passed() {
+			mark = theme.Ok.Render(theme.IconPass)
+			passed = append(passed, id)
+			score += ch.Points()
+		}
+		lipgloss.Printf("  %s %-14s %s %s\n", mark, id, theme.Difficulty(ch.Difficulty), ch.Title)
+	}
+	if err := a.Store.EndExam(e.ID, passed, score, maxScore); err != nil {
+		return err
+	}
+	pct := 0
+	if maxScore > 0 {
+		pct = score * 100 / maxScore
+	}
+	lipgloss.Println(theme.Title.Render(fmt.Sprintf("\nscore %d/%d (%d%%), %d of %d tasks", score, maxScore, pct, len(passed), len(e.Challenges))))
+	if over > 0 {
+		lipgloss.Println(theme.Warning.Render(fmt.Sprintf("ended %s after the deadline", over.Round(time.Second))))
+	}
+	if keep {
+		return nil
+	}
+	lipgloss.Println(theme.Dim.Render("\nresetting the exam's challenges (kc exam end --keep skips this)"))
+	for i, id := range e.Challenges {
+		ch, ok := a.Catalog.Get(id)
+		if !ok {
+			continue
+		}
+		lipgloss.Println(theme.Accent.Render(fmt.Sprintf("resetting %d/%d %s", i+1, len(e.Challenges), id)))
+		if err := r.Reset(ctx, ch, false, nil); err != nil {
+			lipgloss.Println(theme.Bad.Render("  " + theme.IconFail + " reset " + id + ": " + err.Error()))
+		}
+	}
+	lipgloss.Println(theme.Dim.Render("the exam's challenges were reset"))
+	return nil
 }
 
 // examStatus prints the running exam: time left and its tasks.
