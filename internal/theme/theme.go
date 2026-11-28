@@ -24,15 +24,15 @@ var (
 )
 
 var (
-	Title    = lipgloss.NewStyle().Foreground(Lilac).Bold(true)
-	Accent   = lipgloss.NewStyle().Foreground(Violet).Bold(true)
-	Soft     = lipgloss.NewStyle().Foreground(Lavender)
-	Dim      = lipgloss.NewStyle().Foreground(Muted)
-	Ok       = lipgloss.NewStyle().Foreground(Pass).Bold(true)
-	Bad      = lipgloss.NewStyle().Foreground(Fail).Bold(true)
-	Warning  = lipgloss.NewStyle().Foreground(Warn)
-	Badge    = lipgloss.NewStyle().Foreground(White).Background(Indigo).Padding(0, 1)
-	Logo     =lipgloss.NewStyle().Foreground(White).Background(Violet).Bold(true).Padding(0, 1)
+	Title   = lipgloss.NewStyle().Foreground(Lilac).Bold(true)
+	Accent  = lipgloss.NewStyle().Foreground(Violet).Bold(true)
+	Soft    = lipgloss.NewStyle().Foreground(Lavender)
+	Dim     = lipgloss.NewStyle().Foreground(Muted)
+	Ok      = lipgloss.NewStyle().Foreground(Pass).Bold(true)
+	Bad     = lipgloss.NewStyle().Foreground(Fail).Bold(true)
+	Warning = lipgloss.NewStyle().Foreground(Warn)
+	Badge   = lipgloss.NewStyle().Foreground(White).Background(Indigo).Padding(0, 1)
+	Logo    = lipgloss.NewStyle().Foreground(White).Background(Violet).Bold(true).Padding(0, 1)
 )
 
 // Difficulty renders a 10-step bar, shading from indigo to purple.

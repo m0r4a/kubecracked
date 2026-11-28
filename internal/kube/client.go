@@ -3,6 +3,7 @@ package kube
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -128,7 +129,7 @@ func (c *Client) Healthy(ctx context.Context) error {
 		return fmt.Errorf("checking permissions: %w", err)
 	}
 	if !out.Status.Allowed {
-		return fmt.Errorf("kc's user is no longer allowed everything on the cluster")
+		return errors.New("kc's user is no longer allowed everything on the cluster")
 	}
 	return nil
 }

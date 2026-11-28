@@ -21,7 +21,7 @@ func (a *App) startable(prog map[string]store.Progress, env kube.Env) []*challen
 	var out []*challenge.Challenge
 	for _, ch := range a.Catalog.Challenges {
 		p := prog[ch.ID]
-		if p.Done() || len(runner.LockedBy(ch, prog, a.Config.LocksEnabled())) > 0 ||!a.Config.Filters.Visible(ch, false, env.Missing(ch.Requires)) {
+		if p.Done() || len(runner.LockedBy(ch, prog, a.Config.LocksEnabled())) > 0 || !a.Config.Filters.Visible(ch, false, env.Missing(ch.Requires)) {
 			continue
 		}
 		out = append(out, ch)

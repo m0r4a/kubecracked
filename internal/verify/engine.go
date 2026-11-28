@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -280,7 +281,7 @@ func evalAll(obj any, asserts []challenge.Assertion) string {
 
 func (e *Engine) checkCanI(ctx context.Context, ch *challenge.Challenge, ck challenge.Check) string {
 	ns := challenge.NamespaceFor(ck.Namespace, ch)
-	groups := ck.Groups
+	groups := slices.Clone(ck.Groups) // appending must not touch the catalog's slice
 	if strings.HasPrefix(ck.As, "system:serviceaccount:") {
 		parts := strings.Split(ck.As, ":")
 		if len(parts) == 4 {

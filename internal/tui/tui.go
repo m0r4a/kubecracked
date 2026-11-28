@@ -576,13 +576,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case termOutputMsg:
-		if m.term == nil || m.term.id != msg.id {
+		if m.term != msg.t {
 			return m, nil
 		}
 		return m, m.term.wait()
 
 	case termExitMsg:
-		if m.term != nil && m.term.id == msg.id {
+		if m.term == msg.t {
 			m.term, m.termShown = nil, false
 			m.setMsg(msgInfo, "shell exited")
 			m.layout()

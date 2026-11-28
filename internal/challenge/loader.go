@@ -2,6 +2,7 @@ package challenge
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -11,7 +12,9 @@ import (
 )
 
 const (
-	FileName  = "challenge.yaml"
+	// FileName is the file that defines a challenge, one per directory.
+	FileName = "challenge.yaml"
+	// IndexName is the catalog's category and resource order, at its root.
 	IndexName = "categories.yaml"
 )
 
@@ -56,12 +59,16 @@ func (c *Catalog) CategoryTitle(id string) string {
 // typos in field names, which matters when there are hundreds of files.
 func Load(fsys fs.FS) (*Catalog, error) {
 	cat := &Catalog{FS: fsys, byID: map[string]*Challenge{}}
-	if b, err := fs.ReadFile(fsys, IndexName); err == nil {
+	b, err := fs.ReadFile(fsys, IndexName)
+	switch {
+	case err == nil:
 		if err := yaml.UnmarshalStrict(b, &cat.Index); err != nil {
 			return nil, fmt.Errorf("%s: %w", IndexName, err)
 		}
+	case !errors.Is(err, fs.ErrNotExist): // an index is optional, an unreadable one isn't
+		return nil, err
 	}
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

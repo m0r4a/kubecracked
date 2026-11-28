@@ -293,16 +293,16 @@ type Assertion struct {
 }
 
 // Kind returns the check type, which defaults to resource.
-func (c Check) Kind() string {
-	if c.Type == "" {
+func (ck Check) Kind() string {
+	if ck.Type == "" {
 		return CheckResource
 	}
-	return c.Type
+	return ck.Type
 }
 
 // TimeoutDuration parses Timeout. It returns 0 when Timeout is empty or invalid.
-func (c Check) TimeoutDuration() time.Duration {
-	d, _ := time.ParseDuration(c.Timeout)
+func (ck Check) TimeoutDuration() time.Duration {
+	d, _ := time.ParseDuration(ck.Timeout)
 	return d
 }
 
@@ -408,7 +408,7 @@ func (c *Challenge) Validate() []error {
 	}
 	for i, ck := range slices.Concat(c.AllChecks(), c.Cleanup.Checks) {
 		if ck.Name == "" {
-			add("check %d has no name", i)
+			add("check %d has no name", i+1)
 		}
 		for _, p := range ck.problems() {
 			add("check %q: %s", ck.Name, p)

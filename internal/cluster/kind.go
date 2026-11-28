@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 )
 
 const (
+	// DefaultName is the kind cluster's name when the config sets none.
 	DefaultName      = "kubecracked"
 	ciliumRepo       = "https://helm.cilium.io"
 	metricsRepo      = "https://kubernetes-sigs.github.io/metrics-server/"
@@ -245,7 +247,7 @@ func Down(ctx context.Context, name, kubeconfig string) error {
 	if r := kube.Run(ctx, "", nil, "", "kind", "delete", "cluster", "--name", name); r.ExitCode != 0 {
 		return fmt.Errorf("kind delete cluster: %s", r.Output())
 	}
-	if err := os.Remove(kubeconfig); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(kubeconfig); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil

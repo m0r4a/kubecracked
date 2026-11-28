@@ -2,7 +2,9 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -66,7 +68,7 @@ func Set(path, key, value string) error {
 	}
 
 	src, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		src = []byte(Template)
 	} else if err != nil {
 		return err
@@ -107,7 +109,9 @@ func Set(path, key, value string) error {
 		tmp.Close()
 		return err
 	}
-	tmp.Close()
+	if err := tmp.Close(); err != nil {
+		return err
+	}
 	if _, err := Load(tmp.Name()); err != nil {
 		return fmt.Errorf("invalid value: %w", err)
 	}

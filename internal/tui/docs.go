@@ -106,7 +106,12 @@ func openURL(url string) error {
 	if runtime.GOOS == "darwin" {
 		opener = "open"
 	}
-	return exec.Command(opener, url).Start()
+	cmd := exec.Command(opener, url)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait() // reap it, or it stays a zombie until kc exits
+	return nil
 }
 
 // docsSection lists the doc titles under the description. Each title is a

@@ -50,12 +50,13 @@ func Execute() error {
 		RunE: func(*cobra.Command, []string) error {
 			return openTUI(app)
 		},
-		PersistentPostRun: func(*cobra.Command, []string) {
-			if app != nil && app.Store != nil {
-				app.Store.Close()
-			}
-		},
 	}
+	// Not a PersistentPostRun: cobra skips it when a command fails.
+	defer func() {
+		if app != nil && app.Store != nil {
+			app.Store.Close()
+		}
+	}()
 	root.PersistentFlags().StringVar(&o.configPath, "config", "", "config file (env KC_CONFIG, default ~/.config/kubecracked/config.yaml)")
 	root.PersistentFlags().StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig file (overrides config)")
 	root.PersistentFlags().StringVar(&o.context, "context", "", "kubeconfig context (overrides config)")

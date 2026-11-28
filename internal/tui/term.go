@@ -78,10 +78,12 @@ func (t *term) trackMouseMode(m ansi.Mode, on bool) {
 	}
 }
 
+// Shell messages carry their shell: a late message from a shell that was
+// replaced, even by one for the same challenge, must not touch the new one.
 type (
-	termOutputMsg struct{ id string }
+	termOutputMsg struct{ t *term }
 	termExitMsg   struct {
-		id  string
+		t   *term
 		err error
 	}
 )
@@ -204,9 +206,9 @@ func (t *term) wait() tea.Cmd {
 	return func() tea.Msg {
 		select {
 		case <-t.output:
-			return termOutputMsg{t.id}
+			return termOutputMsg{t}
 		case err := <-t.done:
-			return termExitMsg{t.id, err}
+			return termExitMsg{t, err}
 		}
 	}
 }

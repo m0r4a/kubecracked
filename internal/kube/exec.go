@@ -36,6 +36,8 @@ func Run(ctx context.Context, stdin string, env []string, dir string, name strin
 		cmd.Stdin = strings.NewReader(stdin)
 	}
 	cmd.Env = append(os.Environ(), env...)
+	// A missing dir (a challenge never started here, reset by kc gc) runs in
+	// kc's directory: cleanup scripts must work without a workspace.
 	if dir != "" {
 		if _, err := os.Stat(dir); err == nil {
 			cmd.Dir = dir

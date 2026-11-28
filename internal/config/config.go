@@ -2,7 +2,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,7 +124,7 @@ func Path() string {
 func Load(path string) (Config, error) {
 	var c Config
 	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return c, nil
 	}
 	if err != nil {
@@ -207,7 +209,7 @@ filters:
   minDifficulty: 1        # 1..10
   maxDifficulty: 10
   # Only these types (empty = all):
-  # build, fix, troubleshoot, imperative, rbac, network, rollback, helm, cleanup
+  # build, fix, troubleshoot, incident, imperative, rbac, network, rollback, helm, cleanup
   types: []
   excludeTypes: []
   # Only these categories (empty = all):

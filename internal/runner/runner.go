@@ -289,14 +289,14 @@ type Step struct{ Key, Text string }
 func (r *Runner) Steps(ch *challenge.Challenge) []Step {
 	file := filepath.Base(r.MainFile(ch))
 	ns := " ($KC_NS = " + orNone(ch.NS()) + ")"
-	verify := Step{"v", "verify"}
+	verify := Step{Key: "v", Text: "verify"}
 	_, answer := ch.Files["answer.txt"]
 	switch {
 	case answer:
 		return []Step{
-			{"t", "open a shell in the workspace and investigate with kubectl" + ns},
-			{"e", "write your answer in " + file},
-			{"v", "verify"},
+			{Key: "t", Text: "open a shell in the workspace and investigate with kubectl" + ns},
+			{Key: "e", Text: "write your answer in " + file},
+			{Key: "v", Text: "verify"},
 		}
 	case len(ch.Files) > 0:
 		use := "use it with kubectl/helm" + ns
@@ -304,21 +304,21 @@ func (r *Runner) Steps(ch *challenge.Challenge) []Step {
 			use = "run: " + applyCmd(ch, file)
 		}
 		return []Step{
-			{"e", "open " + file + " (provided starter file)"},
-			{"t", "open a shell in the workspace and " + use},
+			{Key: "e", Text: "open " + file + " (provided starter file)"},
+			{Key: "t", Text: "open a shell in the workspace and " + use},
 			verify,
 		}
 	case checksSolutionFile(ch):
 		return []Step{
-			{"e", "write your manifest(s) in solution.yaml (it is checked too)"},
-			{"t", "open a shell in the workspace and run: " + applyCmd(ch, "solution.yaml")},
+			{Key: "e", Text: "write your manifest(s) in solution.yaml (it is checked too)"},
+			{Key: "t", Text: "open a shell in the workspace and run: " + applyCmd(ch, "solution.yaml")},
 			verify,
 		}
 	case commandDriven(ch):
-		return []Step{{"t", "open a shell in the workspace and solve it with kubectl/helm" + ns}, verify}
+		return []Step{{Key: "t", Text: "open a shell in the workspace and solve it with kubectl/helm" + ns}, verify}
 	default:
 		return []Step{
-			{"t", "open a shell in the workspace and create the objects with kubectl" + ns +
+			{Key: "t", Text: "open a shell in the workspace and create the objects with kubectl" + ns +
 				". To start from a manifest: kubectl run/create ... --dry-run=client -o yaml > x.yaml, edit it, kubectl apply -f x.yaml"},
 			verify,
 		}

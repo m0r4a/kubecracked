@@ -3,6 +3,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -11,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
 )
 
 const schema = `
@@ -218,7 +219,7 @@ func (s *Store) ClearActive(id string) error {
 func (s *Store) getState(key string) (string, error) {
 	var v string
 	err := s.db.QueryRow(`SELECT value FROM state WHERE key = ?`, key).Scan(&v)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return v, err
@@ -299,7 +300,7 @@ func scanProgress(sc scanner) (Progress, error) {
 // started has an empty Progress.
 func (s *Store) Get(id string) (Progress, error) {
 	p, err := scanProgress(s.db.QueryRow(selectProgress+` WHERE p.challenge_id = ?`, id))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return Progress{ChallengeID: id}, nil
 	}
 	return p, err
@@ -433,7 +434,7 @@ func (s *Store) CurrentExam() (Exam, bool, error) {
 	err := s.db.QueryRow(`SELECT id, started_at, deadline, ended_at, challenges, passed, score, max_score
 		FROM exams WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1`).
 		Scan(&e.ID, &e.StartedAt, &e.Deadline, &ended, &ids, &passed, &e.Score, &e.MaxScore)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return Exam{}, false, nil
 	}
 	if err != nil {

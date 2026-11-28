@@ -55,7 +55,9 @@ var levelBands = []string{"1-2", "3-4", "5-6", "7-8", "9-10"}
 // openFilters opens the filters window where it was left.
 func (m *model) openFilters() {
 	var opts []filterOption
-	add := func(group, value, label string) { opts = append(opts, filterOption{group, value, label}) }
+	add := func(group, value, label string) {
+		opts = append(opts, filterOption{group: group, value: value, label: label})
+	}
 	for _, s := range statusValues {
 		add(groupStatus, s, s)
 	}
