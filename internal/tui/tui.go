@@ -139,7 +139,7 @@ type model struct {
 	// probed; dailyDate is the day it was picked for.
 	daily     *challenge.Challenge
 	dailyDate string
-	// now is the clock of the daily countdown (time.Now; tests fix it).
+	// now is the clock that dates the daily pick (time.Now; tests fix it).
 	now func() time.Time
 }
 
@@ -230,7 +230,7 @@ func (m *model) Init() tea.Cmd {
 	return tea.Batch(m.probe(), m.tick())
 }
 
-// tickMsg redraws the clocks (exam countdown, daily, time spent), and
+// tickMsg redraws the clocks (exam countdown, time spent), and
 // notices an exam started or ended in another terminal and a new day.
 type tickMsg struct{}
 

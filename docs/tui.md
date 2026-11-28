@@ -74,7 +74,7 @@ type model struct {
     notesText map[string]string  // store.Notes(), reloaded with the progress
     timer     timer              // time spent in the shell, see "Time per challenge"
     daily     *challenge.Challenge // runner.Daily, picked once the cluster is probed (and again on a new day)
-    now       func() time.Time   // clock of the daily countdown (tests fix it)
+    now       func() time.Time   // clock that dates the daily pick (tests fix it)
 }
 ```
 
@@ -317,8 +317,7 @@ program exits. The shell's title line is drawn in `viewTermBody`, not cached in 
 ## The daily challenge (`D`)
 
 `runner.Daily` (shared with `kc daily`) returns the stored pick of the day or makes one. The TUI calls it from
-`pickDaily` once the cluster was probed and on the first tick of a new day. The tab row shows it with the time left
-until midnight (`dailyStatus`, hidden during an exam), the detail pane tags it, and `D` selects it.
+`pickDaily` once the cluster was probed and on the first tick of a new day, and `D` selects it. Nothing else shows it on screen: the owner found a daily line in the tab row too much clutter.
 
 ## Confirmations
 

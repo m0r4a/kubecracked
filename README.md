@@ -44,7 +44,7 @@ kc reset           # start the challenge in progress over
 kc cleaned         # did you clean up after the last challenge you completed? (bonus)
 kc stats           # --json for scripts
 kc next            # what to do now (--start to start it)
-kc daily           # one challenge a day, the same all day (the TUI shows it too, D jumps to it)
+kc daily           # one challenge a day, the same all day (D jumps to it in the TUI)
 kc exam start --count 5 --tag cka --max 6   # timed exam, opens the TUI in exam mode (E ends it, or kc exam end)
 kc gc              # reset what abandoned challenges left in the cluster
 ```

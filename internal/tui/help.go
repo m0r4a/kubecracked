@@ -23,7 +23,7 @@ You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecra
 | n | nodes: a root shell on any node, for the node troubleshooting challenges |
 | d | docs: official pages and ` + "`kubectl explain`" + ` for the challenge (in troubleshoot and fix challenges, after the first hint) |
 | m | your notes on the challenge: Markdown, **e** edits, **esc** saves (shown under the description, exported by ` + "`kc stats --json`" + `) |
-| D | jump to today's challenge (the tab row shows it and the time left until midnight) |
+| D | jump to today's challenge (` + "`kc daily`" + `) |
 | S | show the reference solution (points drop to 20%) |
 | r | on the challenge in progress: start it over (delete what it created, set it up again); on another one: delete what it left |
 | c | check that you cleaned up (bonus once completed) |
