@@ -89,19 +89,6 @@ func openTUI(a *App) error {
 	return tui.Run(r, a.Config)
 }
 
-// withChallenge turns fn into a RunE for commands that take a challenge id
-// as their only argument.
-func withChallenge(app **App, fn func(a *App, ch *challenge.Challenge) error) func(*cobra.Command, []string) error {
-	return func(_ *cobra.Command, args []string) error {
-		a := *app
-		ch, err := a.Challenge(args[0])
-		if err != nil {
-			return err
-		}
-		return fn(a, ch)
-	}
-}
-
 // listCmd is `kc list`: the catalog, filtered by the config and the flags.
 func listCmd(app **App) *cobra.Command {
 	var category, status, typ string
@@ -179,9 +166,9 @@ func listCmd(app **App) *cobra.Command {
 // already revealed.
 func showCmd(app **App) *cobra.Command {
 	return &cobra.Command{
-		Use:   "show <id>",
-		Short: "Show a challenge description",
-		Args:  cobra.ExactArgs(1),
+		Use:   "show [id]",
+		Short: "Show a challenge description (default: the one in progress)",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
 			p, err := a.Store.Get(ch.ID)
 			if err != nil {
@@ -205,7 +192,7 @@ func startCmd(app **App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start <id>",
 		Short: "Set up a challenge in the cluster and create its workspace",
-		Args:  cobra.ExactArgs(1),
+		Args:  exactArgs(1),
 		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
 			r, err := a.Runner()
 			if err != nil {
@@ -223,11 +210,11 @@ func startCmd(app **App) *cobra.Command {
 func verifyCmd(app **App) *cobra.Command {
 	var wait time.Duration
 	cmd := &cobra.Command{
-		Use:     "verify <id>",
+		Use:     "verify [id]",
 		Aliases: []string{"v", "check"},
-		Short:   "Verify a challenge against the cluster",
-		Args:    cobra.ExactArgs(1),
-		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+		Short:   "Verify the challenge in progress against the cluster",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: withInProgress(app, "verify", func(a *App, ch *challenge.Challenge) error {
 			r, err := a.Runner()
 			if err != nil {
 				return err
@@ -268,10 +255,10 @@ func verifyCmd(app **App) *cobra.Command {
 func hintCmd(app **App) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "hint <id>",
-		Short: "Reveal the next hint (costs points)",
-		Args:  cobra.ExactArgs(1),
-		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+		Use:   "hint [id]",
+		Short: "Reveal the next hint of the challenge in progress (costs points)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: withInProgress(app, "hint", func(a *App, ch *challenge.Challenge) error {
 			p, err := a.Store.Get(ch.ID)
 			if err != nil {
 				return err
@@ -308,9 +295,9 @@ func hintCmd(app **App) *cobra.Command {
 func solutionCmd(app **App) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "solution <id>",
-		Short: "Show the reference solution (reduces points)",
-		Args:  cobra.ExactArgs(1),
+		Use:   "solution [id]",
+		Short: "Show the reference solution (reduces points; default: the challenge in progress)",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
 			p, err := a.Store.Get(ch.ID)
 			if err != nil {
@@ -332,22 +319,27 @@ func solutionCmd(app **App) *cobra.Command {
 	return cmd
 }
 
-// resetCmd is `kc reset`: on the challenge in progress it starts it over, on
-// any other it deletes what the challenge left.
+// resetCmd is `kc reset`: it starts the challenge in progress over. With
+// nothing in progress, it deletes what a challenge left.
 func resetCmd(app **App) *cobra.Command {
 	var wipe bool
 	cmd := &cobra.Command{
-		Use:   "reset <id>",
-		Short: "Start the challenge in progress over, or delete what another one left",
-		Long: "On the challenge in progress, reset deletes everything it created and sets it up again: same challenge,\n" +
-			"fresh start. On any other challenge it only deletes what it created (namespace, cluster objects, releases).",
-		Args: cobra.ExactArgs(1),
+		Use:   "reset [id]",
+		Short: "Start the challenge in progress over",
+		Long: "reset deletes everything the challenge in progress created and sets it up again: same challenge,\n" +
+			"fresh start (your files stay). With no challenge in progress, it only deletes what the given one\n" +
+			"left (namespace, cluster objects, releases); kc gc finds every challenge that left something.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
-			r, err := a.Runner()
+			ids, err := a.inProgress()
 			if err != nil {
 				return err
 			}
-			active, err := a.Store.Active()
+			current := slices.Contains(ids, ch.ID)
+			if len(ids) > 0 && !current {
+				return a.notInProgress("reset", ch)
+			}
+			r, err := a.Runner()
 			if err != nil {
 				return err
 			}
@@ -356,12 +348,18 @@ func resetCmd(app **App) *cobra.Command {
 			if err := r.Reset(ctx, ch, wipe, stepLog); err != nil {
 				return err
 			}
-			if active != ch.ID {
+			if !current {
 				lipgloss.Println(theme.Ok.Render(theme.IconPass + " reset"))
 				return nil
 			}
 			if err := r.Start(ctx, ch, stepLog); err != nil {
 				return err
+			}
+			if len(ids) > 1 {
+				// An exam challenge: Start made it the active one, but an exam has none.
+				if err := a.Store.ClearActive(ch.ID); err != nil {
+					return err
+				}
 			}
 			lipgloss.Println(theme.Ok.Render(theme.IconPass+" started over") + "  workspace: " + theme.Soft.Render(r.Workspace(ch)))
 			return nil
@@ -374,14 +372,22 @@ func resetCmd(app **App) *cobra.Command {
 // cleanedCmd is `kc cleaned`: it checks the cleanup and awards its bonus.
 func cleanedCmd(app **App) *cobra.Command {
 	return &cobra.Command{
-		Use:     "cleaned <id>",
+		Use:     "cleaned [id]",
 		Aliases: []string{"clean-check"},
-		Short:   "Verify you cleaned up after a completed challenge (bonus points)",
-		Args:    cobra.ExactArgs(1),
-		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+		Short:   "Verify you cleaned up after a completed challenge (bonus points; default: the last one completed)",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			a := *app
+			ch, err := a.cleanTarget(args)
+			if err != nil {
+				return err
+			}
 			p, err := a.Store.Get(ch.ID)
 			if err != nil {
 				return err
+			}
+			if !p.Done() {
+				return fmt.Errorf("%s isn't completed: the cleanup bonus comes after completing it (kc reset deletes what it left)", ch.ID)
 			}
 			if p.CleanedByKC && p.CleanedAt == nil {
 				return fmt.Errorf("kc already deleted what %s left (reset or gc), so there's no cleanup bonus", ch.ID)
@@ -406,16 +412,36 @@ func cleanedCmd(app **App) *cobra.Command {
 				return errors.New("there are leftovers")
 			}
 			return nil
-		}),
+		},
 	}
 }
 
-// pathCmd is `kc path`: the workspace directory, for cd $(kc path <id>).
+// cleanTarget returns the challenge named by args or, without one, the last
+// completed challenge whose cleanup bonus is still to earn.
+func (a *App) cleanTarget(args []string) (*challenge.Challenge, error) {
+	if len(args) > 0 {
+		return a.Challenge(args[0])
+	}
+	st, err := a.Store.Stats()
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range st.Recent {
+		if p.CleanedAt == nil && !p.CleanedByKC {
+			if ch, ok := a.Catalog.Get(p.ChallengeID); ok {
+				return ch, nil
+			}
+		}
+	}
+	return nil, errors.New("no completed challenge is waiting for its cleanup bonus: pass an id")
+}
+
+// pathCmd is `kc path`: the workspace directory, for cd $(kc path).
 func pathCmd(app **App) *cobra.Command {
 	return &cobra.Command{
-		Use:   "path <id>",
-		Short: "Print the workspace directory of a challenge (cd $(kc path <id>))",
-		Args:  cobra.ExactArgs(1),
+		Use:   "path [id]",
+		Short: "Print the workspace directory of a challenge (default: the one in progress; cd $(kc path))",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
 			fmt.Println(filepath.Join(a.WSRoot, ch.ID))
 			return nil
@@ -428,7 +454,7 @@ func forgetCmd(app **App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "forget <id>",
 		Short: "Erase recorded progress for a challenge",
-		Args:  cobra.ExactArgs(1),
+		Args:  exactArgs(1),
 		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
 			return a.Store.ResetProgress(ch.ID)
 		}),

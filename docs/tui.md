@@ -116,7 +116,11 @@ Pressing `s` on the active challenge only says it's already in progress: running
 would silently undo their fixes. `s` on another challenge asks for a second `s`, then gives up on the active one
 (resets it) and starts the new one; `kc start --give-up` does the same. `r` on the active challenge starts it over
 (`startOver`: reset, then setup again, it stays active); on any other one it only deletes what it left (`reset`).
-`kc reset` follows the same rule.
+
+The CLI is stricter, since it has no list to point at: `kc verify`, `kc hint` and `kc reset` default to the
+challenge in progress (or take one of the running exam's) and refuse any other one, naming the one in progress
+(`cli/target.go`). `kc reset <id>` still deletes what a challenge left when nothing is in progress, and
+`kc cleaned` defaults to the last completed challenge whose bonus is still to earn.
 
 The returned closure captures `m` but only reads `m.r` (the runner), which is safe to use from another goroutine.
 **Don't touch other model fields inside commands**; return them in the message instead.

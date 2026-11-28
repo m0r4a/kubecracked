@@ -36,10 +36,10 @@ kc                 # open the TUI
 kc doctor          # what your cluster supports (cilium, helm, metrics, ingress, default storage)
 kc list --min 3 --max 6
 kc start pods-001  # creates kc-pods-001 and ~/kubecracked/workspace/pods-001
-kc verify pods-001
-kc hint pods-001 --yes  # each new hint costs points, without --yes it only says how many
-kc reset pods-001  # the challenge in progress: start it over; another one: delete what it left
-kc cleaned pods-001  # did you clean up yourself? (bonus)
+kc verify         # verify, hint, reset, show and path work on the challenge in progress
+kc hint --yes      # each new hint costs points, without --yes it only says how many
+kc reset           # start the challenge in progress over
+kc cleaned         # did you clean up after the last challenge you completed? (bonus)
 kc stats           # --json for scripts
 kc next            # what to do now (--start to start it)
 kc daily           # one challenge a day, the same all day

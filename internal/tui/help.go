@@ -39,5 +39,5 @@ Points = difficulty × 10, minus 15% per hint (min 40%), or 20% if you looked at
 
 ## CLI
 
-` + "`kc list`, `kc start <id>`, `kc verify <id>`, `kc hint <id>`, `kc reset <id>`, `kc cleaned <id>`, `kc stats`, `kc doctor`" + `
+` + "`kc list`, `kc start <id>`, then `kc verify`, `kc hint`, `kc reset` (they work on the challenge in progress), `kc cleaned`, `kc stats`, `kc doctor`" + `
 `
