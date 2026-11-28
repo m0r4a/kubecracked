@@ -13,9 +13,66 @@ import (
 	"github.com/m0r4a/kubecracked/internal/theme"
 )
 
-// RenderStats draws the progress dashboard.
+// statsTwoColumns is the width from which the dashboard puts its sections
+// side by side instead of in one column.
+const statsTwoColumns = 130
+
+// RenderStats draws the progress dashboard: summary cards, progress by
+// category, difficulty and type, an activity heatmap and the completion
+// history. On a wide screen the middle sections go in two columns.
 func RenderStats(cat *challenge.Catalog, prog map[string]store.Progress, st store.Stats, width int) string {
 	width = max(width, 60)
+	agg := aggregate(cat, prog)
+	leftW, rightW := width, width
+	if width >= statsTwoColumns {
+		leftW = width / 2
+		rightW = width - leftW - 2
+	}
+	left := statsCategories(cat, agg, leftW) + "\n" + statsDifficulty(agg)
+	right := statsTypes(agg) + "\n" + statsActivity(st, rightW)
+	middle := left + "\n" + right
+	if width >= statsTwoColumns {
+		middle = lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(leftW).Render(left), "  ", right)
+	}
+	return statsCards(cat, st) + "\n\n" + middle + "\n" + statsCompleted(cat, st, width)
+}
+
+// counts is done out of total.
+type counts struct{ done, total int }
+
+// statsAgg is the progress grouped by category (in catalog order), type and
+// difficulty.
+type statsAgg struct {
+	catOrder []string
+	byCat    map[string]*counts
+	byType   map[string]*counts
+	byDiff   [11]counts
+}
+
+func aggregate(cat *challenge.Catalog, prog map[string]store.Progress) statsAgg {
+	a := statsAgg{byCat: map[string]*counts{}, byType: map[string]*counts{}}
+	for _, ch := range cat.Challenges {
+		if a.byCat[ch.Category] == nil {
+			a.byCat[ch.Category] = &counts{}
+			a.catOrder = append(a.catOrder, ch.Category)
+		}
+		if a.byType[ch.Type] == nil {
+			a.byType[ch.Type] = &counts{}
+		}
+		done := prog[ch.ID].Done()
+		for _, c := range []*counts{a.byCat[ch.Category], a.byType[ch.Type], &a.byDiff[ch.Difficulty]} {
+			c.total++
+			if done {
+				c.done++
+			}
+		}
+	}
+	return a
+}
+
+func section(title string) string { return theme.Accent.Render(title) + "\n" }
+
+func statsCards(cat *challenge.Catalog, st store.Stats) string {
 	total := len(cat.Challenges)
 	maxPts := 0
 	for _, ch := range cat.Challenges {
@@ -25,83 +82,65 @@ func RenderStats(cat *challenge.Catalog, prog map[string]store.Progress, st stor
 	if total > 0 {
 		pct = st.Completed * 100 / total
 	}
-
 	card := func(label, value string) string {
 		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Faint).Padding(0, 2).Render(
 			theme.Dim.Render(label) + "\n" + theme.Title.Render(value))
 	}
-	cards := lipgloss.JoinHorizontal(lipgloss.Top,
+	return lipgloss.JoinHorizontal(lipgloss.Top,
 		card("completed", fmt.Sprintf("%d/%d  %d%%", st.Completed, total, pct)), " ",
 		card("points", fmt.Sprintf("%d / %d", st.Points, maxPts)), " ",
 		card("streak", plural(st.Streak, "day")), " ",
 		card("best streak", plural(st.BestStreak, "day")), " ",
 		card("attempts", fmt.Sprint(st.Attempts)),
 	)
+}
 
+func statsCategories(cat *challenge.Catalog, a statsAgg, width int) string {
 	var b strings.Builder
-	b.WriteString(cards + "\n\n")
-
-	section := func(s string) { b.WriteString(theme.Accent.Render(s) + "\n") }
-
-	// Per category.
-	section("By category")
-	type agg struct{ done, total int }
-	byCat := map[string]*agg{}
-	var catOrder []string
-	byType := map[string]*agg{}
-	var byDiff [11]agg
-	for _, ch := range cat.Challenges {
-		if byCat[ch.Category] == nil {
-			byCat[ch.Category] = &agg{}
-			catOrder = append(catOrder, ch.Category)
-		}
-		if byType[ch.Type] == nil {
-			byType[ch.Type] = &agg{}
-		}
-		done := prog[ch.ID].Done()
-		for _, a := range []*agg{byCat[ch.Category], byType[ch.Type], &byDiff[ch.Difficulty]} {
-			a.total++
-			if done {
-				a.done++
-			}
-		}
+	b.WriteString(section("By category"))
+	barW := max(10, min(40, width-40))
+	for _, c := range a.catOrder {
+		n := a.byCat[c]
+		fmt.Fprintf(&b, "  %-22s %s %s\n", cat.CategoryTitle(c), theme.Bar(n.done, n.total, barW), theme.Dim.Render(fmt.Sprintf("%d/%d", n.done, n.total)))
 	}
-	barW := min(40, width-40)
-	for _, c := range catOrder {
-		a := byCat[c]
-		fmt.Fprintf(&b, "  %-22s %s %s\n", cat.CategoryTitle(c), theme.Bar(a.done, a.total, barW), theme.Dim.Render(fmt.Sprintf("%d/%d", a.done, a.total)))
-	}
+	return b.String()
+}
 
-	// Per difficulty: a vertical-ish compact row.
-	b.WriteString("\n")
-	section("By difficulty")
+// statsDifficulty is a compact row per level.
+func statsDifficulty(a statsAgg) string {
 	var top, bottom strings.Builder
 	for d := 1; d <= 10; d++ {
-		a := byDiff[d]
-		fmt.Fprintf(&top, "%7s", fmt.Sprintf("%d/%d", a.done, a.total))
+		n := a.byDiff[d]
+		fmt.Fprintf(&top, "%7s", fmt.Sprintf("%d/%d", n.done, n.total))
 		fmt.Fprintf(&bottom, "%7s", fmt.Sprintf("lv%d", d))
 	}
-	b.WriteString(theme.Soft.Render(top.String()) + "\n" + theme.Dim.Render(bottom.String()) + "\n\n")
+	return section("By difficulty") + theme.Soft.Render(top.String()) + "\n" + theme.Dim.Render(bottom.String()) + "\n"
+}
 
-	section("By type")
+func statsTypes(a statsAgg) string {
+	var b strings.Builder
+	b.WriteString(section("By type"))
 	for _, t := range challenge.KnownTypes {
-		a := byType[t]
-		if a == nil {
+		n := a.byType[t]
+		if n == nil {
 			continue
 		}
-		fmt.Fprintf(&b, "  %-14s %s %s\n", t, theme.Bar(a.done, a.total, min(20, barW)), theme.Dim.Render(fmt.Sprintf("%d/%d", a.done, a.total)))
+		fmt.Fprintf(&b, "  %-14s %s %s\n", t, theme.Bar(n.done, n.total, 20), theme.Dim.Render(fmt.Sprintf("%d/%d", n.done, n.total)))
 	}
+	return b.String()
+}
 
-	// Activity heatmap: columns are weeks, rows weekdays.
-	b.WriteString("\n")
-	section("Activity")
-	weeks := min(26, (width-8)/2)
+// statsActivity is a heatmap: columns are weeks, rows weekdays.
+func statsActivity(st store.Stats, width int) string {
+	var b strings.Builder
+	b.WriteString(section("Activity"))
+	weeks := max(4, min(52, (width-8)/2)) // up to a year, as wide as it fits
 	today := time.Now()
 	start := today.AddDate(0, 0, -int(today.Weekday())-7*(weeks-1))
 	days := []string{"Sun", "", "Tue", "", "Thu", "", "Sat"}
-	for wd := 0; wd < 7; wd++ {
+	for wd := range 7 {
 		fmt.Fprintf(&b, "  %s ", theme.Dim.Render(fmt.Sprintf("%-3s", days[wd])))
-		for w := 0; w < weeks; w++ {
+		for w := range weeks {
 			d := start.AddDate(0, 0, w*7+wd)
 			if d.After(today) {
 				b.WriteString("  ")
@@ -111,10 +150,14 @@ func RenderStats(cat *challenge.Catalog, prog map[string]store.Progress, st stor
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("      " + theme.Dim.Render("less ") + theme.Heat(0) + " " + theme.Heat(1) + " " + theme.Heat(2) + " " + theme.Heat(3) + " " + theme.Heat(4) + theme.Dim.Render(" more") + "\n\n")
+	b.WriteString("      " + theme.Dim.Render("less ") + theme.Heat(0) + " " + theme.Heat(1) + " " + theme.Heat(2) + " " + theme.Heat(3) + " " + theme.Heat(4) + theme.Dim.Render(" more") + "\n")
+	return b.String()
+}
 
-	// Completion history.
-	section("Completed")
+// statsCompleted is the completion history, newest first.
+func statsCompleted(cat *challenge.Catalog, st store.Stats, width int) string {
+	var b strings.Builder
+	b.WriteString(section("Completed"))
 	if len(st.Recent) == 0 {
 		b.WriteString(theme.Dim.Render("  nothing yet, pick a challenge and press s to start") + "\n")
 	}
