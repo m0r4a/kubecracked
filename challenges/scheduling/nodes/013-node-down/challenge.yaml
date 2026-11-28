@@ -1,0 +1,178 @@
+id: node-013
+title: The node is gone, and so is checkout
+category: scheduling
+resource: nodes
+resources: [pods, deployments]
+type: incident
+difficulty: 6
+tags: [cka]
+requires: [node-access, multi-worker]
+prereqs: [node-002]
+description: |
+  A worker just stopped answering: `kubectl get nodes` shows it `NotReady`. Both Pods of Deployment `checkout`
+  in `kc-node-013` ran there (it *prefers* that node, which has the fast disks), and checkout is down: Pod
+  `client` gets nothing from `http://checkout`.
+
+  The datacenter team owns the dead machine and is already replacing its hardware: **don't touch the node**
+  (no kubelet restarts, no deleting the Node object). Kubernetes would move the Pods by itself in a few minutes,
+  but customers can't wait.
+
+  Restore service **now**: `checkout` has **2 available replicas** on healthy nodes and `client` gets an answer
+  from `http://checkout`. Don't remove `checkout`'s preference for the fast node: it should go back there once
+  the node returns.
+hints:
+  - "`kubectl get pods -o wide -n kc-node-013`: where do the `checkout` Pods run, and what does the Node say? Why does the Service have no endpoints although the Pods look Running?"
+  - "Pods on an unreachable node are only evicted after their toleration for `node.kubernetes.io/unreachable` expires (300 seconds by default). Until then nothing replaces them."
+  - "Delete the stuck Pods: the ReplicaSet creates new ones right away, and a preference isn't a requirement, so they land on a healthy node. The kubelet that should confirm the deletion is gone, so the old ones stay `Terminating` (`--force --grace-period=0` removes them from the API)."
+docs:
+  - title: Taints and Tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    summary: The taints the node controller adds to unreachable nodes, and the default 300s tolerations
+    explain: pods.spec.tolerations.tolerationSeconds
+  - title: "Nodes: node status"
+    url: https://kubernetes.io/docs/concepts/architecture/nodes/#node-status
+    summary: How a node becomes NotReady or Unknown, and what happens to its Pods
+  - title: Assigning Pods to Nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: Required versus preferred node affinity
+setup:
+  script: |
+    set -- $(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    a=$1 b=$2
+    kubectl create configmap target -n "$KC_NS" --from-literal=node="$a"
+    # A preference alone doesn't guarantee both Pods land on $a: keep the other worker cordoned meanwhile.
+    kubectl cordon "$b" > /dev/null
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "checkout \$hostname\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: checkout
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: checkout}
+      template:
+        metadata:
+          labels: {app: checkout}
+        spec:
+          terminationGracePeriodSeconds: 1
+          affinity:
+            nodeAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  preference:
+                    matchExpressions:
+                      - {key: kubernetes.io/hostname, operator: In, values: [$a]}
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              readinessProbe:
+                httpGet: {path: /, port: 80}
+                periodSeconds: 2
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: checkout
+    spec:
+      selector: {app: checkout}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeName: $b
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+    YAML
+    kubectl rollout status deployment/checkout -n "$KC_NS" --timeout=120s
+    kubectl uncordon "$b" > /dev/null
+    kubectl wait pod/client -n "$KC_NS" --for=condition=Ready --timeout=120s
+    where=$(kubectl get pods -n "$KC_NS" -l app=checkout -o jsonpath='{.items[*].spec.nodeName}')
+    for n in $where; do [ "$n" = "$a" ] || { echo "a checkout Pod landed on $n instead of $a"; exit 1; }; done
+
+    kc_node "$a" 'systemctl stop kubelet'
+    for _ in $(seq 1 90); do
+      ready=$(kubectl get node "$a" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = "True" ] || break
+      sleep 2
+    done
+    [ "$ready" != "True" ] || { echo "$a is still Ready after 3 minutes"; exit 1; }
+    # Wait until the Service has lost its endpoints, which is what customers see.
+    for _ in $(seq 1 30); do
+      kubectl exec client -n "$KC_NS" -- wget -qO- -T 2 http://checkout > /dev/null 2>&1 || break
+      sleep 2
+    done
+    if kubectl exec client -n "$KC_NS" -- wget -qO- -T 2 http://checkout > /dev/null 2>&1; then
+      echo "checkout still answers with $a down"; exit 1
+    fi
+solution:
+  notes: |
+    When a node stops reporting, the node controller marks it `NotReady`, sets its Pods' `Ready` condition to
+    False (so the Service drops them from its endpoints) and taints the node `node.kubernetes.io/unreachable`.
+    Every Pod tolerates that taint for **300 seconds** by default, so for five minutes nothing replaces them:
+    the Deployment still counts 2 Pods, they just don't serve.
+
+    Delete them. The ReplicaSet doesn't count Pods that are being deleted, so it creates two new ones at once, and
+    since the node affinity is only *preferred*, the scheduler puts them on a healthy node. The old Pods stay
+    `Terminating` because the kubelet that should confirm their end is gone; `--force --grace-period=0` removes
+    them from the API (safe here: the machine is being replaced, the old containers can't come back and serve).
+
+    Restarting the kubelet or deleting the Node would also bring service back, but that machine isn't yours. For
+    workloads that must fail over faster, lower `tolerationSeconds` for `unreachable`/`not-ready` in the Pod spec.
+  script: |
+    node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+    for p in $(kubectl get pods -n "$KC_NS" -l app=checkout --field-selector spec.nodeName="$node" -o name); do
+      kubectl delete "$p" -n "$KC_NS" --force --grace-period=0
+    done
+    kubectl rollout status deployment/checkout -n "$KC_NS" --timeout=120s
+checks:
+  - name: checkout has 2 available replicas on healthy nodes
+    type: script
+    timeout: 60s
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      n=0
+      for p in $(kubectl get pods -n "$KC_NS" -l app=checkout -o jsonpath='{range .items[?(@.metadata.deletionTimestamp)]}{end}{range .items[*]}{.metadata.name}:{.spec.nodeName}:{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}'); do
+        case "$p" in *:"$node":*) continue ;; *:True) n=$((n + 1)) ;; esac
+      done
+      [ "$n" -ge 2 ] || { echo "$n ready checkout Pods on healthy nodes"; exit 1; }
+  - name: client gets an answer from http://checkout
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in 1 2 3 4 5; do wget -qO- -T 2 http://checkout | cut -d" " -f1 || echo failed; done' 2>/dev/null | sort -u | tr '\n' ' ')
+      [ "$got" = "checkout " ] || { echo "client got: ${got:-nothing}"; exit 1; }
+  - name: the node and checkout's preference are untouched
+    type: script
+    run: |
+      node=$(kubectl get configmap target -n "$KC_NS" -o jsonpath='{.data.node}')
+      kubectl get node "$node" > /dev/null 2>&1 || { echo "Node $node was deleted"; exit 1; }
+      ready=$(kubectl get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" != True ] || { echo "$node is Ready again: the node wasn't yours to repair"; exit 1; }
+      pref=$(kubectl get deployment checkout -n "$KC_NS" -o jsonpath='{.spec.template.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].preference.matchExpressions[0].values[0]}')
+      [ "$pref" = "$node" ] || { echo "checkout no longer prefers $node"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'systemctl start kubelet'
+    done
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl uncordon "$n" > /dev/null
+      kubectl wait node "$n" --for=condition=Ready --timeout=180s
+    done
