@@ -94,7 +94,7 @@ That's fine for the embedded catalog. `files:` paths that escape the workspace a
 Done: `kc next`, `kc gc`, `kc daily`, `kc exam start|end` and `kc stats --json`. Still open, roughly by effort
 (the owner puts catalog quality first, so ask before starting any of them):
 
-1. Daily challenge and exam countdown in the TUI (today they only exist in the CLI).
+1. Daily challenge in the TUI (the exam runs inside the TUI since 2026-11-27, with its countdown).
 2. Persist the last verification report per challenge (JSON column in `attempts`) so the TUI shows it after a restart.
 3. Learning paths (ordered lists in `categories.yaml`, a "Paths" tab).
 4. Personal notes per challenge (SQLite) shown in the detail pane.
