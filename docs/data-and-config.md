@@ -41,7 +41,8 @@ CREATE TABLE progress (
   points          INTEGER NOT NULL DEFAULT 0,   -- frozen at completion
   cleanup_points  INTEGER NOT NULL DEFAULT 0,
   task            INTEGER NOT NULL DEFAULT 0,    -- migration 2: current task (0-based) of a challenge with tasks
-  cleaned_by_kc   INTEGER NOT NULL DEFAULT 0     -- migration 3: kc reset it after completion, before the bonus
+  cleaned_by_kc   INTEGER NOT NULL DEFAULT 0,    -- migration 3: kc reset it after completion, before the bonus
+  seconds_spent   INTEGER NOT NULL DEFAULT 0     -- migration 4: time its shell was on screen in the TUI
 );
 
 CREATE TABLE state (                   -- small key/value store
@@ -51,11 +52,12 @@ CREATE TABLE state (                   -- small key/value store
 -- key 'active': the challenge in progress. Set by start; cleared by reset, by a passing
 -- verify and by `kc forget`. Only one at a time: starting another one asks to give up
 -- on it (TUI: press s twice; CLI: `kc start <id> --give-up`), which resets it.
--- key 'daily:YYYY-MM-DD': the challenge `kc daily` picked that day, so it stays the same all day.
+-- key 'daily:YYYY-MM-DD': the challenge `kc daily` (or the TUI, runner.Daily) picked that day, so it
+-- stays the same all day.
 -- key 'setting:<name>': values kept between runs (store.Setting), e.g. 'setting:tui.filters', the options
 -- checked in the TUI filters window ("status:todo tag:cka config:off").
 -- `kc forget --all` (store.ResetAllProgress) empties progress, attempts and exams and every state key
--- except 'setting:*': preferences aren't progress.
+-- except 'setting:*': preferences aren't progress. Notes stay too (they're the user's writing).
 
 CREATE TABLE exams (                   -- migration 1: kc exam
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -67,6 +69,12 @@ CREATE TABLE exams (                   -- migration 1: kc exam
   score       INTEGER NOT NULL DEFAULT 0,
   max_score   INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE notes (                   -- migration 5: the TUI notes window (m)
+  challenge_id TEXT PRIMARY KEY,
+  body         TEXT NOT NULL,          -- Markdown; saving blank notes deletes the row
+  updated_at   TIMESTAMP NOT NULL
+);
 ```
 
 - Timestamps are stored in UTC and converted to local time when read (`tp()`), so dates in the dashboard are local.
@@ -75,6 +83,9 @@ CREATE TABLE exams (                   -- migration 1: kc exam
   and the other started, unfinished ones as *attempted* (TUI list and filter, `kc list`).
 - Rows in `progress` are created lazily (`ensure`) by the first start, hint, solution view or passing attempt.
 - Every verification adds an `attempts` row, passing or not. `Progress.Attempts` counts them.
+- `seconds_spent` grows while the challenge's shell is on screen in the TUI with no window over it
+  (`tui/timer.go`). The TUI keeps up to 30s in memory and saves on exit; gaps over 30s between updates (the
+  machine asleep) don't count. `kc stats --json` exports it as `secondsSpent`, with the notes as `notes`.
 - The schema is applied with `CREATE ... IF NOT EXISTS` on open, then the pending `migrations` (counted in
   `PRAGMA user_version`); see [maintenance.md](maintenance.md#changing-the-database-schema) before changing tables.
 

@@ -69,6 +69,12 @@ type model struct {
     term      *term   // embedded shell (t), kept alive while hidden; see "The embedded terminal"
     termShown bool    // the shell is on screen (false after alt+q)
     termDescH int     // description height set with alt+up/down; 0 = fit the content
+
+    notes     *notesPanel        // notes window (m), nil when closed
+    notesText map[string]string  // store.Notes(), reloaded with the progress
+    timer     timer              // time spent in the shell, see "Time per challenge"
+    daily     *challenge.Challenge // runner.Daily, picked once the cluster is probed (and again on a new day)
+    now       func() time.Time   // clock of the daily countdown (tests fix it)
 }
 ```
 
@@ -81,17 +87,21 @@ value-receiver style with this much state.
 |---|---|---|
 | `tea.WindowSizeMsg` | terminal | store size, clear the markdown cache, `layout()` |
 | `spinner.TickMsg` | spinner | advance the animation while busy; stop ticking when idle |
-| `envMsg` | `probe()` at startup | store the cluster env, rebuild the list (availability may hide or flag rows) |
+| `envMsg` | `probe()` at startup | store the cluster env, pick today's challenge, rebuild the list (availability may hide or flag rows) |
+| `tickMsg` | `tick()`: every second during an exam or while time counts, else every 10s | notice an exam started or ended elsewhere, pick a new daily after midnight; the redraw updates the clocks |
 | `opMsg{op, id, err, logs}` | `start()` / `reset()` | `opDone`: clear busy, store logs, status line, `reload()` |
 | `verifyMsg{id, res, err}` | `verify()` | `verified`: store the report, celebrate completion or a task unlock |
 | `cleanMsg` | `cleanCheck()` | `cleanChecked`: store the cleanup report, announce the bonus |
 | `termOutputMsg{t}` | `term.wait()`: the shell printed something | re-issue `wait()` (the next `View` draws the new screen) |
 | `termExitMsg{t, err}` | `term.wait()`: the shell exited | drop the terminal if `t` is still the current one (a replaced shell's late exit is ignored) |
-| `tea.PasteMsg` | terminal paste | forwarded to the shell when it has focus |
+| `tea.PasteMsg` | terminal paste | forwarded to the notes editor or the shell, whichever has focus |
 | `tea.KeyPressMsg` | keyboard | `routeKey`: an open window, `updateFilter` while searching, `termKey` while the shell is shown, else `handleKey` |
 | `tea.MouseWheelMsg` | mouse | scroll the list (left pane) or the viewport; in terminal mode the description or the shell (`term.wheel`) |
 
-Messages not handled explicitly fall through to the active viewport, which gives scrolling for free.
+Messages not handled explicitly go to the notes editor while it's open (its cursor blinks), else fall through to the
+active viewport, which gives scrolling for free.
+
+`Update` itself only wraps `update`: it calls `countTime` before and after each message (see "Time per challenge").
 
 ## Async operations
 
@@ -169,7 +179,8 @@ shell ──► PTY ──read loop──► emu.Write (updates the virtual scre
 
 In terminal mode every key goes to the shell except the `termKey*` constants: `alt+q` back to the list (the
 shell keeps running; `t` shows it again, `t` on another challenge kills it and starts a new one), `alt+v` verify,
-`alt+h` hint, `alt+l` cleanup check (not `alt+c`: fzf's zsh widget uses it), `alt+↑/↓` resize the description (by default it fits its content, up to 2/5 of the screen:
+`alt+h` hint, `alt+l` cleanup check (not `alt+c`: fzf's zsh widget uses it), `alt+d` docs, `alt+m` notes, `alt+n`
+nodes, `alt+↑/↓` resize the description (by default it fits its content, up to 2/5 of the screen:
 `descHeight`/`fitTerm`, re-run on every `refreshDetail`; a manual size sticks until kc exits; after a verify or cleanup check, `showReport` scrolls it to
 the report); the mouse wheel scrolls it. The header and tabs are hidden (their
 keys would never arrive), the description is pinned to the terminal's challenge and rendered compactly
@@ -285,6 +296,29 @@ come from `docker ps` with the `io.x-k8s.kind.cluster` label instead. `enter` ty
 (`docker exec -it <node> bash` on kind, `kubectl debug node/<node> ... chroot /host bash` elsewhere) into the
 embedded shell with `emu.SendText`, opening the shell first if needed. Typing it, instead of running something
 hidden, shows the user the real command. Both windows are drawn by `withOverlay`.
+
+## The notes window (`m`)
+
+`notes.go`. `m` in the list, or `alt+m` in the shell, sets `m.notes` to a `notesPanel` with a bubbles `textarea`
+and a viewport. Without notes it opens straight into the editor. `esc` saves (`store.SetNote`; blank notes delete
+the row) and shows the notes rendered with glamour; `alt+m` saves and closes. While editing, every key goes to the
+text area, so `q` and `m` are just letters there. `notesSection` shows them under the description, also in the
+shell's description pane.
+
+## Time per challenge
+
+`timer.go`. `timedID` is the challenge whose shell is on screen with no window over it (`termOpen()` and no docs,
+nodes, filters or notes window), or "". `countTime(now)` runs before and after every message: it adds the time
+since the last call to the challenge being timed, unless the gap is over 30s (`timerMaxGap`: the TUI ticks every
+second while counting, so a longer gap means the machine slept or kc was stopped), then saves whole seconds with
+`store.AddTime` when the timed challenge changes or 30s piled up (`timerFlush`). `Run` calls `stopTimer` after the
+program exits. The shell's title line is drawn in `viewTermBody`, not cached in `refreshDetail`, so the time ticks.
+
+## The daily challenge (`D`)
+
+`runner.Daily` (shared with `kc daily`) returns the stored pick of the day or makes one. The TUI calls it from
+`pickDaily` once the cluster was probed and on the first tick of a new day. The tab row shows it with the time left
+until midnight (`dailyStatus`, hidden during an exam), the detail pane tags it, and `D` selects it.
 
 ## Confirmations
 

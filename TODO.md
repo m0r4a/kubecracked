@@ -91,17 +91,13 @@ That's fine for the embedded catalog. `files:` paths that escape the workspace a
 
 ## Features (from the roadmap)
 
-Done: `kc next`, `kc gc`, `kc daily`, `kc exam start|end` and `kc stats --json`. Still open, roughly by effort
-(the owner puts catalog quality first, so ask before starting any of them):
+Done: `kc next`, `kc gc`, `kc daily`, `kc exam start|end`, `kc stats --json`, and since 2026-11-27 the daily in the
+TUI (tab row countdown, `D`), notes per challenge (`m` / `alt+m`) and time per challenge (counted while the shell is
+on screen). Still open, roughly by effort (the owner puts catalog quality first, so ask before starting any of
+them):
 
-1. Daily challenge in the TUI (the exam runs inside the TUI since 2026-11-27, with its countdown).
-2. Persist the last verification report per challenge (JSON column in `attempts`) so the TUI shows it after a restart.
-3. Learning paths (ordered lists in `categories.yaml`, a "Paths" tab).
-4. **Notes per challenge (asked by the owner, 2026-11-27, next up)**: a scratchpad window like the docs and nodes
-   ones (a key in the list and an `alt+` key in the shell), editing Markdown and rendering it with glamour. Kept per
-   challenge (a `notes` table in SQLite, or `notes.md` in the workspace so any editor works too), shown in the detail
-   pane and exported by `kc stats --json` so a planning assistant can read how each challenge went.
-5. **Time per challenge (asked by the owner, 2026-11-27, next up)**: a timer in the TUI that only counts while the
-   embedded shell of that challenge is on screen (`termShown`, paused when hidden, when another window is open
-   and while kc isn't running). Stored per challenge (seconds, a column in `progress` via a new migration), shown in
-   the detail pane, the progress dashboard, `kc status` and `kc stats --json` (`secondsSpent`).
+1. Persist the last verification report per challenge (JSON column in `attempts`) so the TUI shows it after a restart.
+2. Learning paths (ordered lists in `categories.yaml`, a "Paths" tab).
+3. Notes: `kc notes <id>` to edit them in `$EDITOR` from a terminal (the TUI window is the only editor now).
+4. Time: pause when the terminal loses focus (Bubble Tea's focus reports, `tea.View.ReportFocus`). Left out on
+   purpose for now: reading the docs in the browser is part of solving, and tmux needs `focus-events on`.
