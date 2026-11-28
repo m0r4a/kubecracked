@@ -199,8 +199,9 @@ func examStatus(a *App) error {
 }
 
 // pickExam picks count random challenges matching tag and the difficulty
-// range that the cluster can run. Node challenges are left out: they break
-// nodes and must run alone. Challenges you haven't completed come first.
+// range that the cluster can run. Node challenges are left out (they break
+// nodes and must run alone), and so are challenges with tasks (one verify
+// can't grade them). Challenges you haven't completed come first.
 func pickExam(all []*challenge.Challenge, prog map[string]store.Progress, env kube.Env, tag string, minD, maxD, count int) []*challenge.Challenge {
 	var fresh, done []*challenge.Challenge
 	for _, ch := range all {
@@ -214,6 +215,11 @@ func pickExam(all []*challenge.Challenge, prog map[string]store.Progress, env ku
 			continue
 		}
 		if slices.Contains(ch.Requires, challenge.ReqNodeAccess) || slices.Contains(ch.Requires, challenge.ReqNodeChanges) {
+			continue
+		}
+		// Grading verifies once, so a challenge with tasks would pass on its
+		// first task alone (and set up the next one).
+		if len(ch.Tasks) > 0 {
 			continue
 		}
 		if prog[ch.ID].Done() {
