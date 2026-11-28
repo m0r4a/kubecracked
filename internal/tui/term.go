@@ -30,8 +30,7 @@ import (
 
 // Keys handled by kc while the terminal has focus; everything else goes to the shell.
 const (
-	termKeyHide   = "ctrl+." // needs kitty keyboard protocol (kitty, ghostty, wezterm, foot…)
-	termKeyHide2  = "alt+q"  // works everywhere
+	termKeyHide   = "alt+q"
 	termKeyGrow   = "alt+down"
 	termKeyShrink = "alt+up"
 	termKeyVerify = "alt+v"
@@ -39,8 +38,6 @@ const (
 	termKeyClean  = "alt+l" // not alt+c: fzf's zsh widget uses it
 	termKeyDocs   = "alt+d" // shadows zsh kill-word inside the embedded shell
 	termKeyNodes  = "alt+n" // shadows zsh history-search-forward inside the embedded shell
-	termKeyUp     = "shift+pgup"
-	termKeyDown   = "shift+pgdown"
 )
 
 type term struct {
@@ -415,7 +412,7 @@ func (m *model) termHelp() {
 		}
 		ctx += " - "
 	}
-	m.setMsg(msgInfo, "%s%s or %s goes back to the list (the shell keeps running) - exit closes it", ctx, termKeyHide, termKeyHide2)
+	m.setMsg(msgInfo, "%s%s goes back to the list (the shell keeps running) - exit closes it", ctx, termKeyHide)
 }
 
 func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -428,7 +425,7 @@ func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.termDescH = m.clampDescHeight(m.descHeight() + d)
 		m.layout()
 		return m, nil
-	case termKeyHide, termKeyHide2:
+	case termKeyHide:
 		m.termShown = false
 		m.setMsg(msgInfo, "terminal hidden - t brings it back")
 		m.layout()
@@ -448,12 +445,6 @@ func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if ch, ok := m.r.Catalog.Get(m.term.id); ok {
 			m.openDocs(ch)
 		}
-		return m, nil
-	case termKeyUp:
-		m.detail.HalfPageUp()
-		return m, nil
-	case termKeyDown:
-		m.detail.HalfPageDown()
 		return m, nil
 	}
 	m.term.sendKey(msg)

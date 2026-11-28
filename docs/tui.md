@@ -67,7 +67,7 @@ type model struct {
     mdCache map[string]string   // rendered markdown, keyed by id/hints/solution/width/terminal mode
 
     term      *term   // embedded shell (t), kept alive while hidden; see "The embedded terminal"
-    termShown bool    // the shell is on screen (false after ctrl+./alt+q)
+    termShown bool    // the shell is on screen (false after alt+q)
     termDescH int     // description height set with alt+up/down; 0 = fit the content
 }
 ```
@@ -161,15 +161,14 @@ shell ──► PTY ──read loop──► emu.Write (updates the virtual scre
   processes that no longer exist (`removeStaleShellDirs`).
 - **Resize**: `layout()` calls `term.resize`, which resizes both the emulator and the PTY (the shell gets SIGWINCH).
 
-In terminal mode every key goes to the shell except the `termKey*` constants: `ctrl+.`/`alt+q` back to the list (the
+In terminal mode every key goes to the shell except the `termKey*` constants: `alt+q` back to the list (the
 shell keeps running; `t` shows it again, `t` on another challenge kills it and starts a new one), `alt+v` verify,
 `alt+h` hint, `alt+l` cleanup check (not `alt+c`: fzf's zsh widget uses it), `alt+↑/↓` resize the description (by default it fits its content, up to 2/5 of the screen:
 `descHeight`/`fitTerm`, re-run on every `refreshDetail`; a manual size sticks until kc exits; after a verify or cleanup check, `showReport` scrolls it to
-the report), `shift+pgup/pgdn` scroll it. The header and tabs are hidden (their
+the report); the mouse wheel scrolls it. The header and tabs are hidden (their
 keys would never arrive), the description is pinned to the terminal's challenge and rendered compactly
 (`termTitle` + `BodyMarkdown` + `compact()`, which drops glamour's blank lines but keeps one between two
 paragraphs), and the mouse wheel scrolls the pane under the pointer (description or shell scrollback).
-`ctrl+.` needs the kitty keyboard protocol (Bubble Tea v2 always requests key disambiguation); `alt+q` works anywhere.
 
 The shell gets `KC_NS`, `KC_ID`, `KC_WORKSPACE`, the kubeconfig env, `TERM=xterm-256color` and `KC_EMBEDDED=1`.
 It's killed when kc exits.

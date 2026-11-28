@@ -521,7 +521,7 @@ func (m *model) viewKeys() string {
 	case m.filtering:
 		keys = []kb{{"enter", "apply"}, {"esc", "clear"}}
 	case m.termOpen():
-		keys = []kb{{termKeyHide + "/" + termKeyHide2, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyDocs, "docs"}, {termKeyNodes, "nodes"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}, {"shift+pgup/pgdn", "scroll"}}
+		keys = []kb{{termKeyHide, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyDocs, "docs"}, {termKeyNodes, "nodes"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}}
 	case m.tab == tabChallenges:
 		keys = []kb{{"s", "start"}}
 		if ch := m.selected(); ch != nil && runner.HasMainFile(ch) {
