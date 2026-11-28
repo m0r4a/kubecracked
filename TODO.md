@@ -89,6 +89,16 @@ That's fine for the embedded catalog. `files:` paths that escape the workspace a
   didn't create within ~100s. A container started with `ctr` in another containerd namespace would survive, but
   `crictl` can't see it either.
 
+## Pending evaluation (owner: not now, maybe later)
+
+- **CSI driver** in `kc cluster up` (csi-hostpath): unlocks VolumeSnapshot, volume expansion, RWX and block volumes.
+- **Private registry inside kind**: unlocks ImagePullBackOff from bad credentials and mutable tags with
+  `imagePullPolicy`.
+- **Building images** (Dockerfile, `docker build` + `kind load`): a CKAD topic; needs a new requirement (docker and
+  kind mode).
+- **Research before writing** (agreed, next session): kubeadm upgrade, kubeadm join with a token, kubelet client
+  certificate rotation as node challenges. Notes in CLAUDE.md "HANDOFF".
+
 ## Features (from the roadmap)
 
 Done: `kc next`, `kc gc`, `kc daily`, `kc exam start|end`, `kc stats --json`, and since 2026-11-27 the daily in the
