@@ -1,0 +1,258 @@
+id: crd-004
+title: The controller that never reconciles
+category: extensibility
+resource: customresourcedefinitions
+resources: [roles, configmaps]
+type: troubleshoot
+difficulty: 7
+tags: [cka, ckad]
+prereqs: [crd-001, role-003]
+description: |
+  The platform team wrote a tiny controller for their new custom resource, **Greeting**
+  (`greetings.kc-crd-004.kubecracked.dev`). For every Greeting in its namespace, Deployment `greeter` in
+  `kc-crd-004` should:
+
+  1. write ConfigMap **`<name>-greeting`** with key `message` = the Greeting's `spec.message`
+  2. set the Greeting's **`status.phase`** to **`Ready`** through the status subresource
+
+  Greeting `hello` has been waiting for an hour: no ConfigMap, no status. The controller's code (ConfigMap
+  `greeter-script`) is correct and must not change, and neither may Deployment `greeter`.
+
+  Make it reconcile `hello` and every **new** Greeting within a few seconds, while ServiceAccount `greeter` keeps
+  **least privilege**: it must not be able to read Secrets, create Pods or delete Greetings.
+hints:
+  - "A controller tells you what it can't do: `kubectl logs deployment/greeter`. Each failure has a different cause."
+  - "Two of them are RBAC: compare what the controller does (`kubectl apply` on ConfigMaps, `kubectl patch --subresource=status` on Greetings) with ServiceAccount `greeter`'s Role. `kubectl auth can-i --as=system:serviceaccount:kc-crd-004:greeter ...` tests each verb, and a subresource is a resource of its own in RBAC (`greetings/status`)."
+  - "The last one isn't about permissions: `NotFound ... \"hello\" not found` on `--subresource=status`, for a Greeting that clearly exists, means the resource has no status subresource. That's declared in the CRD's version, under `subresources`."
+docs:
+  - title: Extend the Kubernetes API with CustomResourceDefinitions
+    url: https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/
+    summary: CRD versions, schemas and the status and scale subresources
+    explain: customresourcedefinitions.spec.versions.subresources
+  - title: Using RBAC Authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: Roles for custom resources and subresources such as greetings/status
+  - title: Controllers
+    url: https://kubernetes.io/docs/concepts/architecture/controller/
+    summary: The control loop that drives current state towards the desired state
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: greeter
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: greeter
+    rules:
+      - apiGroups: [kc-crd-004.kubecracked.dev]
+        resources: [greetings]
+        verbs: [get, list, watch]
+      - apiGroups: [""]
+        resources: [configmaps]
+        verbs: [get, list, update]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: greeter
+    subjects:
+      - kind: ServiceAccount
+        name: greeter
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: greeter
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: greeter-script
+    data:
+      reconcile.sh: |
+        #!/bin/bash
+        # Reconcile every Greeting in our namespace, forever.
+        ns=$POD_NAMESPACE
+        while true; do
+          if ! names=$(kubectl get greetings -n "$ns" -o jsonpath='{.items[*].metadata.name}' 2>&1); then
+            echo "listing greetings: $names"; sleep 3; continue
+          fi
+          for g in $names; do
+            msg=$(kubectl get greeting "$g" -n "$ns" -o jsonpath='{.spec.message}')
+            if ! out=$(kubectl create configmap "$g-greeting" -n "$ns" --from-literal=message="$msg" \
+                --dry-run=client -o yaml | kubectl apply -f - 2>&1); then
+              echo "$g: writing ConfigMap $g-greeting: $out"
+              continue
+            fi
+            if ! out=$(kubectl patch greeting "$g" -n "$ns" --subresource=status --type merge \
+                -p '{"status":{"phase":"Ready"}}' 2>&1); then
+              echo "$g: updating status: $out"
+              continue
+            fi
+          done
+          sleep 3
+        done
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: greeter
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: greeter}
+      template:
+        metadata:
+          labels: {app: greeter}
+        spec:
+          serviceAccountName: greeter
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: controller
+              image: alpine/k8s:1.36.6
+              command: [bash, /scripts/reconcile.sh]
+              env:
+                - name: POD_NAMESPACE
+                  valueFrom:
+                    fieldRef: {fieldPath: metadata.namespace}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts}
+          volumes:
+            - name: scripts
+              configMap: {name: greeter-script}
+  script: |
+    kubectl apply -f - <<'YAML'
+    apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: greetings.kc-crd-004.kubecracked.dev
+    spec:
+      group: kc-crd-004.kubecracked.dev
+      scope: Namespaced
+      names: {plural: greetings, singular: greeting, kind: Greeting}
+      versions:
+        - name: v1
+          served: true
+          storage: true
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  required: [message]
+                  properties:
+                    message: {type: string}
+                status:
+                  type: object
+                  properties:
+                    phase: {type: string}
+    YAML
+    kubectl wait crd/greetings.kc-crd-004.kubecracked.dev --for=condition=Established --timeout=60s
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: kc-crd-004.kubecracked.dev/v1
+    kind: Greeting
+    metadata:
+      name: hello
+    spec:
+      message: hello, world
+    YAML
+    kubectl rollout status deployment/greeter -n "$KC_NS" --timeout=180s
+    kubectl get configmap greeter-script -n "$KC_NS" -o jsonpath='{.data}' | md5sum > "$KC_WORKSPACE/.script"
+solution:
+  notes: |
+    Three faults, and the controller's log names each one in turn:
+
+    1. **ConfigMaps**: `kubectl apply` needs `create` the first time and `patch` afterwards; the Role only has
+       `get, list, update`. Add `create` and `patch`.
+    2. **Status**: in RBAC a subresource is a separate resource. `greetings` doesn't cover `greetings/status`;
+       the controller needs `get` and `patch` on `greetings/status` (`kubectl patch` reads the object before
+       patching it, and the log says so: `cannot get resource "greetings/status"`).
+    3. **The CRD has no status subresource**: without `subresources: {status: {}}` in the version, there is no
+       `/status` endpoint at all, and `--subresource=status` answers `NotFound: "hello" not found` for an object
+       that exists. Add it to the CRD (with it, the main endpoint also starts ignoring changes to `status`, which is
+       the point: users write `spec`, controllers write `status`).
+
+    Grant exactly those verbs: a controller's ServiceAccount is a favourite target, so `edit` or `cluster-admin`
+    would turn a bug fix into a security hole.
+  script: |
+    kubectl patch crd greetings.kc-crd-004.kubecracked.dev --type json \
+      -p '[{"op":"add","path":"/spec/versions/0/subresources","value":{"status":{}}}]'
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: greeter
+    rules:
+      - apiGroups: [kc-crd-004.kubecracked.dev]
+        resources: [greetings]
+        verbs: [get, list, watch]
+      - apiGroups: [kc-crd-004.kubecracked.dev]
+        resources: [greetings/status]
+        verbs: [get, patch]
+      - apiGroups: [""]
+        resources: [configmaps]
+        verbs: [get, list, create, update, patch]
+    YAML
+checks:
+  - name: hello has its ConfigMap and is Ready
+    type: script
+    timeout: 60s
+    run: |
+      m=$(kubectl get configmap hello-greeting -n "$KC_NS" -o jsonpath='{.data.message}' 2>/dev/null)
+      [ "$m" = "hello, world" ] || { echo "ConfigMap hello-greeting doesn't hold the message (got: ${m:-nothing})"; exit 1; }
+      p=$(kubectl get greetings.kc-crd-004.kubecracked.dev hello -n "$KC_NS" -o jsonpath='{.status.phase}')
+      [ "$p" = Ready ] || { echo "hello's status.phase is '${p}'"; exit 1; }
+  - name: a new Greeting is reconciled within seconds
+    type: script
+    timeout: 60s
+    run: |
+      g=probe-$RANDOM
+      kubectl apply -n "$KC_NS" -f - > /dev/null <<YAML
+      apiVersion: kc-crd-004.kubecracked.dev/v1
+      kind: Greeting
+      metadata:
+        name: $g
+      spec:
+        message: kc probe $g
+      YAML
+      for _ in $(seq 1 9); do
+        m=$(kubectl get configmap "$g-greeting" -n "$KC_NS" -o jsonpath='{.data.message}' 2>/dev/null || true)
+        p=$(kubectl get greetings.kc-crd-004.kubecracked.dev "$g" -n "$KC_NS" -o jsonpath='{.status.phase}')
+        [ "$m" = "kc probe $g" ] && [ "$p" = Ready ] && break
+        sleep 2
+      done
+      kubectl delete greetings.kc-crd-004.kubecracked.dev "$g" -n "$KC_NS" --wait=false > /dev/null
+      kubectl delete configmap "$g-greeting" -n "$KC_NS" --ignore-not-found --wait=false > /dev/null
+      [ "$m" = "kc probe $g" ] && [ "$p" = Ready ] || { echo "a new Greeting wasn't reconciled in 18s (ConfigMap: ${m:-none}, phase: ${p:-none})"; exit 1; }
+  - name: greeter can't read Secrets
+    type: can-i
+    as: system:serviceaccount:kc-crd-004:greeter
+    verb: get
+    resource: secrets
+    expect: false
+  - name: greeter can't create Pods
+    type: can-i
+    as: system:serviceaccount:kc-crd-004:greeter
+    verb: create
+    resource: pods
+    expect: false
+  - name: greeter can't delete Greetings
+    type: can-i
+    as: system:serviceaccount:kc-crd-004:greeter
+    verb: delete
+    resource: greetings
+    group: kc-crd-004.kubecracked.dev
+    expect: false
+  - name: the controller and its code are unchanged
+    type: script
+    run: |
+      g=$(kubectl get deployment greeter -n "$KC_NS" -o jsonpath='{.metadata.generation}')
+      [ "$g" = 1 ] || { echo "Deployment greeter was changed"; exit 1; }
+      sum=$(kubectl get configmap greeter-script -n "$KC_NS" -o jsonpath='{.data}' | md5sum)
+      [ "$sum" = "$(cat "$KC_WORKSPACE/.script")" ] || { echo "ConfigMap greeter-script was changed"; exit 1; }
+cleanup:
+  resources:
+    - {resource: customresourcedefinitions, name: greetings.kc-crd-004.kubecracked.dev}

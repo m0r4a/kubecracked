@@ -1,0 +1,106 @@
+id: helm-021
+title: The hook failed, and now nothing upgrades
+category: helm
+resource: releases
+resources: [jobs]
+type: troubleshoot
+difficulty: 7
+tags: [ckad]
+prereqs: [helm-011]
+description: |
+  Release `shop` in `kc-helm-021` runs chart `kc-shop` 0.1.0. Version **0.2.0** is in your workspace
+  (`./kc-shop`): it moves the shop to `nginx:1.28-alpine` and adds a **pre-upgrade hook**, a Job that migrates
+  the database schema named in the values (`orders`) before the new Pods start.
+
+  The first `helm upgrade shop ./kc-shop` failed in the hook. Every retry since then fails too, with a different
+  and much longer error.
+
+  Get `shop` upgraded to `kc-shop` **0.2.0**:
+
+  - release `shop` is **deployed** at chart `kc-shop-0.2.0`, and its Deployment runs `nginx:1.28-alpine`
+  - the migration Job `shop-migrate` **succeeded** and logged `migrating orders`, and it's **kept** after it
+    succeeds, so the team can read its logs
+  - a failed migration must **never block** the next upgrade again: fix that in the chart, too
+hints:
+  - "Read the first failure, not the last one: `kubectl logs job/shop-migrate`. Then compare the variable the hook template reads with the keys in `values.yaml`."
+  - "The retries fail because the failed Job from the first attempt is still there, and a Job's Pod template can't be changed. Why didn't Helm delete it? Look at `helm.sh/hook-delete-policy` in the hook template."
+  - "`hook-succeeded` only deletes a hook that succeeded. `before-hook-creation` deletes the old Job right before the hook runs again, and keeps the last one for inspection. Delete the leftover Job once, fix the template, then upgrade."
+docs:
+  - title: Chart Hooks
+    url: https://helm.sh/docs/topics/charts_hooks/
+    summary: Hook annotations, what a failed hook does to a release, and the deletion policies
+  - title: Helm Upgrade
+    url: https://helm.sh/docs/helm/helm_upgrade/
+    summary: Upgrading a release and what happens to it when the upgrade fails
+setup:
+  script: |
+    # Version 0.1.0: the same chart before the hook was added.
+    v1=$(mktemp -d)
+    cp -r kc-shop "$v1/kc-shop"
+    rm -f "$v1/kc-shop/templates/migrate-job.yaml"
+    sed -i 's/^version: .*/version: 0.1.0/; s/^appVersion: .*/appVersion: "1.27-alpine"/' "$v1/kc-shop/Chart.yaml"
+    helm install shop "$v1/kc-shop" -n "$KC_NS" --wait > /dev/null
+    rm -rf "$v1"
+    # The upgrade that failed in its hook, as it was shipped.
+    shipped=$(mktemp -d)
+    cp -r kc-shop "$shipped/kc-shop"
+    if helm upgrade shop "$shipped/kc-shop" -n "$KC_NS" --wait --timeout 120s > /dev/null 2>&1; then
+      rm -rf "$shipped"; echo "the upgrade was supposed to fail in its hook"; exit 1
+    fi
+    rm -rf "$shipped"
+    st=$(kubectl get job shop-migrate -n "$KC_NS" -o jsonpath='{.status.failed}')
+    [ "$st" = 1 ] || { echo "the hook Job didn't fail as expected"; exit 1; }
+solution:
+  notes: |
+    Two faults in the hook, one hiding behind the other:
+
+    1. **The migration fails**: the template reads `.Values.migration.schema`, but `values.yaml` calls the key
+       `schemaName`. The variable is empty and the Job exits with `DB_SCHEMA is not set`. A failed pre-upgrade
+       hook fails the whole upgrade: the release's new revision is `failed` and nothing of 0.2.0 is applied.
+    2. **The failed Job blocks every retry**: `hook-delete-policy: hook-succeeded` only deletes the Job when it
+       succeeds, so the failed one stays. On the next upgrade Helm tries to create (Helm 3: `already exists`) or
+       apply (Helm 4: `spec.template: field is immutable`) a Job with the same name, and the hook fails before it
+       runs.
+
+    Fix the template (or the key), switch the policy to `before-hook-creation` (Helm's default when there's no
+    policy: the previous Job is deleted right before the hook runs again, and the last one stays for its logs),
+    delete the leftover Job once by hand, and upgrade. `helm history` shows each failed revision with its reason.
+  script: |
+    sed -i 's/\.Values\.migration\.schema /.Values.migration.schemaName /' kc-shop/templates/migrate-job.yaml
+    sed -i 's/hook-delete-policy: hook-succeeded/hook-delete-policy: before-hook-creation/' kc-shop/templates/migrate-job.yaml
+    kubectl delete job shop-migrate -n "$KC_NS" --ignore-not-found
+    helm upgrade shop ./kc-shop -n "$KC_NS" --wait --timeout 180s
+checks:
+  - name: release shop is deployed at kc-shop-0.2.0
+    type: helm
+    release: shop
+    query: history
+    assert:
+      - path: '.items[-1:].status'
+        equals: deployed
+      - path: '.items[-1:].chart'
+        equals: kc-shop-0.2.0
+  - name: shop runs nginx:1.28-alpine
+    resource: deployments
+    objName: shop-kc-shop
+    timeout: 60s
+    assert:
+      - path: '.spec.template.spec.containers[0].image'
+        equals: nginx:1.28-alpine
+      - path: .status.availableReplicas
+        equals: 1
+  - name: the migration Job succeeded, logged its schema and was kept
+    type: script
+    timeout: 30s
+    run: |
+      ok=$(kubectl get job shop-migrate -n "$KC_NS" -o jsonpath='{.status.succeeded}' 2>/dev/null)
+      [ "$ok" = 1 ] || { echo "Job shop-migrate didn't succeed, or wasn't kept"; exit 1; }
+      kubectl logs job/shop-migrate -n "$KC_NS" 2>&1 | grep 'migrating orders' > /dev/null || { echo "shop-migrate didn't log 'migrating orders'"; exit 1; }
+  - name: a failed migration can't block the next upgrade
+    type: script
+    run: |
+      p=$(kubectl get job shop-migrate -n "$KC_NS" -o jsonpath='{.metadata.annotations.helm\.sh/hook-delete-policy}')
+      case ",$p," in *,before-hook-creation,*) ;; ,,) ;; *) echo "the hook's delete policy ($p) keeps a failed Job around"; exit 1 ;; esac
+cleanup:
+  helm:
+    - release: shop

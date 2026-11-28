@@ -1,0 +1,130 @@
+id: ops-020
+title: The ReplicaSet that wants Pods and gets none
+category: operations
+resource: pods
+resources: [replicasets, deployments]
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+requires: [node-access]
+prereqs: [ops-005]
+description: |
+  Since a maintenance window last night, new workloads in this cluster don't start. Deployment `shop` in
+  `kc-ops-020` asks for 2 replicas and has none. It isn't Pending: there are **no Pods at all**. Its ReplicaSet
+  exists and wants 2, and nothing happens. Pods created directly start fine, and every control plane Pod is
+  Running.
+
+  Find what the maintenance changed and undo it, so that `shop` gets its **2 available replicas** and the
+  control plane runs **every controller it runs by default** again.
+
+  > This challenge breaks the control plane on purpose. Get a root shell on a node with `n` (`alt+n` in the
+  > shell), or `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs it, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "The Deployment did its part: it created a ReplicaSet. Who turns a ReplicaSet's `replicas` into Pods? Not the scheduler (nothing is Pending) and not the kubelet (there are no Pods to run)."
+  - "Controllers live in `kube-controller-manager`, a static Pod on the control plane node. Look at its command line (`kubectl get pod -n kube-system -l component=kube-controller-manager -o yaml`) and its logs."
+  - "Its manifest is `/etc/kubernetes/manifests/kube-controller-manager.yaml` on the control plane node. A `-name` in `--controllers` disables that controller; the kubelet restarts the Pod when you save the file."
+docs:
+  - title: kube-controller-manager
+    url: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/
+    summary: Its flags, including --controllers and the names of every controller it runs
+  - title: ReplicaSet
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
+    summary: How a ReplicaSet keeps a number of Pods running, and who acts on it
+    explain: replicasets.status
+  - title: Create static Pods
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/
+    summary: Static Pods are run by the kubelet from manifest files, and the API only mirrors them
+setup:
+  script: |
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    kc_node "$cp" '
+      m=/etc/kubernetes/manifests/kube-controller-manager.yaml
+      [ -f /etc/kubernetes/kube-controller-manager.yaml.kc-orig ] || cp $m /etc/kubernetes/kube-controller-manager.yaml.kc-orig
+      grep -q -- "-replicaset-controller" $m || sed -i "s#^\(\s*- --controllers=.*\)\$#\1,-replicaset-controller#" $m'
+    # Wait until the controller-manager runs with the controller disabled.
+    for _ in $(seq 1 60); do
+      args=$(kubectl get pods -n kube-system -l component=kube-controller-manager -o jsonpath='{.items[0].spec.containers[0].command}' 2>/dev/null || true)
+      ready=$(kubectl get pods -n kube-system -l component=kube-controller-manager -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+      case "$args" in *-replicaset-controller*) [ "$ready" = True ] && break ;; esac
+      sleep 3
+    done
+    case "$args" in *-replicaset-controller*) ;; *) echo "kube-controller-manager didn't restart with the change"; exit 1 ;; esac
+    [ "$ready" = True ] || { echo "kube-controller-manager isn't Ready"; exit 1; }
+    # A new leader takes up to the lease duration to start its controllers.
+    sleep 20
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    YAML
+    for _ in $(seq 1 30); do
+      rs=$(kubectl get rs -n "$KC_NS" -l app=shop -o name)
+      [ -n "$rs" ] && break
+      sleep 2
+    done
+    [ -n "$rs" ] || { echo "the Deployment didn't create its ReplicaSet"; exit 1; }
+    sleep 10
+    n=$(kubectl get pods -n "$KC_NS" -l app=shop -o name | grep -c . || true)
+    [ "$n" = 0 ] || { echo "shop got Pods: the replicaset controller still runs"; exit 1; }
+solution:
+  notes: |
+    A Deployment creates ReplicaSets (the `deployment-controller`); a ReplicaSet creates Pods (the
+    `replicaset-controller`); the scheduler places them and the kubelet runs them. Here the ReplicaSet exists
+    and wants 2 Pods, but none were ever created, and the ReplicaSet has no events: whoever should act on it isn't
+    running. Both controllers live in `kube-controller-manager`, and its manifest says
+    `--controllers=*,bootstrapsigner,tokencleaner,-replicaset-controller`: the trailing `-replicaset-controller`
+    switched it off (its logs say `Warning: controller is disabled`).
+
+    Remove it from `/etc/kubernetes/manifests/kube-controller-manager.yaml` on the control plane node. The
+    kubelet notices the change and recreates the static Pod; once it holds the leader lease again, the ReplicaSet
+    gets its Pods without touching `shop`.
+  script: |
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    kc_node "$cp" 'sed -i "s#,-replicaset-controller##" /etc/kubernetes/manifests/kube-controller-manager.yaml'
+    for _ in $(seq 1 60); do
+      args=$(kubectl get pods -n kube-system -l component=kube-controller-manager -o jsonpath='{.items[0].spec.containers[0].command}' 2>/dev/null || true)
+      case "$args" in *-replicaset-controller*) sleep 3 ;; *) break ;; esac
+    done
+    kubectl wait pod -n kube-system -l component=kube-controller-manager --for=condition=Ready --timeout=180s
+    kubectl rollout status deployment/shop -n "$KC_NS" --timeout=180s
+checks:
+  - name: shop has 2 available replicas
+    resource: deployments
+    objName: shop
+    timeout: 180s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+  - name: kube-controller-manager runs every default controller and is Ready
+    type: script
+    timeout: 60s
+    run: |
+      cmd=$(kubectl get pods -n kube-system -l component=kube-controller-manager -o jsonpath='{.items[0].spec.containers[0].command}')
+      ctl=$(echo "$cmd" | tr ',"' '\n\n' | grep -E '^-[a-z]' || true)
+      [ -z "$ctl" ] || { echo "kube-controller-manager still disables: $(echo $ctl)"; exit 1; }
+      ready=$(kubectl get pods -n kube-system -l component=kube-controller-manager -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = True ] || { echo "kube-controller-manager isn't Ready"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'if [ -f /etc/kubernetes/kube-controller-manager.yaml.kc-orig ]; then cat /etc/kubernetes/kube-controller-manager.yaml.kc-orig > /etc/kubernetes/manifests/kube-controller-manager.yaml && rm -f /etc/kubernetes/kube-controller-manager.yaml.kc-orig; fi'
+    done
+    for _ in $(seq 1 60); do
+      args=$(kubectl get pods -n kube-system -l component=kube-controller-manager -o jsonpath='{.items[0].spec.containers[0].command}' 2>/dev/null || true)
+      case "$args" in *-replicaset-controller*) sleep 3 ;; *) break ;; esac
+    done
+    kubectl wait pod -n kube-system -l component=kube-controller-manager --for=condition=Ready --timeout=180s

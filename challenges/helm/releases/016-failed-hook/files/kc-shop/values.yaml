@@ -1,0 +1,16 @@
+replicaCount: 1
+
+image:
+  repository: nginx
+  # Defaults to the chart's appVersion when empty.
+  tag: ""
+
+service:
+  type: ClusterIP
+  port: 80
+
+resources: {}
+
+# The schema the pre-upgrade migration brings up to date.
+migration:
+  schemaName: orders

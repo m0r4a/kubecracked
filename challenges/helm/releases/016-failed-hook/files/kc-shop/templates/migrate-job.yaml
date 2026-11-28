@@ -1,0 +1,19 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-delete-policy: hook-succeeded
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: busybox:1.37
+          command: [sh, -c, 'test -n "$DB_SCHEMA" || { echo "DB_SCHEMA is not set"; exit 1; }; echo "migrating $DB_SCHEMA"']
+          env:
+            - name: DB_SCHEMA
+              value: {{ .Values.migration.schema | default "" | quote }}

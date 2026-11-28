@@ -1,0 +1,130 @@
+id: pvc-012
+title: Pending, then Pending, then Pending
+category: storage
+resource: persistentvolumeclaims
+resources: [deployments, storageclasses]
+type: troubleshoot
+difficulty: 6
+tags: [cka, ckad]
+requires: [default-storage]
+prereqs: [pvc-002, pvc-004, pvc-006]
+description: |
+  Deployment `wiki` in `kc-pvc-012` (1 replica) keeps its pages on PVC `wiki-data`, mounted at `/data`. It was
+  copied from another cluster and has never started: the Pod is `Pending`, the claim is `Pending`. Each time
+  someone fixed what they saw, it stayed `Pending` for a new reason.
+
+  Get `wiki` to **1 available replica** with `wiki-data` **Bound**, provisioned by this cluster's **default
+  StorageClass**, mounted at `/data` and **writable**. `wiki` will only ever run 1 replica. This cluster's nodes
+  have no special disks: don't label or taint nodes to make it fit.
+hints:
+  - "Read the whole story before changing anything: `kubectl describe pvc wiki-data` and `kubectl describe pod`, and then the claim's spec field by field. Most fields of a claim can't be changed, and each recreation costs time."
+  - "The claim names a StorageClass that doesn't exist (`kubectl get sc`). With the default class, the claim waits for its Pod to be scheduled before a volume is provisioned (`WaitForFirstConsumer`), so look at why the Pod isn't scheduled."
+  - "Once the Pod can be placed, the provisioner gets to see the access mode the claim asks for: a directory on one node can't be shared read-write by many nodes."
+docs:
+  - title: Persistent Volumes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+    summary: Claims, access modes, binding and which claim fields can't change
+    explain: persistentvolumeclaims.spec
+  - title: "Storage Classes: volume binding mode"
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode
+    summary: WaitForFirstConsumer delays provisioning until a Pod using the claim is scheduled
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: wiki-data
+    spec:
+      storageClassName: premium-ssd
+      accessModes: [ReadWriteMany]
+      resources:
+        requests: {storage: 100Mi}
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: wiki
+    spec:
+      replicas: 1
+      strategy: {type: Recreate}
+      selector:
+        matchLabels: {app: wiki}
+      template:
+        metadata:
+          labels: {app: wiki}
+        spec:
+          terminationGracePeriodSeconds: 1
+          nodeSelector:
+            disktype: ssd
+          containers:
+            - name: wiki
+              image: busybox:1.37
+              command: [sh, -c, 'echo "welcome" > /data/index.txt && exec sleep 86400']
+              volumeMounts:
+                - {name: data, mountPath: /data}
+          volumes:
+            - name: data
+              persistentVolumeClaim: {claimName: wiki-data}
+solution:
+  notes: |
+    Three faults, each one only visible once the previous one is gone:
+
+    1. **The StorageClass `premium-ssd` doesn't exist**: no provisioner ever looks at the claim
+       (`storageclass.storage.k8s.io "premium-ssd" not found`). `storageClassName` is immutable: recreate the
+       claim without it (or with the default class's name).
+    2. **The Pod can't be scheduled**: `nodeSelector: disktype: ssd` matches no node. With the default class the
+       claim now says `waiting for first consumer to be created before binding`, which is normal: it waits for the
+       Pod, and the Pod waits for a node. Remove the selector (no node here has special disks).
+    3. **`ReadWriteMany`**: as soon as the Pod is placed, the local-path provisioner tries to create the volume
+       and refuses (`NodePath only supports ReadWriteOnce and ReadWriteOncePod access modes`). Recreate the claim
+       with `ReadWriteOnce`: one replica on one node is exactly what that means.
+
+    Reading the whole claim at the start would have saved one of the two recreations: when a fix is expensive,
+    look for every fault before applying any.
+  script: |
+    kubectl scale deployment wiki -n "$KC_NS" --replicas=0
+    kubectl delete pvc wiki-data -n "$KC_NS" --wait=true
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: wiki-data
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests: {storage: 100Mi}
+    YAML
+    kubectl patch deployment wiki -n "$KC_NS" --type json -p '[{"op":"remove","path":"/spec/template/spec/nodeSelector"}]'
+    kubectl scale deployment wiki -n "$KC_NS" --replicas=1
+    kubectl rollout status deployment/wiki -n "$KC_NS" --timeout=180s
+checks:
+  - name: wiki has 1 available replica
+    resource: deployments
+    objName: wiki
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+  - name: wiki-data is Bound, from the default StorageClass
+    type: script
+    timeout: 30s
+    run: |
+      phase=$(kubectl get pvc wiki-data -n "$KC_NS" -o jsonpath='{.status.phase}')
+      [ "$phase" = Bound ] || { echo "wiki-data is ${phase:-missing}"; exit 1; }
+      sc=$(kubectl get pvc wiki-data -n "$KC_NS" -o jsonpath='{.spec.storageClassName}')
+      def=$(kubectl get storageclass -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{end}')
+      [ "$sc" = "$def" ] || { echo "wiki-data uses class '$sc', not the default '$def'"; exit 1; }
+  - name: wiki-data is mounted at /data and writable
+    type: script
+    timeout: 30s
+    run: |
+      claim=$(kubectl get deployment wiki -n "$KC_NS" -o jsonpath='{.spec.template.spec.volumes[?(@.persistentVolumeClaim.claimName=="wiki-data")].name}')
+      [ -n "$claim" ] || { echo "wiki doesn't mount claim wiki-data"; exit 1; }
+      path=$(kubectl get deployment wiki -n "$KC_NS" -o jsonpath="{.spec.template.spec.containers[0].volumeMounts[?(@.name==\"$claim\")].mountPath}")
+      [ "$path" = /data ] || { echo "wiki-data is mounted at '${path}', not /data"; exit 1; }
+      kubectl exec deployment/wiki -n "$KC_NS" -- sh -c 'echo kc > /data/.kc-check && cat /data/index.txt' > /dev/null 2>&1 || { echo "/data isn't writable, or the wiki didn't write its index"; exit 1; }
+  - name: no node was labelled for it
+    type: script
+    run: |
+      n=$(kubectl get nodes -l disktype -o name | grep -c . || true)
+      [ "$n" = 0 ] || { echo "a node got a disktype label: the cluster has no special disks"; exit 1; }
