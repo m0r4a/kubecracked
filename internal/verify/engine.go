@@ -341,8 +341,11 @@ func (e *Engine) checkExec(ctx context.Context, ch *challenge.Challenge, ck chal
 		pod = pods[0].GetName()
 	} else {
 		o, err := e.K.Get(ctx, podM, ns, pod)
-		if err != nil {
+		if apierrors.IsNotFound(err) {
 			return "pod " + pod + " not found"
+		}
+		if err != nil {
+			return err.Error()
 		}
 		if phase, _, _ := unstructured.NestedString(o.Object, "status", "phase"); phase != "Running" {
 			return "pod " + pod + " is not Running (" + phase + ")"

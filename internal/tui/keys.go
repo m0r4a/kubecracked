@@ -124,7 +124,11 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// Only one challenge is in progress at a time. Starting another one
 		// gives up on the active one, which resets it. The active one itself
 		// is already set up: s only says so (r resets it to start over).
-		active, _ := m.r.Store.Active()
+		active, err := m.r.Store.Active()
+		if err != nil {
+			m.setMsg(msgError, "%v", err)
+			return m, nil
+		}
 		if active == "" {
 			return m, m.start(ch, nil)
 		}
@@ -139,7 +143,10 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		prev, ok := m.r.Catalog.Get(active)
 		if !ok { // no longer in the catalog
-			_ = m.r.Store.ClearActive(active)
+			if err := m.r.Store.ClearActive(active); err != nil {
+				m.setMsg(msgError, "%v", err)
+				return m, nil
+			}
 			prev = nil
 		}
 		return m, m.start(ch, prev)
@@ -191,7 +198,10 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.setMsg(msgInfo, "a hint costs 15%% of the points. Press %s again to reveal it", hk)
 			return m, nil
 		}
-		_ = m.r.Store.UseHint(ch.ID, p.HintsUsed+1)
+		if err := m.r.Store.UseHint(ch.ID, p.HintsUsed+1); err != nil {
+			m.setMsg(msgError, "%v", err)
+			return m, nil
+		}
 		m.reload()
 		m.refreshDetail(false)
 		m.detail.GotoBottom()
@@ -208,7 +218,10 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if !p.Done() {
-			_ = m.r.Store.ViewSolution(ch.ID)
+			if err := m.r.Store.ViewSolution(ch.ID); err != nil {
+				m.setMsg(msgError, "%v", err)
+				return m, nil
+			}
 		}
 		m.solution[ch.ID] = true
 		m.reload()
@@ -220,7 +233,11 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		// On the challenge in progress, r starts it over. On any other one,
 		// there's nothing to restart: r cleans up what it left.
-		active, _ := m.r.Store.Active()
+		active, err := m.r.Store.Active()
+		if err != nil {
+			m.setMsg(msgError, "%v", err)
+			return m, nil
+		}
 		if confirm != "r"+ch.ID {
 			m.confirm = "r" + ch.ID
 			if active == ch.ID {

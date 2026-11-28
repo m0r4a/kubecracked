@@ -366,7 +366,9 @@ func (r *Runner) deleteAll(ctx context.Context, ch *challenge.Challenge, log Log
 			ns = ch.NS()
 		}
 		log("helm uninstall %s -n %s", h.Release, ns)
-		r.Kube.Settings.Helm(ctx, "uninstall", h.Release, "-n", ns, "--ignore-not-found", "--wait")
+		if res := r.Kube.Settings.Helm(ctx, "uninstall", h.Release, "-n", ns, "--ignore-not-found", "--wait"); res.ExitCode != 0 {
+			errs = append(errs, fmt.Errorf("helm uninstall %s: %s", h.Release, res.Output()))
+		}
 	}
 	// Cluster-scoped objects may be held by finalizers until the namespaced
 	// objects using them are gone (a PV bound to a PVC), so request their

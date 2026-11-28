@@ -182,7 +182,10 @@ func showCmd(app **App) *cobra.Command {
 		Short: "Show a challenge description",
 		Args:  cobra.ExactArgs(1),
 		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
-			p, _ := a.Store.Get(ch.ID)
+			p, err := a.Store.Get(ch.ID)
+			if err != nil {
+				return err
+			}
 			task := p.Task
 			if p.Done() {
 				task = len(ch.Tasks)
@@ -308,7 +311,10 @@ func solutionCmd(app **App) *cobra.Command {
 		Short: "Show the reference solution (reduces points)",
 		Args:  cobra.ExactArgs(1),
 		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
-			p, _ := a.Store.Get(ch.ID)
+			p, err := a.Store.Get(ch.ID)
+			if err != nil {
+				return err
+			}
 			if !yes && !p.Done() {
 				return errors.New("this lowers the points for this challenge to 20%; re-run with --yes")
 			}
