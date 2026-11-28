@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -65,6 +66,7 @@ solution: {script: kubectl expose deployment web --port 80}
 
 	// No cluster: the probe result is handed in, as Init would.
 	m := newModel(runner.New(cat, nil, st, dir), config.Config{})
+	m.now = func() time.Time { return time.Date(2026, 11, 27, 15, 30, 0, 0, time.Local) }
 	m.Update(envMsg(kube.Env{Context: "kind-test", ServerVersion: "v1.34.0", Nodes: 3, Has: map[string]bool{"cilium": true}}))
 	m.Update(tea.WindowSizeMsg{Width: 110, Height: 24})
 	got := ansi.Strip(m.View().Content)

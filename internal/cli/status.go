@@ -39,7 +39,11 @@ func statusCmd(app **App) *cobra.Command {
 					lipgloss.Println(theme.Dim.Render(fmt.Sprintf("  task %d of %d: %s", p.Task+1, len(ch.Tasks), ch.Tasks[p.Task].Title)))
 				}
 				if p.StartedAt != nil {
-					lipgloss.Println(theme.Dim.Render("  started " + p.StartedAt.Format("2006-01-02 15:04") + fmt.Sprintf(", %d verify attempts", p.Attempts)))
+					line := "  started " + p.StartedAt.Format("2006-01-02 15:04") + fmt.Sprintf(", %d verify attempts", p.Attempts)
+					if p.SecondsSpent > 0 {
+						line += ", " + theme.Spent(p.SecondsSpent) + " in its shell"
+					}
+					lipgloss.Println(theme.Dim.Render(line))
 				}
 				lipgloss.Println(theme.Dim.Render("  workspace: " + filepath.Join(a.WSRoot, ch.ID)))
 				lipgloss.Println(theme.Dim.Render("  kc open (shell), kc show, kc verify, kc hint"))

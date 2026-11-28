@@ -38,6 +38,7 @@ const (
 	termKeyClean  = "alt+l" // not alt+c: fzf's zsh widget uses it
 	termKeyDocs   = "alt+d" // shadows zsh kill-word inside the embedded shell
 	termKeyNodes  = "alt+n" // shadows zsh history-search-forward inside the embedded shell
+	termKeyNotes  = "alt+m" // shadows zsh copy-prev-shell-word inside the embedded shell
 )
 
 type term struct {
@@ -446,13 +447,23 @@ func (m *model) termKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.openDocs(ch)
 		}
 		return m, nil
+	case termKeyNotes:
+		if ch, ok := m.r.Catalog.Get(m.term.id); ok {
+			return m, m.openNotes(ch)
+		}
+		return m, nil
 	}
 	m.term.sendKey(msg)
 	return m, nil
 }
 
 func (m *model) viewTermBody() string {
-	desc := box(m.detailTitle+"\n"+m.detail.View(), m.width, m.descHeight(), false)
+	// The title is drawn now, not in refreshDetail: the time spent in it ticks.
+	title := m.detailTitle
+	if ch, ok := m.r.Catalog.Get(m.term.id); ok {
+		title = truncate(m.titleLine(ch, m.prog[ch.ID]), m.detail.Width())
+	}
+	desc := box(title+"\n"+m.detail.View(), m.width, m.descHeight(), false)
 	w, h := m.termSize()
 	pane := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Violet).
 		Padding(0, 1).Render(m.term.view(w, h))

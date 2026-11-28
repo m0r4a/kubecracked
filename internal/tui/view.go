@@ -102,6 +102,7 @@ func (m *model) refreshDetail(top bool) {
 		b.WriteString("\n" + md + "\n")
 	}
 	b.WriteString(m.docsSection(ch, p, w))
+	b.WriteString(m.notesSection(ch, w))
 
 	if rep, ok := m.reports[ch.ID]; ok {
 		b.WriteString("\n" + sectionTitle("Verification", w) + "\n")
@@ -174,6 +175,12 @@ func (m *model) metaLine(ch *challenge.Challenge, p store.Progress) string {
 	}
 	if p.Attempts > 0 {
 		parts = append(parts, theme.Dim.Render(plural(p.Attempts, "attempt")))
+	}
+	if secs := m.spent(ch.ID); secs > 0 {
+		parts = append(parts, theme.Dim.Render(theme.IconTime+" "+theme.Spent(secs)))
+	}
+	if m.daily == ch {
+		parts = append(parts, theme.Soft.Render(theme.IconDaily+" daily"))
 	}
 	return strings.Join(parts, "  ")
 }
@@ -306,6 +313,9 @@ func (m *model) viewTabs() string {
 	case m.active != "":
 		extra = "  " + theme.Accent.Render(theme.IconStarted+" in progress: "+m.active)
 	}
+	if !m.examOn {
+		extra += m.dailyStatus()
+	}
 	if m.tab == tabChallenges && !m.examOn {
 		var tags []string
 		if picks := m.describePicks(); picks != "" {
@@ -325,7 +335,7 @@ func (m *model) viewTabs() string {
 			extra += "  " + theme.Dim.Render(strings.Join(tags, " - "))
 		}
 	}
-	return strings.Join(parts, " ") + extra
+	return truncate(strings.Join(parts, " ")+extra, m.width)
 }
 
 // examStatus is the tab row's exam line: time left and how many of its
@@ -346,6 +356,23 @@ func (m *model) examStatus() string {
 		return theme.Warning.Render(fmt.Sprintf("exam: %s left", clock(left))) + count
 	}
 	return theme.Accent.Render(fmt.Sprintf("exam: %s left", clock(left))) + count
+}
+
+// dailyStatus is the tab row's daily line: today's challenge and the time
+// left until midnight, or that it's done. Empty when there's no pick.
+func (m *model) dailyStatus() string {
+	ch := m.daily
+	if ch == nil {
+		return ""
+	}
+	label := theme.IconDaily + " daily " + ch.ID
+	if m.prog[ch.ID].Done() {
+		return "  " + theme.Dim.Render(label+" ") + theme.Ok.Render(theme.IconPass)
+	}
+	now := m.now()
+	y, mo, d := now.Date()
+	left := time.Date(y, mo, d+1, 0, 0, 0, 0, now.Location()).Sub(now)
+	return "  " + theme.Soft.Render(label) + theme.Dim.Render(fmt.Sprintf(" %dh %02dm left", int(left.Hours()), int(left.Minutes())%60))
 }
 
 // clock formats d as h:mm:ss or m:ss.
@@ -555,13 +582,13 @@ func (m *model) viewKeys() string {
 	case m.filtering:
 		keys = []kb{{"enter", "apply"}, {"esc", "clear"}}
 	case m.termOpen():
-		keys = []kb{{termKeyHide, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyDocs, "docs"}, {termKeyNodes, "nodes"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}}
+		keys = []kb{{termKeyHide, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyDocs, "docs"}, {termKeyNotes, "notes"}, {termKeyNodes, "nodes"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}}
 	case m.tab == tabChallenges:
 		keys = []kb{{"s", "start"}}
 		if m.examOn {
 			keys = []kb{{"E", "end exam"}}
 		}
-		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"h", "hint"}, {"d", "docs"}, {"n", "nodes"}, {"[ ]", "category"}, {"a", "random"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f", "filters"}, {"tab", "view"}, {"q", "quit"}}...)
+		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"h", "hint"}, {"d", "docs"}, {"m", "notes"}, {"n", "nodes"}, {"[ ]", "category"}, {"a", "random"}, {"D", "daily"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f", "filters"}, {"tab", "view"}, {"q", "quit"}}...)
 	default:
 		keys = []kb{{"↑↓", "scroll"}, {"tab", "view"}, {"q", "quit"}}
 	}

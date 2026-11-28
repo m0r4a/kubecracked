@@ -16,6 +16,7 @@ type statsJSON struct {
 	Points     int             `json:"points"`
 	MaxPoints  int             `json:"maxPoints"`
 	Attempts   int             `json:"attempts"`
+	Seconds    int             `json:"secondsSpent"`
 	Streak     int             `json:"streak"`
 	BestStreak int             `json:"bestStreak"`
 	Challenges []challengeJSON `json:"challenges"`
@@ -38,12 +39,14 @@ type challengeJSON struct {
 	Points         int        `json:"points"`
 	CleanupPoints  int        `json:"cleanupPoints"`
 	Attempts       int        `json:"attempts"`
+	SecondsSpent   int        `json:"secondsSpent"`
+	Notes          string     `json:"notes,omitempty"`
 }
 
-func printStatsJSON(cat *challenge.Catalog, prog map[string]store.Progress, st store.Stats) error {
+func printStatsJSON(cat *challenge.Catalog, prog map[string]store.Progress, notes map[string]string, st store.Stats) error {
 	out := statsJSON{
 		Completed: st.Completed, Total: len(cat.Challenges), Points: st.Points,
-		Attempts: st.Attempts, Streak: st.Streak, BestStreak: st.BestStreak,
+		Attempts: st.Attempts, Seconds: st.Seconds, Streak: st.Streak, BestStreak: st.BestStreak,
 	}
 	for _, ch := range cat.Challenges {
 		out.MaxPoints += ch.Points()
@@ -54,6 +57,7 @@ func printStatsJSON(cat *challenge.Catalog, prog map[string]store.Progress, st s
 			StartedAt: p.StartedAt, CompletedAt: p.CompletedAt, CleanedAt: p.CleanedAt,
 			HintsUsed: p.HintsUsed, SolutionViewed: p.SolutionViewed,
 			Points: p.Points, CleanupPoints: p.CleanupPoints, Attempts: p.Attempts,
+			SecondsSpent: p.SecondsSpent, Notes: notes[ch.ID],
 		})
 	}
 	enc := json.NewEncoder(os.Stdout)

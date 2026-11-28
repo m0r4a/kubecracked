@@ -20,4 +20,7 @@ const (
 	IconChecked   = "\uf046"     // nf-fa-check_square_o: a checked option (filters window)
 	IconUnchecked = "\uf096"     // nf-fa-square_o: an unchecked option
 	IconLogo      = "\U000f10fe" // nf-md-kubernetes
+	IconTime      = "\uf017"     // nf-fa-clock_o: time spent on a challenge
+	IconNotes     = "\uf24a"     // nf-fa-sticky_note_o: your notes on a challenge
+	IconDaily     = "\uf073"     // nf-fa-calendar: today's challenge (kc daily)
 )

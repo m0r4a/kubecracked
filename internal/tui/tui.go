@@ -121,6 +121,9 @@ type model struct {
 	docs    *docsPanel   // docs window (d), nil when closed
 	nodes   *nodesPanel  // nodes window (n), nil when closed
 	filters *filterPanel // filters window (f), nil when closed
+	notes   *notesPanel  // notes window (m), nil when closed
+	// notesText is the notes of every challenge that has some.
+	notesText map[string]string
 	// filterCursor is where the filters window was left, to reopen it there.
 	filterCursor int
 	// detailTitle is the detail pane's line that doesn't scroll (titleLine).
@@ -129,6 +132,15 @@ type model struct {
 	term      *term // embedded shell (t), kept alive while hidden
 	termShown bool
 	termDescH int // description pane height in terminal mode, 0 = default
+
+	timer timer // time spent in the shell (timer.go)
+
+	// daily is today's challenge (runner.Daily), picked once the cluster is
+	// probed; dailyDate is the day it was picked for.
+	daily     *challenge.Challenge
+	dailyDate string
+	// now is the clock of the daily countdown (time.Now; tests fix it).
+	now func() time.Time
 }
 
 // Messages.
@@ -173,6 +185,7 @@ func Run(r *runner.Runner, cfg config.Config, o Options) error {
 	m.selectID(id)
 	m.shellPending = o.Shell
 	_, err := tea.NewProgram(m).Run()
+	m.stopTimer()
 	if m.term != nil {
 		m.term.kill()
 	}
@@ -204,6 +217,9 @@ func newModel(r *runner.Runner, cfg config.Config) *model {
 		logs:     map[string][]string{},
 		mdCache:  map[string]string{},
 		picks:    map[string]bool{},
+
+		notesText: map[string]string{},
+		now:       time.Now,
 	}
 	m.loadFilters()
 	m.reload()
@@ -211,20 +227,21 @@ func newModel(r *runner.Runner, cfg config.Config) *model {
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.probe(), m.examTick())
+	return tea.Batch(m.probe(), m.tick())
 }
 
-// examTickMsg redraws the exam countdown, and notices an exam started or
-// ended in another terminal.
-type examTickMsg struct{}
+// tickMsg redraws the clocks (exam countdown, daily, time spent), and
+// notices an exam started or ended in another terminal and a new day.
+type tickMsg struct{}
 
-// examTick ticks every second during an exam, every 10 otherwise.
-func (m *model) examTick() tea.Cmd {
+// tick ticks every second during an exam or while the time of a challenge
+// counts, every 10 otherwise.
+func (m *model) tick() tea.Cmd {
 	d := 10 * time.Second
-	if m.examOn {
+	if m.examOn || m.timer.id != "" {
 		d = time.Second
 	}
-	return tea.Tick(d, func(time.Time) tea.Msg { return examTickMsg{} })
+	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
 func (m *model) probe() tea.Cmd {
@@ -249,7 +266,25 @@ func (m *model) reload() {
 	if e, on, err := m.r.Store.CurrentExam(); err == nil {
 		m.exam, m.examOn = e, on
 	}
+	if n, err := m.r.Store.Notes(); err == nil {
+		m.notesText = n
+	}
 	m.rebuild()
+}
+
+// pickDaily finds today's challenge, once a day, after the cluster was probed
+// (the pick needs to know what it can run).
+func (m *model) pickDaily() {
+	today := m.now().Format(time.DateOnly)
+	if !m.envLoaded || m.dailyDate == today {
+		return
+	}
+	ch, err := m.r.Daily(today, m.cfg, m.env)
+	if err != nil {
+		m.setMsg(msgError, "picking today's challenge: %v", err)
+		return
+	}
+	m.daily, m.dailyDate = ch, today
 }
 
 // inProgress reports whether challenge id is being worked on: the active
@@ -529,15 +564,24 @@ func (m *model) layout() {
 	m.refreshDetail(false)
 }
 
-// Update routes each message to its handler. Messages nobody handles go to
-// the viewport of the current tab (scrolling keys, mouse).
+// Update handles a message, and counts the time spent in a challenge's
+// shell up to it and from it (timer.go).
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.countTime(time.Now())
+	defer func() { m.countTime(time.Now()) }()
+	return m.update(msg)
+}
+
+// update routes each message to its handler. Messages nobody handles go to
+// the viewport of the current tab (scrolling keys, mouse).
+func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.mdCache = map[string]string{}
 		m.layout()
 		m.layoutDocs()
+		m.layoutNotes()
 		return m, m.openPendingShell()
 
 	case spinner.TickMsg:
@@ -554,6 +598,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.env.Err != nil {
 			m.setMsg(msgError, "cluster unreachable: %v", m.env.Err)
 		}
+		m.pickDaily()
 		m.rebuild()
 		return m, m.openPendingShell()
 
@@ -569,13 +614,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cleanChecked(msg)
 		return m, nil
 
-	case examTickMsg:
-		// Keep ticking while an exam runs (it may start or end in another terminal).
+	case tickMsg:
+		// An exam may start or end in another terminal.
 		if e, on, err := m.r.Store.CurrentExam(); err == nil && on != m.examOn {
 			m.exam, m.examOn = e, on
 			m.rebuild()
 		}
-		return m, m.examTick()
+		m.pickDaily() // a new day
+		return m, m.tick()
 
 	case examDoneMsg:
 		m.busy, m.busyID = "", ""
@@ -620,6 +666,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.PasteMsg:
+		if cmd, ok := m.notesUpdate(msg); ok {
+			return m, cmd
+		}
 		if m.termOpen() {
 			m.term.scroll = 0
 			t, text := m.term, msg.Content
@@ -636,6 +685,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	if cmd, ok := m.notesUpdate(msg); ok { // the cursor's blink
+		return m, cmd
+	}
 	var cmd tea.Cmd
 	switch m.tab {
 	case tabChallenges:
@@ -739,6 +791,8 @@ func (m *model) routeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.nodesKey(msg)
 	case m.filters != nil:
 		return m.filtersKey(msg)
+	case m.notes != nil:
+		return m.notesKey(msg)
 	case m.filtering:
 		return m.updateFilter(msg)
 	case m.termOpen():
@@ -752,6 +806,12 @@ func (m *model) routeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m *model) wheel(msg tea.MouseWheelMsg) bool {
 	if m.docs != nil {
 		m.docs.explain, _ = m.docs.explain.Update(msg)
+		return true
+	}
+	if m.notes != nil {
+		if !m.notes.editing {
+			m.notes.view, _ = m.notes.view.Update(msg)
+		}
 		return true
 	}
 	if m.termOpen() {

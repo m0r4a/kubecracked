@@ -231,7 +231,7 @@ func keyHints(pairs ...string) string {
 	return strings.Join(parts, theme.Dim.Render("  "))
 }
 
-// withOverlay draws the open window (docs, nodes or filters) over screen. The rows
+// withOverlay draws the open window (docs, nodes, filters or notes) over screen. The rows
 // behind the window are dimmed, so the status and key lines stay readable,
 // and the window gets a solid background so it reads well over a transparent
 // terminal.
@@ -244,6 +244,8 @@ func (m *model) withOverlay(screen string) string {
 		panel = m.viewNodes()
 	case m.filters != nil:
 		panel = m.viewFilters()
+	case m.notes != nil:
+		panel = m.viewNotes()
 	default:
 		return screen
 	}

@@ -548,7 +548,11 @@ func statsCmd(app **App) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printStatsJSON(a.Catalog, prog, st)
+				notes, err := a.Store.Notes()
+				if err != nil {
+					return err
+				}
+				return printStatsJSON(a.Catalog, prog, notes, st)
 			}
 			lipgloss.Println(tui.RenderStats(a.Catalog, prog, st, termWidth()))
 			return nil

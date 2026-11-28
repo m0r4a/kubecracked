@@ -91,7 +91,8 @@ func statsCards(cat *challenge.Catalog, st store.Stats) string {
 		card("points", fmt.Sprintf("%d / %d", st.Points, maxPts)), " ",
 		card("streak", plural(st.Streak, "day")), " ",
 		card("best streak", plural(st.BestStreak, "day")), " ",
-		card("attempts", fmt.Sprint(st.Attempts)),
+		card("attempts", fmt.Sprint(st.Attempts)), " ",
+		card("time spent", theme.Spent(st.Seconds)),
 	)
 }
 
@@ -176,6 +177,9 @@ func statsCompleted(cat *challenge.Catalog, st store.Stats, width int) string {
 		}
 		if p.CleanedAt != nil {
 			extra += " " + theme.IconCleaned + " cleaned"
+		}
+		if p.SecondsSpent > 0 {
+			extra += " " + theme.IconTime + " " + theme.Spent(p.SecondsSpent)
 		}
 		pts := fmt.Sprintf("+%d", p.Points+p.CleanupPoints)
 		line := fmt.Sprintf("  %s  %-24s %-6s %s", theme.Soft.Render(p.CompletedAt.Format("2006-01-02 15:04")),

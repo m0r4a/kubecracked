@@ -2,6 +2,7 @@
 package theme
 
 import (
+	"fmt"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -65,4 +66,15 @@ func Heat(n int) string {
 	colors := []string{"#24203f", "#4C1D95", "#6D28D9", "#8B5CF6", "#C4B5FD"}
 	i := min(n, len(colors)-1)
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(colors[i])).Render("■")
+}
+
+// Spent formats a time spent on challenges: "45s", "12m", "1h 05m".
+func Spent(seconds int) string {
+	switch {
+	case seconds < 60:
+		return fmt.Sprintf("%ds", seconds)
+	case seconds < 3600:
+		return fmt.Sprintf("%dm", seconds/60)
+	}
+	return fmt.Sprintf("%dh %02dm", seconds/3600, seconds%3600/60)
 }
