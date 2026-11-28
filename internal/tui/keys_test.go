@@ -2,6 +2,7 @@ package tui
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -19,6 +20,29 @@ import (
 // while another one is in progress: the second s must start it, not report
 // the lock again.
 func TestBypassLockWhileAnotherIsActive(t *testing.T) {
+	m := newLockTestModel(t)
+	m.Update(envMsg(kube.Env{Has: map[string]bool{}}))
+	m.Update(tea.WindowSizeMsg{Width: 110, Height: 24})
+	for i, r := range m.rows {
+		if r.ch != nil && r.ch.ID == "pods-002" {
+			m.cursor = i
+		}
+	}
+	if ch := m.selected(); ch == nil || ch.ID != "pods-002" {
+		t.Fatalf("selected %v; want pods-002", ch)
+	}
+	for _, k := range []string{"!", "s", "s"} {
+		m.handleKey(tea.KeyPressMsg{Code: rune(k[0]), Text: k})
+	}
+	if !strings.Contains(m.busy, "setting up pods-002") {
+		t.Errorf("after ! s s: busy = %q, message = %q; want pods-002 being set up", m.busy, m.msg)
+	}
+}
+
+// newLockTestModel is a model over three Pod challenges, pods-002 locked
+// by pods-001, with pods-003 in progress.
+func newLockTestModel(t *testing.T) *model {
+	t.Helper()
 	pod := func(id, extra string) *fstest.MapFile {
 		return &fstest.MapFile{Data: []byte("id: " + id + `
 title: Pod ` + id + `
@@ -46,26 +70,26 @@ solution: {script: kubectl run web --image=nginx}
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	t.Cleanup(func() { st.Close() })
 	if err := st.SetActive("pods-003"); err != nil {
 		t.Fatal(err)
 	}
 
 	m := newModel(runner.New(cat, nil, st, dir), config.Config{})
-	m.Update(envMsg(kube.Env{Has: map[string]bool{}}))
-	m.Update(tea.WindowSizeMsg{Width: 110, Height: 24})
-	for i, r := range m.rows {
-		if r.ch != nil && r.ch.ID == "pods-002" {
-			m.cursor = i
-		}
+	return m
+}
+
+func TestHideBlocked(t *testing.T) {
+	m := newLockTestModel(t)
+	listed := func() bool {
+		return slices.ContainsFunc(m.rows, func(r row) bool { return r.ch != nil && r.ch.ID == "pods-002" })
 	}
-	if ch := m.selected(); ch == nil || ch.ID != "pods-002" {
-		t.Fatalf("selected %v; want pods-002", ch)
+	if !listed() {
+		t.Fatal("pods-002 (locked) isn't listed by default")
 	}
-	for _, k := range []string{"!", "s", "s"} {
-		m.handleKey(tea.KeyPressMsg{Code: rune(k[0]), Text: k})
-	}
-	if !strings.Contains(m.busy, "setting up pods-002") {
-		t.Errorf("after ! s s: busy = %q, message = %q; want pods-002 being set up", m.busy, m.msg)
+	m.hideBlocked = true
+	m.rebuild()
+	if listed() {
+		t.Error("pods-002 (locked) is listed with blocked hidden")
 	}
 }

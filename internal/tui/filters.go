@@ -27,6 +27,7 @@ const (
 	groupType     = "type"
 	groupTag      = "tag"
 	groupCategory = "category"
+	groupShow     = "show"   // one option, on by default: list challenges locked by their prereqs
 	groupConfig   = "config" // one option: apply the config file's filters
 )
 
@@ -73,6 +74,7 @@ func (m *model) openFilters() {
 	for _, c := range m.r.Catalog.Index.Categories {
 		add(groupCategory, c.ID, c.Title)
 	}
+	add(groupShow, "blocked", "blocked")
 	add(groupConfig, "on", "config file filters")
 	m.filters = &filterPanel{options: opts, cursor: min(m.filterCursor, len(opts)-1)}
 }
@@ -84,9 +86,12 @@ func (m *model) loadFilters() {
 		return
 	}
 	for _, key := range strings.Fields(saved) {
-		if key == "config:off" {
+		switch key {
+		case "config:off":
 			m.ignoreConfig = true
-		} else {
+		case "blocked:off":
+			m.hideBlocked = true
+		default:
 			m.picks[key] = true
 		}
 	}
@@ -100,6 +105,9 @@ func (m *model) saveFilters() {
 	}
 	if m.ignoreConfig {
 		keys = append(keys, "config:off")
+	}
+	if m.hideBlocked {
+		keys = append(keys, "blocked:off")
 	}
 	slices.Sort(keys)
 	if err := m.r.Store.SetSetting(filterSetting, strings.Join(keys, " ")); err != nil {
@@ -115,8 +123,11 @@ func pickKey(group, value string) string {
 
 // picked reports whether an option is checked.
 func (m *model) picked(o filterOption) bool {
-	if o.group == groupConfig {
+	switch o.group {
+	case groupConfig:
 		return !m.ignoreConfig
+	case groupShow:
+		return !m.hideBlocked
 	}
 	return m.picks[pickKey(o.group, o.value)]
 }
@@ -139,6 +150,8 @@ func (m *model) filtersKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		o := p.options[p.cursor]
 		if o.group == groupConfig {
 			m.ignoreConfig = !m.ignoreConfig
+		} else if o.group == groupShow {
+			m.hideBlocked = !m.hideBlocked
 		} else if key := pickKey(o.group, o.value); m.picks[key] {
 			delete(m.picks, key)
 		} else {

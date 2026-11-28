@@ -78,6 +78,8 @@ type model struct {
 
 	prog   map[string]store.Progress
 	active string // the challenge in progress (store.Active); other started ones were given up
+	// hideBlocked hides challenges locked by their prereqs (filters window).
+	hideBlocked bool
 	// shellPending opens the shell (kc open) once the window size and the
 	// cluster's context are known.
 	shellPending bool
@@ -266,6 +268,9 @@ func (m *model) rebuild() {
 	for _, ch := range m.r.Catalog.Challenges {
 		p := m.prog[ch.ID]
 		if !f.Visible(ch, p.Done(), m.missing(ch)) || !m.matchesPicks(ch, p) || !matchesQuery(ch, q) {
+			continue
+		}
+		if m.hideBlocked && len(m.locked(ch)) > 0 {
 			continue
 		}
 		title := m.r.Catalog.CategoryTitle(ch.Category)

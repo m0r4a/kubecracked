@@ -26,7 +26,7 @@ You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecra
 | S | show the reference solution (points drop to 20%) |
 | r | on the challenge in progress: start it over (delete what it created, set it up again); on another one: delete what it left |
 | c | check that you cleaned up (bonus once completed) |
-| / | search - **f** filters window (space checks status, level, type, tag, category) - **F** toggle config filters |
+| / | search - **f** filters window (space checks status, level, type, tag, category; uncheck **blocked** to hide locked challenges) - **F** toggle config filters |
 | tab, 1-3 | switch views - **q** quit |
 
 ## Scoring

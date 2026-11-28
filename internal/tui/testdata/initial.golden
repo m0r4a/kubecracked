@@ -20,4 +20,4 @@
 │                                          │ │                                                               │
 ╰──────────────────────────────────────────╯ ╰───────────────────────────────────────────────────────────────╯
                                                                                                               
- s start  t shell  v verify  h hint  d docs  n nodes  a random  r reset  c cleaned?  S solution  / search     
+ s start  t shell  v verify  h hint  d docs  n nodes  [ ] category  a random  r reset  c cleaned?             
