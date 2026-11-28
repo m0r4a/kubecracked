@@ -38,6 +38,58 @@ func TestActiveChallenge(t *testing.T) {
 	check("")
 }
 
+// TestCleanedByKCLosesBonus checks that a reset or gc after completion
+// (kc deleting the objects, not the user) forfeits the cleanup bonus, while a
+// reset before completion doesn't.
+func TestCleanedByKCLosesBonus(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	points := func(Progress) int { return 30 }
+
+	// Reset before completion: nothing to forfeit yet.
+	if err := s.MarkCleanedByKC("pods-001"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordAttempt("pods-001", true, 0, 2, points); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := s.Get("pods-001"); p.CleanedByKC {
+		t.Fatalf("CleanedByKC set by a reset before completion")
+	}
+
+	// Reset after completion: the bonus is gone.
+	if err := s.MarkCleanedByKC("pods-001"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.MarkCleaned("pods-001", 6); err != nil || got {
+		t.Fatalf("MarkCleaned after kc cleaned = %v, %v; want false", got, err)
+	}
+	p, err := s.Get("pods-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.CleanedByKC || p.CleanedAt != nil || p.CleanupPoints != 0 {
+		t.Errorf("Get() = CleanedByKC %v, CleanedAt %v, %d cleanup points; want true, nil, 0", p.CleanedByKC, p.CleanedAt, p.CleanupPoints)
+	}
+
+	// A reset after the bonus was awarded changes nothing.
+	if _, err := s.RecordAttempt("pods-002", true, 0, 2, points); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.MarkCleaned("pods-002", 6); err != nil || !got {
+		t.Fatalf("MarkCleaned = %v, %v; want true", got, err)
+	}
+	if err := s.MarkCleanedByKC("pods-002"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := s.Get("pods-002"); p.CleanedByKC || p.CleanupPoints != 6 {
+		t.Errorf("after the bonus: CleanedByKC %v, %d cleanup points; want false, 6", p.CleanedByKC, p.CleanupPoints)
+	}
+}
+
 func TestCompletionAndCleanupBonusOnce(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {

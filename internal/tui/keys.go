@@ -257,6 +257,10 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.busy != "" {
 			return m, nil
 		}
+		if p := m.prog[ch.ID]; p.CleanedByKC && p.CleanedAt == nil {
+			m.setMsg(msgInfo, "kc already deleted what %s left (reset or gc), so there's no cleanup bonus", ch.ID)
+			return m, nil
+		}
 		return m, m.cleanCheck(ch)
 	case "d":
 		m.openDocs(ch)

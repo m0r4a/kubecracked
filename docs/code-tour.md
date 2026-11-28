@@ -129,7 +129,8 @@ The heart of the project, and the piece most worth reading carefully. Full detai
 - **`RecordAttempt(id, passed, failed, total, points)`** inserts the attempt. If it passed and the challenge wasn't
   done, it sets `completed_at` and stores the result of the `points` callback, which receives the current
   `Progress` (hints, solution flag). It returns `true` exactly once: when this attempt completed the challenge.
-- **`MarkCleaned`** awards the cleanup bonus once, and only after completion.
+- **`MarkCleaned`** awards the cleanup bonus once, and only after completion, unless **`MarkCleanedByKC`** (called by
+  `runner.Reset`) recorded that kc deleted the objects first.
 - **`Active` / `SetActive` / `ClearActive`**: the one challenge in progress (`state` table). The runner sets it in
   `Start` and clears it in `Reset` and on a passing `Verify`; the TUI's `s` and `kc start` (`giveUpActive`, with
   `--give-up`) refuse to start another one until the user gives up on it, which resets it.

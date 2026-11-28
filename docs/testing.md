@@ -24,7 +24,7 @@ The rest, by package:
 |---|---|---|
 | `challenge` | `loader_test.go`, `model_test.go`, `catalog_test.go` | sort order from `categories.yaml`, duplicate ids and unknown fields (`fstest.MapFS`), `Validate` (docs, `files:` paths), per-check problems, the embedded catalog lints clean |
 | `config` | `config_test.go` | `Filters.Allows/Visible/Active`, `Expand`, strict `Load` errors |
-| `store` | `store_test.go` | active challenge, completion once, cleanup bonus, `streaks` (gaps, yesterday, DST), migrations |
+| `store` | `store_test.go` | active challenge, completion once, cleanup bonus (lost after a kc reset), `streaks` (gaps, yesterday, DST), migrations |
 | `runner` | `points_test.go`, `steps_test.go`, `tip_test.go` | points with hints and the solution, the "how to solve" steps, the "did you apply it?" tip |
 | `kube` | `exec_test.go`, `resolve_test.go` | scripts run every line (`bash -c`, not stdin), `Resolve` (plural, `x.group`, `x.version.group`, scope) |
 | `verify` | `checks_test.go`, `assert_test.go`, `engine_test.go` | `resource` (get, selector, any/all, count, absent), `can-i`, `file`, `answer` (fixed and `fromResource`), `script`, `StopOnFail` |

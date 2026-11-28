@@ -378,6 +378,13 @@ func cleanedCmd(app **App) *cobra.Command {
 		Short:   "Verify you cleaned up after a completed challenge (bonus points)",
 		Args:    cobra.ExactArgs(1),
 		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			p, err := a.Store.Get(ch.ID)
+			if err != nil {
+				return err
+			}
+			if p.CleanedByKC && p.CleanedAt == nil {
+				return fmt.Errorf("kc already deleted what %s left (reset or gc), so there's no cleanup bonus", ch.ID)
+			}
 			r, err := a.Runner()
 			if err != nil {
 				return err

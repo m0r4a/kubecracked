@@ -56,6 +56,7 @@ var migrations = []string{
 		max_score   INTEGER NOT NULL DEFAULT 0
 	)`,
 	`ALTER TABLE progress ADD COLUMN task INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE progress ADD COLUMN cleaned_by_kc INTEGER NOT NULL DEFAULT 0`,
 }
 
 // Store is the progress database.
@@ -74,6 +75,10 @@ type Progress struct {
 	Attempts       int
 	// Task is the current task (0-based) of a challenge with tasks.
 	Task int
+	// CleanedByKC is set when kc deleted the challenge's objects (reset, gc)
+	// after it was completed and before the user cleaned up: the cleanup
+	// bonus is lost.
+	CleanedByKC bool
 }
 
 // Done reports whether the challenge was completed.
@@ -229,8 +234,18 @@ func (s *Store) setState(key, value string) error {
 // only after completion. It reports whether the bonus was awarded now.
 func (s *Store) MarkCleaned(id string, bonus int) (bool, error) {
 	res, err := s.db.Exec(`UPDATE progress SET cleaned_at = ?, cleanup_points = ?
-		WHERE challenge_id = ? AND completed_at IS NOT NULL AND cleaned_at IS NULL`, now(), bonus, id)
+		WHERE challenge_id = ? AND completed_at IS NOT NULL AND cleaned_at IS NULL AND cleaned_by_kc = 0`,
+		now(), bonus, id)
 	return updatedOne(res, err)
+}
+
+// MarkCleanedByKC records that kc, not the user, deleted what a completed
+// challenge left, so its cleanup bonus can no longer be earned. It does
+// nothing if the challenge isn't completed or the bonus was already awarded.
+func (s *Store) MarkCleanedByKC(id string) error {
+	_, err := s.db.Exec(`UPDATE progress SET cleaned_by_kc = 1
+		WHERE challenge_id = ? AND completed_at IS NOT NULL AND cleaned_at IS NULL`, id)
+	return err
 }
 
 // UseHint records that the first n hints were revealed.
@@ -264,7 +279,8 @@ func (s *Store) ResetProgress(id string) error {
 
 const selectProgress = `
 	SELECT p.challenge_id, p.started_at, p.completed_at, p.cleaned_at, p.hints_used, p.solution_viewed,
-	       p.points, p.cleanup_points, (SELECT COUNT(*) FROM attempts a WHERE a.challenge_id = p.challenge_id), p.task
+	       p.points, p.cleanup_points, (SELECT COUNT(*) FROM attempts a WHERE a.challenge_id = p.challenge_id), p.task,
+	       p.cleaned_by_kc
 	FROM progress p`
 
 // scanner is a *sql.Row or *sql.Rows.
@@ -274,7 +290,7 @@ func scanProgress(sc scanner) (Progress, error) {
 	var p Progress
 	var started, completed, cleaned sql.NullTime
 	err := sc.Scan(&p.ChallengeID, &started, &completed, &cleaned, &p.HintsUsed, &p.SolutionViewed,
-		&p.Points, &p.CleanupPoints, &p.Attempts, &p.Task)
+		&p.Points, &p.CleanupPoints, &p.Attempts, &p.Task, &p.CleanedByKC)
 	p.StartedAt, p.CompletedAt, p.CleanedAt = localTime(started), localTime(completed), localTime(cleaned)
 	return p, err
 }

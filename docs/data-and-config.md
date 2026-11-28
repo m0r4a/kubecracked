@@ -40,7 +40,8 @@ CREATE TABLE progress (
   solution_viewed INTEGER NOT NULL DEFAULT 0,
   points          INTEGER NOT NULL DEFAULT 0,   -- frozen at completion
   cleanup_points  INTEGER NOT NULL DEFAULT 0,
-  task            INTEGER NOT NULL DEFAULT 0     -- migration 2: current task (0-based) of a challenge with tasks
+  task            INTEGER NOT NULL DEFAULT 0,    -- migration 2: current task (0-based) of a challenge with tasks
+  cleaned_by_kc   INTEGER NOT NULL DEFAULT 0     -- migration 3: kc reset it after completion, before the bonus
 );
 
 CREATE TABLE state (                   -- small key/value store
@@ -94,6 +95,9 @@ points  = max(1, round(base × factor))       stored at completion, never recomp
 
 cleanup bonus = difficulty × 2  (once, only after completion, via `kc cleaned` / TUI "c")
 ```
+
+The bonus rewards cleaning up yourself: a reset (`kc reset`, TUI `r`, `kc gc`, giving up, an exam) of a completed
+challenge that wasn't cleaned yet sets `cleaned_by_kc`, and the bonus can't be earned after that.
 
 Hints and solutions viewed **after** completion cost nothing (the TUI and CLI skip the confirmation then).
 

@@ -489,7 +489,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				delete(m.reports, msg.id)
 				delete(m.tips, msg.id)
 			case "reset":
-				m.setMsg(msgOK, "reset done - press c to confirm it's clean")
+				m.setMsg(msgOK, "reset done")
 				delete(m.reports, msg.id)
 				delete(m.tips, msg.id)
 				delete(m.cleanups, msg.id)

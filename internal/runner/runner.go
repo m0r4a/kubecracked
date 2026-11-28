@@ -338,6 +338,11 @@ func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspa
 		}
 	}
 	errs = append(errs, r.deleteAll(ctx, ch, log)...)
+	// kc did the cleaning, so a completed challenge can't earn the cleanup
+	// bonus any more.
+	if err := r.Store.MarkCleanedByKC(ch.ID); err != nil {
+		errs = append(errs, err)
+	}
 	if wipeWorkspace {
 		log("removing workspace")
 		if err := os.RemoveAll(r.Workspace(ch)); err != nil {
@@ -560,7 +565,7 @@ func manifestFiles(dir string) []string {
 }
 
 // VerifyCleanup checks that the challenge's resources are gone and awards the
-// cleanup bonus.
+// cleanup bonus, unless kc deleted them (see store.Progress.CleanedByKC).
 func (r *Runner) VerifyCleanup(ctx context.Context, ch *challenge.Challenge) (verify.Report, bool, error) {
 	rep := r.Engine.VerifyCleanup(ctx, ch, verify.Options{NoWait: true})
 	if !rep.Passed() {
