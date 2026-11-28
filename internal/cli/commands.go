@@ -98,8 +98,17 @@ func listCmd(app **App) *cobra.Command {
 		Use:     "list",
 		Aliases: []string{"ls"},
 		Short:   "List challenges",
+		Example: `  kc list                        # what your config's filters show
+  kc list -c networking          # one category (a wrong name lists the valid ones)
+  kc list -t troubleshoot        # one type: ` + strings.Join(challenge.KnownTypes, ", ") + `
+  kc list -s todo --min 3 --max 5
+  kc list --all                  # ignore the config's filters`,
+		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			a := *app
+			if err := checkListFlags(a.Catalog, category, typ, status); err != nil {
+				return err
+			}
 			prog, err := a.Store.All()
 			if err != nil {
 				return err
@@ -153,13 +162,34 @@ func listCmd(app **App) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&category, "category", "c", "", "filter by category")
-	cmd.Flags().StringVarP(&status, "status", "s", "", "done | todo")
-	cmd.Flags().StringVarP(&typ, "type", "t", "", "filter by challenge type")
+	cmd.Flags().StringVarP(&category, "category", "c", "", "only this category (workloads, networking, ...)")
+	cmd.Flags().StringVarP(&status, "status", "s", "", "done or todo")
+	cmd.Flags().StringVarP(&typ, "type", "t", "", "only this challenge type (build, fix, troubleshoot, ...)")
 	cmd.Flags().IntVar(&minD, "min", 0, "minimum difficulty")
 	cmd.Flags().IntVar(&maxD, "max", 0, "maximum difficulty")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "ignore filters from the config file")
 	return cmd
+}
+
+// checkListFlags rejects a category, type or status kc list doesn't know,
+// listing the valid values: an unknown one would just show nothing.
+func checkListFlags(cat *challenge.Catalog, category, typ, status string) error {
+	if category != "" {
+		var ids []string
+		for _, c := range cat.Index.Categories {
+			ids = append(ids, c.ID)
+		}
+		if !slices.Contains(ids, category) {
+			return fmt.Errorf("unknown category %q (categories: %s)", category, strings.Join(ids, ", "))
+		}
+	}
+	if typ != "" && !slices.Contains(challenge.KnownTypes, typ) {
+		return fmt.Errorf("unknown type %q (types: %s)", typ, strings.Join(challenge.KnownTypes, ", "))
+	}
+	if status != "" && status != "done" && status != "todo" {
+		return fmt.Errorf("unknown status %q (done or todo)", status)
+	}
+	return nil
 }
 
 // showCmd is `kc show`: a challenge's description, with the hints and docs
@@ -492,7 +522,11 @@ func statsCmd(app **App) *cobra.Command {
 func doctorCmd(app **App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
-		Short: "Check the cluster and tools",
+		Short: "Check what your cluster and machine support, and which challenges that leaves out",
+		Long: "doctor connects to the cluster kc uses (mode, context, version, nodes) and probes every feature a\n" +
+			"challenge can require: Cilium, helm, metrics-server, an IngressClass, a default StorageClass, Gateway API,\n" +
+			"2+ workers, internet access, node changes and node access. For each one it says how many challenges need it\n" +
+			"and, when it's missing, how to get it. Challenges that need a missing feature can't start.",
 		RunE: func(*cobra.Command, []string) error {
 			a := *app
 			k, err := a.Kube()
