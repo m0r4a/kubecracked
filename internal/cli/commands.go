@@ -490,16 +490,45 @@ func pathCmd(app **App) *cobra.Command {
 	}
 }
 
-// forgetCmd is `kc forget`: it erases a challenge's progress.
+// forgetCmd is `kc forget`: it erases a challenge's progress, or everyone's
+// with --all.
 func forgetCmd(app **App) *cobra.Command {
-	return &cobra.Command{
-		Use:   "forget <id>",
-		Short: "Erase recorded progress for a challenge",
-		Args:  exactArgs(1),
-		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
-			return a.Store.ResetProgress(ch.ID)
-		}),
+	var all, yes bool
+	cmd := &cobra.Command{
+		Use:   "forget <id> | --all",
+		Short: "Erase recorded progress for a challenge (--all: for every challenge)",
+		Long: "forget erases the recorded progress (attempts, completion, hints, points) of a challenge.\n" +
+			"With --all it erases every challenge's progress, the exams and the streaks: a fresh start.\n" +
+			"It doesn't touch the cluster or your workspace files. Run kc gc first, while kc still knows\n" +
+			"which challenges you started, so nothing is left behind in the cluster.",
+		Example: `  kc forget pods-013
+  kc gc && kc forget --all`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !all {
+				if err := exactArgs(1)(cmd, args); err != nil {
+					return err
+				}
+				return withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+					return a.Store.ResetProgress(ch.ID)
+				})(cmd, args)
+			}
+			if len(args) > 0 {
+				return errors.New("--all takes no challenge id")
+			}
+			a := *app
+			if !yes && !confirm("Erase the progress of every challenge, the exams and the streaks? (run kc gc first)") {
+				return nil
+			}
+			if err := a.Store.ResetAllProgress(); err != nil {
+				return err
+			}
+			lipgloss.Println(theme.Ok.Render(theme.IconPass + " all progress erased"))
+			return nil
+		},
 	}
+	cmd.Flags().BoolVar(&all, "all", false, "erase the progress of every challenge")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask for confirmation")
+	return cmd
 }
 
 // statsCmd is `kc stats`: the progress dashboard, or JSON with --json.

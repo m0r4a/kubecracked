@@ -191,3 +191,46 @@ func TestMigrations(t *testing.T) {
 		t.Errorf("column from migration 1 missing: %v", err)
 	}
 }
+
+// TestResetAllProgress checks that forgetting everything leaves an empty
+// history but keeps the settings.
+func TestResetAllProgress(t *testing.T) {
+	s := newStore(t)
+	steps := []error{
+		s.MarkStarted("pods-001"),
+		s.SetActive("pods-001"),
+		s.SetDaily("2026-11-27", "pods-001"),
+		s.SetSetting("tui.filters", "tag:cka"),
+	}
+	_, err := s.RecordAttempt("pods-001", true, 0, 1, func(Progress) int { return 10 })
+	steps = append(steps, err)
+	_, err = s.StartExam([]string{"svc-001"}, time.Now().Add(time.Hour))
+	steps = append(steps, err)
+	for _, err := range steps {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.ResetAllProgress(); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := s.All(); err != nil || len(all) != 0 {
+		t.Errorf("All() = %v, %v; want empty", all, err)
+	}
+	if st, err := s.Stats(); err != nil || st.Points != 0 {
+		t.Errorf("Stats() = %+v, %v; want no points", st, err)
+	}
+	if id, _ := s.Active(); id != "" {
+		t.Errorf("Active() = %q; want none", id)
+	}
+	if id, _ := s.Daily("2026-11-27"); id != "" {
+		t.Errorf("Daily() = %q; want none", id)
+	}
+	if _, ok, _ := s.CurrentExam(); ok {
+		t.Error("an exam survived")
+	}
+	if v, _ := s.Setting("tui.filters"); v != "tag:cka" {
+		t.Errorf("Setting(tui.filters) = %q; want it kept", v)
+	}
+}

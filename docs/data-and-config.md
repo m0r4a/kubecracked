@@ -54,6 +54,8 @@ CREATE TABLE state (                   -- small key/value store
 -- key 'daily:YYYY-MM-DD': the challenge `kc daily` picked that day, so it stays the same all day.
 -- key 'setting:<name>': values kept between runs (store.Setting), e.g. 'setting:tui.filters', the options
 -- checked in the TUI filters window ("status:todo tag:cka config:off").
+-- `kc forget --all` (store.ResetAllProgress) empties progress, attempts and exams and every state key
+-- except 'setting:*': preferences aren't progress.
 
 CREATE TABLE exams (                   -- migration 1: kc exam
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

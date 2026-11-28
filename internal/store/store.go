@@ -286,6 +286,29 @@ func (s *Store) ResetProgress(id string) error {
 	return s.ClearActive(id)
 }
 
+// ResetAllProgress forgets every challenge, attempt and exam, the challenge in
+// progress and the daily picks (used by `kc forget --all`). Settings
+// ('setting:*' keys, e.g. the TUI filters) are preferences, not progress, and
+// stay.
+func (s *Store) ResetAllProgress() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return wrap(err, "forgetting all progress")
+	}
+	for _, q := range []string{
+		`DELETE FROM progress`,
+		`DELETE FROM attempts`,
+		`DELETE FROM exams`,
+		`DELETE FROM state WHERE key NOT LIKE 'setting:%'`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			tx.Rollback()
+			return wrap(err, "forgetting all progress")
+		}
+	}
+	return wrap(tx.Commit(), "forgetting all progress")
+}
+
 const selectProgress = `
 	SELECT p.challenge_id, p.started_at, p.completed_at, p.cleaned_at, p.hints_used, p.solution_viewed,
 	       p.points, p.cleanup_points, (SELECT COUNT(*) FROM attempts a WHERE a.challenge_id = p.challenge_id), p.task,
