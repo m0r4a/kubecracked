@@ -60,6 +60,12 @@ var migrations = []string{
 	)`,
 	`ALTER TABLE progress ADD COLUMN task INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE progress ADD COLUMN cleaned_by_kc INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE progress ADD COLUMN seconds_spent INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE notes (
+		challenge_id TEXT PRIMARY KEY,
+		body         TEXT NOT NULL,
+		updated_at   TIMESTAMP NOT NULL
+	)`,
 }
 
 // Store is the progress database.
@@ -82,6 +88,8 @@ type Progress struct {
 	// after it was completed and before the user cleaned up: the cleanup
 	// bonus is lost.
 	CleanedByKC bool
+	// SecondsSpent is the time spent in the challenge's shell in the TUI.
+	SecondsSpent int
 }
 
 // Done reports whether the challenge was completed.
@@ -275,7 +283,8 @@ func (s *Store) ViewSolution(id string) error {
 	return wrap(err, "recording the solution view of %s", id)
 }
 
-// ResetProgress forgets everything about a challenge (used by `kc forget`).
+// ResetProgress forgets the progress of a challenge (used by `kc forget`). Its
+// notes stay: they're the user's own writing.
 func (s *Store) ResetProgress(id string) error {
 	if _, err := s.db.Exec(`DELETE FROM progress WHERE challenge_id = ?`, id); err != nil {
 		return wrap(err, "forgetting %s", id)
@@ -289,7 +298,7 @@ func (s *Store) ResetProgress(id string) error {
 // ResetAllProgress forgets every challenge, attempt and exam, the challenge in
 // progress and the daily picks (used by `kc forget --all`). Settings
 // ('setting:*' keys, e.g. the TUI filters) are preferences, not progress, and
-// stay.
+// stay, like the notes, which are the user's own writing.
 func (s *Store) ResetAllProgress() error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -312,7 +321,7 @@ func (s *Store) ResetAllProgress() error {
 const selectProgress = `
 	SELECT p.challenge_id, p.started_at, p.completed_at, p.cleaned_at, p.hints_used, p.solution_viewed,
 	       p.points, p.cleanup_points, (SELECT COUNT(*) FROM attempts a WHERE a.challenge_id = p.challenge_id), p.task,
-	       p.cleaned_by_kc
+	       p.cleaned_by_kc, p.seconds_spent
 	FROM progress p`
 
 // scanner is a *sql.Row or *sql.Rows.
@@ -322,7 +331,7 @@ func scanProgress(sc scanner) (Progress, error) {
 	var p Progress
 	var started, completed, cleaned sql.NullTime
 	err := sc.Scan(&p.ChallengeID, &started, &completed, &cleaned, &p.HintsUsed, &p.SolutionViewed,
-		&p.Points, &p.CleanupPoints, &p.Attempts, &p.Task, &p.CleanedByKC)
+		&p.Points, &p.CleanupPoints, &p.Attempts, &p.Task, &p.CleanedByKC, &p.SecondsSpent)
 	p.StartedAt, p.CompletedAt, p.CleanedAt = localTime(started), localTime(completed), localTime(cleaned)
 	return p, err
 }
@@ -368,6 +377,7 @@ type Stats struct {
 	Completed  int
 	Points     int
 	Attempts   int
+	Seconds    int // time spent in challenge shells, in total
 	Streak     int
 	BestStreak int
 	PerDay     map[string]int // YYYY-MM-DD -> completions
@@ -383,6 +393,7 @@ func (s *Store) Stats() (Stats, error) {
 	st := Stats{PerDay: map[string]int{}}
 	for _, p := range all {
 		st.Attempts += p.Attempts
+		st.Seconds += p.SecondsSpent
 		st.Points += p.Points + p.CleanupPoints
 		if p.Done() {
 			st.Completed++
@@ -498,4 +509,42 @@ func (s *Store) SetTask(id string, task int) error {
 	}
 	_, err := s.db.Exec(`UPDATE progress SET task = ? WHERE challenge_id = ?`, task, id)
 	return wrap(err, "saving the task of %s", id)
+}
+
+// AddTime adds seconds to the time spent on a challenge.
+func (s *Store) AddTime(id string, seconds int) error {
+	if err := s.ensure(id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE progress SET seconds_spent = seconds_spent + ? WHERE challenge_id = ?`, seconds, id)
+	return wrap(err, "saving the time spent on %s", id)
+}
+
+// Notes returns the notes of every challenge that has some, by id.
+func (s *Store) Notes() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT challenge_id, body FROM notes`)
+	if err != nil {
+		return nil, wrap(err, "reading notes")
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, body string
+		if err := rows.Scan(&id, &body); err != nil {
+			return nil, wrap(err, "reading notes")
+		}
+		out[id] = body
+	}
+	return out, wrap(rows.Err(), "reading notes")
+}
+
+// SetNote stores the notes of a challenge. Blank notes are deleted.
+func (s *Store) SetNote(id, body string) error {
+	if strings.TrimSpace(body) == "" {
+		_, err := s.db.Exec(`DELETE FROM notes WHERE challenge_id = ?`, id)
+		return wrap(err, "deleting the notes of %s", id)
+	}
+	_, err := s.db.Exec(`INSERT INTO notes(challenge_id, body, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(challenge_id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`, id, body, now())
+	return wrap(err, "saving the notes of %s", id)
 }

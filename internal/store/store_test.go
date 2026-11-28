@@ -201,6 +201,7 @@ func TestResetAllProgress(t *testing.T) {
 		s.SetActive("pods-001"),
 		s.SetDaily("2026-11-27", "pods-001"),
 		s.SetSetting("tui.filters", "tag:cka"),
+		s.SetNote("pods-001", "use kubectl run"),
 	}
 	_, err := s.RecordAttempt("pods-001", true, 0, 1, func(Progress) int { return 10 })
 	steps = append(steps, err)
@@ -232,5 +233,36 @@ func TestResetAllProgress(t *testing.T) {
 	}
 	if v, _ := s.Setting("tui.filters"); v != "tag:cka" {
 		t.Errorf("Setting(tui.filters) = %q; want it kept", v)
+	}
+	if n, _ := s.Notes(); n["pods-001"] != "use kubectl run" {
+		t.Errorf("Notes() = %v; want the notes kept", n)
+	}
+}
+
+// TestTimeAndNotes checks that time adds up and that blank notes are deleted.
+func TestTimeAndNotes(t *testing.T) {
+	s := newStore(t)
+	for _, secs := range []int{40, 2} {
+		if err := s.AddTime("pods-001", secs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, err := s.Get("pods-001"); err != nil || p.SecondsSpent != 42 {
+		t.Errorf("SecondsSpent = %d, %v; want 42", p.SecondsSpent, err)
+	}
+
+	for _, body := range []string{"first", "second"} {
+		if err := s.SetNote("pods-001", body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.Notes(); err != nil || n["pods-001"] != "second" {
+		t.Errorf("Notes() = %v, %v; want pods-001: second", n, err)
+	}
+	if err := s.SetNote("pods-001", "  \n"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Notes(); err != nil || len(n) != 0 {
+		t.Errorf("Notes() after blank notes = %v, %v; want none", n, err)
 	}
 }
