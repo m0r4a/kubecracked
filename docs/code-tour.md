@@ -266,8 +266,9 @@ knowing:
   real exam, then clears the active challenge and stores the exam (`exams` table). `kc exam` shows the time left,
   `kc exam end` verifies every task (a normal verify, so passing ones count as completed), stores the score and
   resets them (`--keep` doesn't).
-- `kc gc`: runs every challenge's cleanup check (`Engine.VerifyCleanup`, 8 at a time, without awarding the
-  bonus), lists the dirty ones plus namespaces labelled for ids no longer in the catalog, and after a confirmation
+- `kc gc`: runs the cleanup check (`Engine.VerifyCleanup`, 8 at a time, without awarding the bonus) of the
+  challenges that can have left something (`gcCandidates`: started in the progress DB, or their namespace exists;
+  a never-started challenge has nothing to clean), lists the dirty ones plus namespaces labelled for ids no longer in the catalog, and after a confirmation
   resets them. The challenge in progress is skipped.
 
 ### `config_cmd.go`

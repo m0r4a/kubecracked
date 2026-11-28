@@ -13,14 +13,16 @@ import (
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
 	"github.com/m0r4a/kubecracked/internal/runner"
+	"github.com/m0r4a/kubecracked/internal/store"
 	"github.com/m0r4a/kubecracked/internal/theme"
 	"github.com/m0r4a/kubecracked/internal/verify"
 )
 
 // gcCmd is `kc gc`: find what challenges left in the cluster (abandoned
-// without a reset) and reset them. It runs each challenge's cleanup check, the
-// one behind `kc cleaned`, and resets the ones that aren't clean. The
-// challenge in progress is left alone.
+// without a reset) and reset them. It runs the cleanup check, the one behind
+// `kc cleaned`, of the challenges that can have left something (gcCandidates)
+// and resets the ones that aren't clean. The challenge in progress is left
+// alone.
 func gcCmd(app **App) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
@@ -40,8 +42,16 @@ func gcCmd(app **App) *cobra.Command {
 			ctx, cancel := signalCtx(0)
 			defer cancel()
 
-			lipgloss.Println(theme.Dim.Render(fmt.Sprintf("checking %d challenges…", len(a.Catalog.Challenges))))
-			dirty := leftovers(ctx, r, active)
+			prog, err := a.Store.All()
+			if err != nil {
+				return err
+			}
+			candidates, err := gcCandidates(ctx, r, prog, active)
+			if err != nil {
+				return err
+			}
+			lipgloss.Println(theme.Dim.Render(fmt.Sprintf("checking the %d challenges you started or whose namespace exists…", len(candidates))))
+			dirty := leftovers(ctx, r, candidates)
 			orphans, err := orphanNamespaces(ctx, r)
 			if err != nil {
 				return err
@@ -86,16 +96,42 @@ type leftover struct {
 	left []string // names of the failed cleanup checks
 }
 
-// leftovers runs the cleanup check of every challenge but active, 8 at a
-// time, and returns the ones that aren't clean, in catalog order.
-func leftovers(ctx context.Context, r *runner.Runner, active string) []leftover {
-	found := make([]*leftover, len(r.Catalog.Challenges))
-	sem := make(chan struct{}, 8)
-	var wg sync.WaitGroup
-	for i, ch := range r.Catalog.Challenges {
+// gcCandidates lists the challenges, but active, that can have left
+// something in the cluster: the ones started (in this progress database) and
+// the ones whose namespace exists. A challenge never started has nothing to
+// clean, so the full cleanup check (helm, scripts) runs only for these.
+func gcCandidates(ctx context.Context, r *runner.Runner, prog map[string]store.Progress, active string) ([]*challenge.Challenge, error) {
+	list, err := r.Kube.Typed.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	exists := map[string]bool{}
+	for _, ns := range list.Items {
+		exists[ns.Name] = true
+	}
+	var out []*challenge.Challenge
+	for _, ch := range r.Catalog.Challenges {
 		if ch.ID == active {
 			continue
 		}
+		left := prog[ch.ID].Started() || exists[ch.NS()]
+		for _, ns := range ch.Cleanup.Namespaces {
+			left = left || exists[ns]
+		}
+		if left {
+			out = append(out, ch)
+		}
+	}
+	return out, nil
+}
+
+// leftovers runs the cleanup check of chs, 8 at a time, and returns the ones
+// that aren't clean, in order.
+func leftovers(ctx context.Context, r *runner.Runner, chs []*challenge.Challenge) []leftover {
+	found := make([]*leftover, len(chs))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, ch := range chs {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
