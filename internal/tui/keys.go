@@ -117,7 +117,9 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.setMsg(msgError, "your cluster lacks: %s (kc doctor)", strings.Join(miss, ", "))
 			return m, nil
 		}
-		if lk := m.locked(ch); len(lk) > 0 && confirm != "!"+ch.ID {
+		// The lock is bypassed by ! just before, or by the second s that
+		// confirms giving up the active one (the first s got past this check).
+		if lk := m.locked(ch); len(lk) > 0 && confirm != "!"+ch.ID && confirm != "s"+ch.ID {
 			m.setMsg(msgError, "locked, complete %s first (or press ! then s to start anyway)", strings.Join(lk, ", "))
 			return m, nil
 		}
