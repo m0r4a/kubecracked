@@ -36,6 +36,8 @@ kc                 # open the TUI
 kc doctor          # what your cluster supports (cilium, helm, metrics, ingress, default storage)
 kc list --min 3 --max 6
 kc start pods-001  # creates kc-pods-001 and ~/kubecracked/workspace/pods-001
+kc status          # what's in progress, and the cleanup bonus still open
+kc open            # the TUI, straight into the shell of the challenge in progress
 kc verify         # verify, hint, reset, show and path work on the challenge in progress
 kc hint --yes      # each new hint costs points, without --yes it only says how many
 kc reset           # start the challenge in progress over

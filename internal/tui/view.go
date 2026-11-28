@@ -301,6 +301,9 @@ func (m *model) viewTabs() string {
 		}
 	}
 	extra := ""
+	if m.active != "" {
+		extra = "  " + theme.Accent.Render(theme.IconStarted+" in progress: "+m.active)
+	}
 	if m.tab == tabChallenges {
 		var tags []string
 		if picks := m.describePicks(); picks != "" {
@@ -314,7 +317,7 @@ func (m *model) viewTabs() string {
 			tags = append(tags, "config filters off")
 		}
 		if len(tags) > 0 {
-			extra = "  " + theme.Dim.Render(strings.Join(tags, " - "))
+			extra += "  " + theme.Dim.Render(strings.Join(tags, " - "))
 		}
 	}
 	return strings.Join(parts, " ") + extra

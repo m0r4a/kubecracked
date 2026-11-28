@@ -110,6 +110,10 @@ func (m *model) reset(ch *challenge.Challenge) tea.Cmd {
 }
 ```
 
+The TUI opens with the cursor on the challenge in progress, which the tab row names (`in progress: <id>`).
+`kc open [id]` passes `tui.Options{Select, Shell}`: the shell opens as soon as the window size and the probe's
+context are known (`openPendingShell`).
+
 Only one operation runs at a time: keys that start operations do nothing while `m.busy != ""`.
 
 Pressing `s` on the active challenge only says it's already in progress: running the setup over the user's work

@@ -48,7 +48,7 @@ func Execute() error {
 			return err
 		},
 		RunE: func(*cobra.Command, []string) error {
-			return openTUI(app)
+			return openTUI(app, tui.Options{})
 		},
 	}
 	// Not a PersistentPostRun: cobra skips it when a command fails.
@@ -68,14 +68,14 @@ func Execute() error {
 		configCmd(&app, &o), clusterCmd(&app),
 		listCmd(&app), showCmd(&app), startCmd(&app), verifyCmd(&app), hintCmd(&app), solutionCmd(&app),
 		resetCmd(&app), cleanedCmd(&app), pathCmd(&app), forgetCmd(&app), statsCmd(&app), doctorCmd(&app), lintCmd(&app),
-		nextCmd(&app), dailyCmd(&app), examCmd(&app), gcCmd(&app), devCmd(&app),
+		nextCmd(&app), dailyCmd(&app), examCmd(&app), gcCmd(&app), devCmd(&app), openCmd(&app), statusCmd(&app),
 	)
 	return root.Execute()
 }
 
 // openTUI is plain `kc`: it offers to create the kind cluster on the first
 // run, then opens the TUI.
-func openTUI(a *App) error {
+func openTUI(a *App, o tui.Options) error {
 	r, err := a.Runner()
 	if errors.Is(err, ErrNoCluster) && confirm("No kubecracked cluster yet. Create it now with kind? (takes a few minutes)") {
 		if err := clusterUp(a, cluster.Options{}); err != nil {
@@ -86,7 +86,19 @@ func openTUI(a *App) error {
 	if err != nil {
 		return err
 	}
-	return tui.Run(r, a.Config)
+	return tui.Run(r, a.Config, o)
+}
+
+// openCmd is `kc open`: the TUI with a challenge's shell already open.
+func openCmd(app **App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "open [id]",
+		Short: "Open the TUI in the shell of a challenge (default: the one in progress)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: withChallenge(app, func(a *App, ch *challenge.Challenge) error {
+			return openTUI(a, tui.Options{Select: ch.ID, Shell: true})
+		}),
+	}
 }
 
 // listCmd is `kc list`: the catalog, filtered by the config and the flags.

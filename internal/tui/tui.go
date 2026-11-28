@@ -78,7 +78,10 @@ type model struct {
 
 	prog   map[string]store.Progress
 	active string // the challenge in progress (store.Active); other started ones were given up
-	stats  store.Stats
+	// shellPending opens the shell (kc open) once the window size and the
+	// cluster's context are known.
+	shellPending bool
+	stats        store.Stats
 
 	rows   []row
 	cursor int
@@ -146,8 +149,24 @@ type (
 )
 
 // Run starts the TUI.
-func Run(r *runner.Runner, cfg config.Config) error {
+// Options choose where the TUI opens.
+type Options struct {
+	// Select is the challenge to put the cursor on. Empty means the one in
+	// progress, if it's listed.
+	Select string
+	// Shell opens the embedded shell of the selected challenge right away.
+	Shell bool
+}
+
+// Run opens the TUI and returns when the user quits.
+func Run(r *runner.Runner, cfg config.Config, o Options) error {
 	m := newModel(r, cfg)
+	id := o.Select
+	if id == "" {
+		id = m.active
+	}
+	m.selectID(id)
+	m.shellPending = o.Shell
 	_, err := tea.NewProgram(m).Run()
 	if m.term != nil {
 		m.term.kill()
@@ -308,6 +327,28 @@ func (m *model) move(delta int) {
 	m.selectRow(i)
 }
 
+// selectID moves the cursor to challenge id, if it's listed.
+func (m *model) selectID(id string) {
+	if i := slices.IndexFunc(m.rows, func(r row) bool { return r.ch != nil && r.ch.ID == id && r.task == 0 }); i >= 0 {
+		m.selectRow(i)
+	}
+}
+
+// openPendingShell opens the shell kc open asked for, once there's a window
+// to size it and the probe said which context kc uses.
+func (m *model) openPendingShell() tea.Cmd {
+	if !m.shellPending || m.width == 0 || (!m.envLoaded && m.env.Err == nil) {
+		return nil
+	}
+	m.shellPending = false
+	ch := m.selected()
+	if ch == nil || !m.hasWorkspace(ch) {
+		m.setMsg(msgError, "start the challenge first (s), then t opens its shell")
+		return nil
+	}
+	return m.openTerm(ch)
+}
+
 // selectRow moves the cursor to row i, a challenge or one of its tasks, and
 // shows the tasks of that challenge.
 func (m *model) selectRow(i int) {
@@ -459,7 +500,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.mdCache = map[string]string{}
 		m.layout()
 		m.layoutDocs()
-		return m, nil
+		return m, m.openPendingShell()
 
 	case spinner.TickMsg:
 		if m.busy == "" {
@@ -476,7 +517,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setMsg(msgError, "cluster unreachable: %v", m.env.Err)
 		}
 		m.rebuild()
-		return m, nil
+		return m, m.openPendingShell()
 
 	case opMsg:
 		m.opDone(msg)
