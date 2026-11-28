@@ -317,6 +317,62 @@ func (r *Runner) Steps(ch *challenge.Challenge) []Step {
 	}
 }
 
+// StartOver resets ch and sets it up again: same challenge, fresh state. A
+// challenge of the running exam stays inactive afterwards, like the rest of
+// the exam.
+func (r *Runner) StartOver(ctx context.Context, ch *challenge.Challenge, log Log) error {
+	if err := r.Reset(ctx, ch, false, log); err != nil {
+		return err
+	}
+	if err := r.Start(ctx, ch, log); err != nil {
+		return err
+	}
+	e, running, err := r.Store.CurrentExam()
+	if err != nil || !running || !slices.Contains(e.Challenges, ch.ID) {
+		return err
+	}
+	return r.Store.ClearActive(ch.ID)
+}
+
+// ExamTask is how one challenge of an exam went.
+type ExamTask struct {
+	Challenge *challenge.Challenge
+	Passed    bool
+}
+
+// ExamResult is how an exam went.
+type ExamResult struct {
+	Tasks           []ExamTask
+	Passed          int
+	Score, MaxScore int
+}
+
+// GradeExam verifies every challenge of exam e once, records the result and
+// ends the exam. Challenges no longer in the catalog are skipped.
+func (r *Runner) GradeExam(ctx context.Context, e store.Exam) (ExamResult, error) {
+	var res ExamResult
+	var passed []string
+	for _, id := range e.Challenges {
+		ch, ok := r.Catalog.Get(id)
+		if !ok {
+			continue
+		}
+		res.MaxScore += ch.Points()
+		v, err := r.Verify(ctx, ch, verify.Options{NoWait: true})
+		if err != nil {
+			return res, err
+		}
+		ok = v.Report.Passed()
+		if ok {
+			passed = append(passed, id)
+			res.Score += ch.Points()
+		}
+		res.Tasks = append(res.Tasks, ExamTask{Challenge: ch, Passed: ok})
+	}
+	res.Passed = len(passed)
+	return res, r.Store.EndExam(e.ID, passed, res.Score, res.MaxScore)
+}
+
 // Reset deletes everything the challenge (and the user) created.
 func (r *Runner) Reset(ctx context.Context, ch *challenge.Challenge, wipeWorkspace bool, log Log) error {
 	if log == nil {

@@ -139,7 +139,7 @@ func (m *model) guide(ch *challenge.Challenge, p store.Progress, w int) string {
 		Padding(0, 1).Width(max(w-2, 20))
 	key := func(k string) string { return theme.Badge.Render(k) }
 	// A given-up challenge keeps its workspace but its namespace is gone: offer to start it again.
-	if (ch.ID != m.active && !p.Done()) || !m.hasWorkspace(ch) {
+	if (!m.inProgress(ch.ID) && !p.Done()) || !m.hasWorkspace(ch) {
 		where := "your workspace"
 		if ch.NS() != "" {
 			where = "namespace " + ch.NS() + " and your workspace"
@@ -166,7 +166,7 @@ func (m *model) metaLine(ch *challenge.Challenge, p store.Progress) string {
 		}
 	default:
 		parts = append(parts, theme.Soft.Render(fmt.Sprintf("%d pts", runner.Points(ch, p))))
-		if ch.ID == m.active {
+		if m.inProgress(ch.ID) {
 			parts = append(parts, theme.Accent.Render(theme.IconStarted+" in progress"))
 		} else if p.Started() {
 			parts = append(parts, theme.Dim.Render(theme.IconAttempted+" attempted"))
@@ -300,10 +300,13 @@ func (m *model) viewTabs() string {
 		}
 	}
 	extra := ""
-	if m.active != "" {
+	switch {
+	case m.examOn:
+		extra = "  " + m.examStatus()
+	case m.active != "":
 		extra = "  " + theme.Accent.Render(theme.IconStarted+" in progress: "+m.active)
 	}
-	if m.tab == tabChallenges {
+	if m.tab == tabChallenges && !m.examOn {
 		var tags []string
 		if picks := m.describePicks(); picks != "" {
 			tags = append(tags, picks)
@@ -323,6 +326,35 @@ func (m *model) viewTabs() string {
 		}
 	}
 	return strings.Join(parts, " ") + extra
+}
+
+// examStatus is the tab row's exam line: time left and how many of its
+// challenges passed their last verify in this session.
+func (m *model) examStatus() string {
+	passing := 0
+	for _, id := range m.exam.Challenges {
+		if rep, ok := m.reports[id]; ok && rep.Passed() {
+			passing++
+		}
+	}
+	count := theme.Dim.Render(fmt.Sprintf(" - %d of %d passing - E ends it", passing, len(m.exam.Challenges)))
+	left := time.Until(m.exam.Deadline).Truncate(time.Second)
+	switch {
+	case left <= 0:
+		return theme.Bad.Render("exam: time's up") + count
+	case left < 5*time.Minute:
+		return theme.Warning.Render(fmt.Sprintf("exam: %s left", clock(left))) + count
+	}
+	return theme.Accent.Render(fmt.Sprintf("exam: %s left", clock(left))) + count
+}
+
+// clock formats d as h:mm:ss or m:ss.
+func clock(d time.Duration) string {
+	h, m, s := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
+	if h > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", h, m, s)
+	}
+	return fmt.Sprintf("%d:%02d", m, s)
 }
 
 func describeFilters(f config.Filters) string {
@@ -429,7 +461,7 @@ func (m *model) listRow(ch *challenge.Challenge, sel bool, w int) string {
 		icon = theme.Dim.Render(theme.IconMissing)
 	case len(m.locked(ch)) > 0:
 		icon = theme.Dim.Render(theme.IconLocked)
-	case ch.ID == m.active:
+	case m.inProgress(ch.ID):
 		icon = theme.Accent.Render(theme.IconStarted)
 	case p.Started():
 		icon = theme.Dim.Render(theme.IconAttempted)
@@ -491,7 +523,7 @@ func (m *model) titleLine(ch *challenge.Challenge, p store.Progress) string {
 	t := theme.Accent.Bold(true).Render(ch.Title) + theme.Dim.Render(" - "+ch.ID)
 	switch {
 	case len(ch.Tasks) == 0 || p.Done():
-	case ch.ID == m.active:
+	case m.inProgress(ch.ID):
 		t += theme.Dim.Render(fmt.Sprintf(" - task %d of %d", p.Task+1, len(ch.Tasks)))
 	default:
 		t += theme.Dim.Render(fmt.Sprintf(" - %d tasks", len(ch.Tasks)))
@@ -526,6 +558,9 @@ func (m *model) viewKeys() string {
 		keys = []kb{{termKeyHide, "back to list"}, {termKeyVerify, "verify"}, {termKeyHint, "hint"}, {termKeyDocs, "docs"}, {termKeyNodes, "nodes"}, {termKeyClean, "cleaned?"}, {"alt+↑↓", "resize"}}
 	case m.tab == tabChallenges:
 		keys = []kb{{"s", "start"}}
+		if m.examOn {
+			keys = []kb{{"E", "end exam"}}
+		}
 		keys = append(keys, []kb{{"t", "shell"}, {"v", "verify"}, {"h", "hint"}, {"d", "docs"}, {"n", "nodes"}, {"[ ]", "category"}, {"a", "random"}, {"r", "reset"}, {"c", "cleaned?"}, {"S", "solution"}, {"/", "search"}, {"f", "filters"}, {"tab", "view"}, {"q", "quit"}}...)
 	default:
 		keys = []kb{{"↑↓", "scroll"}, {"tab", "view"}, {"q", "quit"}}

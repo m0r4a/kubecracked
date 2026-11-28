@@ -4,6 +4,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -66,10 +67,7 @@ func (m *model) startOver(ch *challenge.Challenge) tea.Cmd {
 		defer cancel()
 		var logs []string
 		log := logTo(&logs)
-		if err := m.r.Reset(ctx, ch, false, log); err != nil {
-			return opMsg{op: opStartOver, id: ch.ID, err: err, logs: logs}
-		}
-		err := m.r.Start(ctx, ch, log)
+		err := m.r.StartOver(ctx, ch, log)
 		return opMsg{op: opStartOver, id: ch.ID, err: err, logs: logs}
 	})
 }
@@ -100,5 +98,34 @@ func (m *model) cleanCheck(ch *challenge.Challenge) tea.Cmd {
 		defer cancel()
 		rep, awarded, err := m.r.VerifyCleanup(ctx, ch)
 		return cleanMsg{id: ch.ID, rep: rep, awarded: awarded, err: err}
+	})
+}
+
+// examDoneMsg is the end of the exam: its score line, or why grading failed.
+type examDoneMsg struct {
+	score string
+	err   error
+}
+
+// endExam grades the running exam and resets its challenges.
+func (m *model) endExam() tea.Cmd {
+	e := m.exam
+	return m.runOp("grading the exam, then resetting its challenges", "", func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+		defer cancel()
+		res, err := m.r.GradeExam(ctx, e)
+		if err != nil {
+			return examDoneMsg{err: err}
+		}
+		var errs []error
+		for _, t := range res.Tasks {
+			errs = append(errs, m.r.Reset(ctx, t.Challenge, false, nil))
+		}
+		pct := 0
+		if res.MaxScore > 0 {
+			pct = res.Score * 100 / res.MaxScore
+		}
+		score := fmt.Sprintf("score %d/%d (%d%%), %d of %d tasks", res.Score, res.MaxScore, pct, res.Passed, len(res.Tasks))
+		return examDoneMsg{score: score, err: errors.Join(errs...)}
 	})
 }

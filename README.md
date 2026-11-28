@@ -45,7 +45,7 @@ kc cleaned         # did you clean up after the last challenge you completed? (b
 kc stats           # --json for scripts
 kc next            # what to do now (--start to start it)
 kc daily           # one challenge a day, the same all day
-kc exam start --count 5 --tag cka --max 6   # timed exam: kc exam to see it, kc exam end to grade it
+kc exam start --count 5 --tag cka --max 6   # timed exam, opens the TUI in exam mode (E ends it, or kc exam end)
 kc gc              # reset what abandoned challenges left in the cluster
 ```
 

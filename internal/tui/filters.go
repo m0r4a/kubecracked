@@ -205,7 +205,7 @@ func (m *model) statusesOf(ch *challenge.Challenge, p store.Progress) []string {
 	switch {
 	case p.Done():
 		return []string{"done"}
-	case ch.ID == m.active:
+	case m.inProgress(ch.ID):
 		return []string{"todo", "in progress"}
 	case p.Started():
 		return []string{"todo", "attempted"}

@@ -80,6 +80,10 @@ type model struct {
 	active string // the challenge in progress (store.Active); other started ones were given up
 	// hideBlocked hides challenges locked by their prereqs (filters window).
 	hideBlocked bool
+	// exam is the running exam (kc exam start), when examOn: the list shows
+	// only its challenges and the tab row counts down to its deadline.
+	exam   store.Exam
+	examOn bool
 	// shellPending opens the shell (kc open) once the window size and the
 	// cluster's context are known.
 	shellPending bool
@@ -207,7 +211,20 @@ func newModel(r *runner.Runner, cfg config.Config) *model {
 }
 
 func (m *model) Init() tea.Cmd {
-	return m.probe()
+	return tea.Batch(m.probe(), m.examTick())
+}
+
+// examTickMsg redraws the exam countdown, and notices an exam started or
+// ended in another terminal.
+type examTickMsg struct{}
+
+// examTick ticks every second during an exam, every 10 otherwise.
+func (m *model) examTick() tea.Cmd {
+	d := 10 * time.Second
+	if m.examOn {
+		d = time.Second
+	}
+	return tea.Tick(d, func(time.Time) tea.Msg { return examTickMsg{} })
 }
 
 func (m *model) probe() tea.Cmd {
@@ -229,7 +246,19 @@ func (m *model) reload() {
 	if a, err := m.r.Store.Active(); err == nil {
 		m.active = a
 	}
+	if e, on, err := m.r.Store.CurrentExam(); err == nil {
+		m.exam, m.examOn = e, on
+	}
 	m.rebuild()
+}
+
+// inProgress reports whether challenge id is being worked on: the active
+// one, or one of the running exam's.
+func (m *model) inProgress(id string) bool { return id == m.active || m.inExam(id) }
+
+// inExam reports whether challenge id is part of the running exam.
+func (m *model) inExam(id string) bool {
+	return m.examOn && slices.Contains(m.exam.Challenges, id)
 }
 
 func (m *model) selected() *challenge.Challenge {
@@ -266,10 +295,15 @@ func (m *model) rebuild() {
 	headerIdx := -1
 	for _, ch := range m.r.Catalog.Challenges {
 		p := m.prog[ch.ID]
-		if !f.Visible(ch, p.Done(), m.missing(ch)) || !m.matchesPicks(ch, p) || !matchesQuery(ch, q) {
+		switch {
+		case m.examOn:
+			// An exam shows its challenges and nothing else, whatever the filters.
+			if !m.inExam(ch.ID) || !matchesQuery(ch, q) {
+				continue
+			}
+		case !f.Visible(ch, p.Done(), m.missing(ch)) || !m.matchesPicks(ch, p) || !matchesQuery(ch, q):
 			continue
-		}
-		if m.hideBlocked && len(m.locked(ch)) > 0 {
+		case m.hideBlocked && len(m.locked(ch)) > 0:
 			continue
 		}
 		title := m.r.Catalog.CategoryTitle(ch.Category)
@@ -533,6 +567,26 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case cleanMsg:
 		m.cleanChecked(msg)
+		return m, nil
+
+	case examTickMsg:
+		// Keep ticking while an exam runs (it may start or end in another terminal).
+		if e, on, err := m.r.Store.CurrentExam(); err == nil && on != m.examOn {
+			m.exam, m.examOn = e, on
+			m.rebuild()
+		}
+		return m, m.examTick()
+
+	case examDoneMsg:
+		m.busy, m.busyID = "", ""
+		if msg.err != nil {
+			m.setMsg(msgError, "ending the exam: %v", msg.err)
+		} else {
+			m.setMsg(msgOK, theme.IconComplete+" exam over: %s - its challenges were reset", msg.score)
+		}
+		m.reports, m.tips = map[string]verify.Report{}, map[string]string{}
+		m.reload()
+		m.layout()
 		return m, nil
 
 	case nodesMsg:

@@ -130,12 +130,14 @@ func (m *model) listKey(key string) (tea.Cmd, bool) {
 func (m *model) challengeKey(key string, ch *challenge.Challenge, prev pending) tea.Cmd {
 	// Operations that touch the cluster run one at a time.
 	switch key {
-	case "enter", "s", "v", "r", "c":
+	case "enter", "s", "v", "r", "c", "E":
 		if m.busy != "" {
 			return nil
 		}
 	}
 	switch key {
+	case "E":
+		return m.endExamKey(prev)
 	case "enter", "s":
 		return m.startKey(ch, prev)
 	case "!":
@@ -176,6 +178,10 @@ func (m *model) challengeKey(key string, ch *challenge.Challenge, prev pending) 
 // another one gives up on the active one, which resets it, so that takes a
 // second s. The active one itself is already set up: s only says so.
 func (m *model) startKey(ch *challenge.Challenge, prev pending) tea.Cmd {
+	if m.inExam(ch.ID) {
+		m.setMsg(msgInfo, "%s is part of the exam and already set up: t opens its shell, v verifies, r starts it over", ch.ID)
+		return nil
+	}
 	if miss := m.missing(ch); len(miss) > 0 {
 		m.setMsg(msgError, "your cluster lacks: %s (kc doctor)", strings.Join(miss, ", "))
 		return nil
@@ -279,19 +285,35 @@ func (m *model) resetKey(ch *challenge.Challenge, prev pending) tea.Cmd {
 		m.setMsg(msgError, "%v", err)
 		return nil
 	}
+	current := active == ch.ID || m.inExam(ch.ID)
 	if prev != (pending{"r", ch.ID}) {
 		m.confirm = pending{"r", ch.ID}
-		if active == ch.ID {
+		if current {
 			m.setMsg(msgError, "press r again to start %s over: what it created is deleted and set up again (your files stay)", ch.ID)
 		} else {
 			m.setMsg(msgError, "press r again to delete %s and everything the challenge created", resetTarget(ch))
 		}
 		return nil
 	}
-	if active == ch.ID {
+	if current {
 		return m.startOver(ch)
 	}
 	return m.reset(ch)
+}
+
+// endExamKey grades the running exam and resets its challenges, after a
+// second E.
+func (m *model) endExamKey(prev pending) tea.Cmd {
+	if !m.examOn {
+		m.setMsg(msgInfo, "no exam is running (kc exam start)")
+		return nil
+	}
+	if prev != (pending{key: "E"}) {
+		m.confirm = pending{key: "E"}
+		m.setMsg(msgError, "press E again to grade the exam now and reset its %d challenges", len(m.exam.Challenges))
+		return nil
+	}
+	return m.endExam()
 }
 
 // nextCategory moves the cursor to the first challenge of the next (dir > 0)

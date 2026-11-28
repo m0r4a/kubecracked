@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -91,5 +92,37 @@ func TestHideBlocked(t *testing.T) {
 	m.rebuild()
 	if listed() {
 		t.Error("pods-002 (locked) is listed with blocked hidden")
+	}
+}
+
+// TestExamMode lists only the exam's challenges, treats them as in progress
+// (s doesn't set them up again) and needs E twice to end the exam.
+func TestExamMode(t *testing.T) {
+	m := newLockTestModel(t)
+	if _, err := m.r.Store.StartExam([]string{"pods-001", "pods-002"}, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	m.reload()
+	var ids []string
+	for _, r := range m.rows {
+		if r.ch != nil {
+			ids = append(ids, r.ch.ID)
+		}
+	}
+	if !slices.Equal(ids, []string{"pods-001", "pods-002"}) {
+		t.Fatalf("rows during the exam = %v; want only its challenges", ids)
+	}
+	m.selectID("pods-002")
+	m.handleKey(tea.KeyPressMsg{Code: 's', Text: "s"})
+	if m.busy != "" || !strings.Contains(m.msg, "part of the exam") {
+		t.Errorf("s on an exam challenge: busy %q, message %q; want no setup", m.busy, m.msg)
+	}
+	m.handleKey(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if m.busy != "" || !strings.Contains(m.msg, "press E again") {
+		t.Errorf("first E: busy %q, message %q; want a confirmation", m.busy, m.msg)
+	}
+	m.handleKey(tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if !strings.Contains(m.busy, "grading the exam") {
+		t.Errorf("second E: busy %q; want the exam being graded", m.busy)
 	}
 }

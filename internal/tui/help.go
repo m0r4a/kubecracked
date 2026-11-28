@@ -26,7 +26,12 @@ You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecra
 | r | on the challenge in progress: start it over (delete what it created, set it up again); on another one: delete what it left |
 | c | check that you cleaned up (bonus once completed) |
 | / | search - **f** filters window (space checks status, level, type, tag, category; uncheck **blocked** to hide locked challenges) - **F** toggle config filters |
+| E | during an exam: grade it now and reset its challenges (press twice) |
 | tab, 1-3 | switch views - **q** quit |
+
+## Exams
+
+` + "`kc exam start`" + ` sets up a few random challenges at once and opens this screen in exam mode: the list shows only the exam's challenges, all already set up (**s** isn't needed, **r** starts one over), and the tab row counts down to the deadline. Verify each one with **v** as usual; **E** twice grades the exam and resets its challenges (or ` + "`kc exam end`" + ` from a terminal).
 
 ## Scoring
 

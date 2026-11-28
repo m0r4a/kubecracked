@@ -4,24 +4,27 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
 	"github.com/m0r4a/kubecracked/internal/kube"
+	"github.com/m0r4a/kubecracked/internal/runner"
 	"github.com/m0r4a/kubecracked/internal/store"
 	"github.com/m0r4a/kubecracked/internal/theme"
-	"github.com/m0r4a/kubecracked/internal/verify"
+	"github.com/m0r4a/kubecracked/internal/tui"
 )
 
 // examOptions are the flags of `kc exam start`.
 type examOptions struct {
 	count, minD, maxD, minutes int
 	tag                        string
-	giveUp                     bool
+	giveUp, noTUI              bool
 }
 
 // examCmd is `kc exam`: a set of random challenges, all set up at once like a
@@ -51,6 +54,7 @@ func examCmd(app **App) *cobra.Command {
 	start.Flags().IntVar(&o.maxD, "max", 6, "maximum difficulty")
 	start.Flags().IntVar(&o.minutes, "minutes", 0, "time limit (default 12 minutes per task)")
 	start.Flags().BoolVar(&o.giveUp, "give-up", false, "reset the challenge in progress first")
+	start.Flags().BoolVar(&o.noTUI, "no-tui", false, "don't open the TUI once the exam is set up")
 
 	var keep bool
 	end := &cobra.Command{
@@ -122,7 +126,11 @@ func startExam(a *App, o examOptions) error {
 		return err
 	}
 	lipgloss.Println(theme.Ok.Render(fmt.Sprintf("\n%s exam started: %d tasks, %d minutes", theme.IconPass, len(ids), minutes)))
-	return examStatus(a)
+	if o.noTUI || !term.IsTerminal(os.Stdout.Fd()) {
+		return examStatus(a)
+	}
+	// The TUI lists only the exam's challenges, with the countdown.
+	return openTUI(a, tui.Options{})
 }
 
 // endExam grades the running exam and, unless keep, resets its challenges.
@@ -141,34 +149,18 @@ func endExam(a *App, keep bool) error {
 	ctx, cancel := signalCtx(15 * time.Minute)
 	defer cancel()
 	over := time.Since(e.Deadline)
-	var passed []string
-	score, maxScore := 0, 0
-	for _, id := range e.Challenges {
-		ch, ok := a.Catalog.Get(id)
-		if !ok {
-			continue
-		}
-		maxScore += ch.Points()
-		res, err := r.Verify(ctx, ch, verify.Options{NoWait: true})
-		if err != nil {
-			return err
-		}
+	res, err := r.GradeExam(ctx, e)
+	for _, t := range res.Tasks {
 		mark := theme.Bad.Render(theme.IconFail)
-		if res.Report.Passed() {
+		if t.Passed {
 			mark = theme.Ok.Render(theme.IconPass)
-			passed = append(passed, id)
-			score += ch.Points()
 		}
-		lipgloss.Printf("  %s %-14s %s %s\n", mark, id, theme.Difficulty(ch.Difficulty), ch.Title)
+		lipgloss.Printf("  %s %-14s %s %s\n", mark, t.Challenge.ID, theme.Difficulty(t.Challenge.Difficulty), t.Challenge.Title)
 	}
-	if err := a.Store.EndExam(e.ID, passed, score, maxScore); err != nil {
+	if err != nil {
 		return err
 	}
-	pct := 0
-	if maxScore > 0 {
-		pct = score * 100 / maxScore
-	}
-	lipgloss.Println(theme.Title.Render(fmt.Sprintf("\nscore %d/%d (%d%%), %d of %d tasks", score, maxScore, pct, len(passed), len(e.Challenges))))
+	lipgloss.Println(theme.Title.Render("\n" + examScore(res)))
 	if over > 0 {
 		lipgloss.Println(theme.Warning.Render(fmt.Sprintf("ended %s after the deadline", over.Round(time.Second))))
 	}
@@ -188,6 +180,15 @@ func endExam(a *App, keep bool) error {
 	}
 	lipgloss.Println(theme.Dim.Render("the exam's challenges were reset"))
 	return nil
+}
+
+// examScore is the one-line summary of a graded exam.
+func examScore(res runner.ExamResult) string {
+	pct := 0
+	if res.MaxScore > 0 {
+		pct = res.Score * 100 / res.MaxScore
+	}
+	return fmt.Sprintf("score %d/%d (%d%%), %d of %d tasks", res.Score, res.MaxScore, pct, res.Passed, len(res.Tasks))
 }
 
 // examStatus prints the running exam: time left and its tasks.
@@ -213,7 +214,7 @@ func examStatus(a *App) error {
 		}
 		lipgloss.Printf("  %d. %-14s %s %s  %s\n", i+1, id, theme.Difficulty(ch.Difficulty), ch.Title, theme.Dim.Render(fmt.Sprintf("%d pts", ch.Points())))
 	}
-	lipgloss.Println(theme.Dim.Render("\nread a task with kc show <id>, check it with kc verify <id>, grade everything with kc exam end"))
+	lipgloss.Println(theme.Dim.Render("\nkc opens the exam in the TUI (the list shows only its tasks, E ends it); or kc show <id>, kc verify <id>, kc exam end"))
 	return nil
 }
 

@@ -109,6 +109,13 @@ func (m *model) reset(ch *challenge.Challenge) tea.Cmd {
 }
 ```
 
+**Exam mode**: while an exam runs (`store.CurrentExam`, loaded by `reload`), `rebuild` lists only its challenges
+(filters don't apply), `inProgress` counts them as in progress (the guide, `s` says they're set up, `r` starts one
+over through `runner.StartOver`, which keeps them inactive), the tab row shows `examStatus` (countdown, how many
+passed their last verify) and `E` twice runs `endExam` (`runner.GradeExam`, then a reset of each). `examTick`
+redraws every second during an exam and checks every 10 seconds otherwise, so an exam started or ended in another
+terminal shows up. `kc exam start` opens the TUI when stdout is a terminal (`--no-tui` doesn't).
+
 The TUI opens with the cursor on the challenge in progress, which the tab row names (`in progress: <id>`).
 `kc open [id]` passes `tui.Options{Select, Shell}`: the shell opens as soon as the window size and the probe's
 context are known (`openPendingShell`).

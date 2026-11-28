@@ -387,21 +387,20 @@ func resetCmd(app **App) *cobra.Command {
 			}
 			ctx, cancel := signalCtx(10 * time.Minute)
 			defer cancel()
-			if err := r.Reset(ctx, ch, wipe, stepLog); err != nil {
-				return err
-			}
 			if !current {
+				if err := r.Reset(ctx, ch, wipe, stepLog); err != nil {
+					return err
+				}
 				lipgloss.Println(theme.Ok.Render(theme.IconPass + " reset"))
 				return nil
 			}
-			if err := r.Start(ctx, ch, stepLog); err != nil {
-				return err
-			}
-			if len(ids) > 1 {
-				// An exam challenge: Start made it the active one, but an exam has none.
-				if err := a.Store.ClearActive(ch.ID); err != nil {
+			if wipe {
+				if err := r.Reset(ctx, ch, true, stepLog); err != nil {
 					return err
 				}
+			}
+			if err := r.StartOver(ctx, ch, stepLog); err != nil {
+				return err
 			}
 			lipgloss.Println(theme.Ok.Render(theme.IconPass+" started over") + "  workspace: " + theme.Soft.Render(r.Workspace(ch)))
 			return nil
