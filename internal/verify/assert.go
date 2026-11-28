@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	"k8s.io/client-go/util/jsonpath"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
@@ -169,10 +170,9 @@ func joined(v any) string {
 	return str(v)
 }
 
+// short cuts s to 80 characters for a failure message, or says it's empty.
 func short(s string) string {
-	if len(s) > 80 {
-		return s[:77] + "..."
-	}
+	s = ansi.Truncate(s, 80, "...")
 	if s == "" {
 		return "<empty>"
 	}

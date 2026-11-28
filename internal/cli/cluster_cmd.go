@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
@@ -155,11 +156,7 @@ func repairNodes(a *App) error {
 
 // oneLine joins a multi-line error into one line of at most 160 characters.
 func oneLine(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > 160 {
-		s = s[:157] + "..."
-	}
-	return s
+	return ansi.Truncate(strings.Join(strings.Fields(s), " "), 160, "...")
 }
 
 // clusterUp fills unset options from the config and creates the cluster.

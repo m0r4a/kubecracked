@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
 	"github.com/m0r4a/kubecracked/internal/store"
@@ -141,13 +142,8 @@ func RenderStats(cat *challenge.Catalog, prog map[string]store.Progress, st stor
 	return b.String()
 }
 
+// truncate cuts s to w cells with an ellipsis. It keeps whole characters and
+// closes any styles s has.
 func truncate(s string, w int) string {
-	if lipgloss.Width(s) <= w {
-		return s
-	}
-	r := []rune(s)
-	for len(r) > 0 && lipgloss.Width(string(r))+1 > w {
-		r = r[:len(r)-1]
-	}
-	return string(r) + "…"
+	return ansi.Truncate(s, w, "…")
 }
