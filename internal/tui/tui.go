@@ -94,9 +94,9 @@ type model struct {
 	help     viewport.Model
 	spin     spinner.Model
 
-	busy    string // label of the running operation, "" when idle
-	busyID  string // challenge the running operation is about
-	confirm string // key and id waiting for a second press, e.g. "rpods-001"
+	busy    string  // label of the running operation, "" when idle
+	busyID  string  // challenge the running operation is about
+	confirm pending // key waiting for a second press
 
 	reports  map[string]verify.Report
 	tips     map[string]string // runner.VerifyResult.Tip of the last verify
@@ -312,7 +312,7 @@ func (m *model) move(delta int) {
 // shows the tasks of that challenge.
 func (m *model) selectRow(i int) {
 	m.cursor = i
-	m.confirm = ""
+	m.confirm = pending{}
 	m.showTasks(m.rows[i].task)
 	m.clampScroll()
 	m.refreshDetail(true)
@@ -450,6 +450,8 @@ func (m *model) layout() {
 	m.refreshDetail(false)
 }
 
+// Update routes each message to its handler. Messages nobody handles go to
+// the viewport of the current tab (scrolling keys, mouse).
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -477,81 +479,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case opMsg:
-		m.busy, m.busyID = "", ""
-		m.logs[msg.id] = msg.logs
-		if msg.err != nil {
-			m.setMsg(msgError, "%s failed: %v", msg.op, oneLine(msg.err.Error()))
-		} else {
-			switch msg.op {
-			case opStart:
-				m.setMsg(msgOK, "ready - follow How to solve (t opens a shell, v verifies)")
-			case opStartOver:
-				m.setMsg(msgOK, "started over - everything is as it was at the start")
-				delete(m.reports, msg.id)
-				delete(m.tips, msg.id)
-			case opReset:
-				m.setMsg(msgOK, "reset done")
-				delete(m.reports, msg.id)
-				delete(m.tips, msg.id)
-				delete(m.cleanups, msg.id)
-			}
-		}
-		m.reload()
-		m.layout()
+		m.opDone(msg)
 		return m, nil
 
 	case verifyMsg:
-		m.busy, m.busyID = "", ""
-		if msg.err != nil {
-			m.setMsg(msgError, "verify: %v", msg.err)
-			return m, nil
-		}
-		if n := msg.res.Unlocked; n > 0 {
-			// The passed task's report would only clutter the new one.
-			delete(m.reports, msg.id)
-			delete(m.tips, msg.id)
-			ch, _ := m.r.Catalog.Get(msg.id)
-			m.setMsg(msgOK, theme.IconPass+" task %d done. Task %d of %d: %s", n-1, n, len(ch.Tasks), ch.Tasks[n-1].Title)
-			m.reload()
-			m.layout()
-			m.refreshDetail(true)
-			return m, nil
-		}
-		m.reports[msg.id] = msg.res.Report
-		m.tips[msg.id] = msg.res.Tip
-		rep := msg.res.Report
-		switch {
-		case msg.res.JustCompleted:
-			m.setMsg(msgOK, theme.IconComplete+" %s complete! +%d pts. Clean up and press c for a bonus, or r to let kc do it", msg.id, msg.res.Points)
-		case rep.Passed():
-			m.setMsg(msgOK, theme.IconPass+" all %d checks pass", len(rep.Results))
-		default:
-			m.setMsg(msgError, "%d of %d checks failing", rep.Failed(), len(rep.Results))
-		}
-		m.reload()
-		m.layout()
-		m.showReport()
+		m.verified(msg)
 		return m, nil
 
 	case cleanMsg:
-		m.busy, m.busyID = "", ""
-		if msg.err != nil {
-			m.setMsg(msgError, "cleanup check: %v", msg.err)
-			return m, nil
-		}
-		m.cleanups[msg.id] = msg.rep
-		switch {
-		case msg.awarded:
-			ch, _ := m.r.Catalog.Get(msg.id)
-			m.setMsg(msgOK, theme.IconCleaned+" spotless! +%d cleanup pts", runner.CleanupBonus(ch))
-		case msg.rep.Passed():
-			m.setMsg(msgOK, "clean (the bonus counts once, after completing)")
-		default:
-			m.setMsg(msgError, "%s found, see the Cleanup report", plural(msg.rep.Failed(), "leftover"))
-		}
-		m.reload()
-		m.layout()
-		m.showReport()
+		m.cleanChecked(msg)
 		return m, nil
 
 	case nodesMsg:
@@ -599,49 +535,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.KeyPressMsg:
-		if m.docs != nil {
-			return m.docsKey(msg)
-		}
-		if m.nodes != nil {
-			return m.nodesKey(msg)
-		}
-		if m.filters != nil {
-			return m.filtersKey(msg)
-		}
-		if m.termOpen() && !m.filtering {
-			return m.termKey(msg)
-		}
-		if m.filtering {
-			return m.updateFilter(msg)
-		}
-		return m.handleKey(msg)
+		return m.routeKey(msg)
 
 	case tea.MouseWheelMsg:
-		if m.docs != nil {
-			m.docs.explain, _ = m.docs.explain.Update(msg)
+		if m.wheel(msg) {
 			return m, nil
-		}
-		if m.termOpen() {
-			// The list isn't on screen: the wheel scrolls the pane under the pointer.
-			mouse := msg.Mouse()
-			if mouse.Y < m.descHeight() {
-				m.detail, _ = m.detail.Update(msg)
-			} else {
-				// Inside the shell pane: left border + padding, top border.
-				m.term.wheel(msg, mouse.X-2, mouse.Y-m.descHeight()-1)
-			}
-			return m, nil
-		}
-		if m.tab == tabChallenges {
-			if msg.Mouse().X < m.leftWidth() {
-				switch msg.Button {
-				case tea.MouseWheelUp:
-					m.move(-1)
-				case tea.MouseWheelDown:
-					m.move(1)
-				}
-				return m, nil
-			}
 		}
 	}
 
@@ -655,4 +553,133 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.help, cmd = m.help.Update(msg)
 	}
 	return m, cmd
+}
+
+// opDone shows how a start, start over or reset went.
+func (m *model) opDone(msg opMsg) {
+	m.busy, m.busyID = "", ""
+	m.logs[msg.id] = msg.logs
+	if msg.err != nil {
+		m.setMsg(msgError, "%s failed: %v", msg.op, oneLine(msg.err.Error()))
+	} else {
+		switch msg.op {
+		case opStart:
+			m.setMsg(msgOK, "ready - follow How to solve (t opens a shell, v verifies)")
+		case opStartOver:
+			m.setMsg(msgOK, "started over - everything is as it was at the start")
+			delete(m.reports, msg.id)
+			delete(m.tips, msg.id)
+		case opReset:
+			m.setMsg(msgOK, "reset done")
+			delete(m.reports, msg.id)
+			delete(m.tips, msg.id)
+			delete(m.cleanups, msg.id)
+		}
+	}
+	m.reload()
+	m.layout()
+}
+
+// verified shows a verify report, or the next task when one was unlocked.
+func (m *model) verified(msg verifyMsg) {
+	m.busy, m.busyID = "", ""
+	if msg.err != nil {
+		m.setMsg(msgError, "verify: %v", msg.err)
+		return
+	}
+	if n := msg.res.Unlocked; n > 0 {
+		// The passed task's report would only clutter the new one.
+		delete(m.reports, msg.id)
+		delete(m.tips, msg.id)
+		ch, _ := m.r.Catalog.Get(msg.id)
+		m.setMsg(msgOK, theme.IconPass+" task %d done. Task %d of %d: %s", n-1, n, len(ch.Tasks), ch.Tasks[n-1].Title)
+		m.reload()
+		m.layout()
+		m.refreshDetail(true)
+		return
+	}
+	m.reports[msg.id] = msg.res.Report
+	m.tips[msg.id] = msg.res.Tip
+	rep := msg.res.Report
+	switch {
+	case msg.res.JustCompleted:
+		m.setMsg(msgOK, theme.IconComplete+" %s complete! +%d pts. Clean up and press c for a bonus, or r to let kc do it", msg.id, msg.res.Points)
+	case rep.Passed():
+		m.setMsg(msgOK, theme.IconPass+" all %d checks pass", len(rep.Results))
+	default:
+		m.setMsg(msgError, "%d of %d checks failing", rep.Failed(), len(rep.Results))
+	}
+	m.reload()
+	m.layout()
+	m.showReport()
+}
+
+// cleanChecked shows a cleanup report and the bonus, if it was awarded.
+func (m *model) cleanChecked(msg cleanMsg) {
+	m.busy, m.busyID = "", ""
+	if msg.err != nil {
+		m.setMsg(msgError, "cleanup check: %v", msg.err)
+		return
+	}
+	m.cleanups[msg.id] = msg.rep
+	switch {
+	case msg.awarded:
+		ch, _ := m.r.Catalog.Get(msg.id)
+		m.setMsg(msgOK, theme.IconCleaned+" spotless! +%d cleanup pts", runner.CleanupBonus(ch))
+	case msg.rep.Passed():
+		m.setMsg(msgOK, "clean (the bonus counts once, after completing)")
+	default:
+		m.setMsg(msgError, "%s found, see the Cleanup report", plural(msg.rep.Failed(), "leftover"))
+	}
+	m.reload()
+	m.layout()
+	m.showReport()
+}
+
+// routeKey sends a key to whatever has focus: an open window, the shell,
+// the search box, or the list.
+func (m *model) routeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case m.docs != nil:
+		return m.docsKey(msg)
+	case m.nodes != nil:
+		return m.nodesKey(msg)
+	case m.filters != nil:
+		return m.filtersKey(msg)
+	case m.filtering:
+		return m.updateFilter(msg)
+	case m.termOpen():
+		return m.termKey(msg)
+	}
+	return m.handleKey(msg)
+}
+
+// wheel scrolls what's under the pointer. It reports whether it handled the
+// event; if not, the current tab's viewport scrolls.
+func (m *model) wheel(msg tea.MouseWheelMsg) bool {
+	if m.docs != nil {
+		m.docs.explain, _ = m.docs.explain.Update(msg)
+		return true
+	}
+	if m.termOpen() {
+		// The list isn't on screen: the wheel scrolls the pane under the pointer.
+		mouse := msg.Mouse()
+		if mouse.Y < m.descHeight() {
+			m.detail, _ = m.detail.Update(msg)
+		} else {
+			// Inside the shell pane: left border + padding, top border.
+			m.term.wheel(msg, mouse.X-2, mouse.Y-m.descHeight()-1)
+		}
+		return true
+	}
+	if m.tab != tabChallenges || msg.Mouse().X >= m.leftWidth() {
+		return false
+	}
+	switch msg.Button {
+	case tea.MouseWheelUp:
+		m.move(-1)
+	case tea.MouseWheelDown:
+		m.move(1)
+	}
+	return true
 }

@@ -34,10 +34,17 @@ func (m *model) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// pending is a key waiting for a second press on a challenge, such as r
+// twice to reset. The zero value means nothing is waiting.
+type pending struct{ key, id string }
+
+// handleKey routes a key press: tabs first, then the list, then the actions
+// on the selected challenge.
 func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
-	confirm := m.confirm
-	m.confirm = ""
+	// A confirmation lasts one key press.
+	prev := m.confirm
+	m.confirm = pending{}
 
 	tabs := tab(len(tabNames))
 	switch key {
@@ -62,8 +69,19 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, cmd
 	}
-
+	if cmd, ok := m.listKey(key); ok {
+		return m, cmd
+	}
 	ch := m.selected()
+	if ch == nil {
+		return m, nil
+	}
+	return m, m.challengeKey(key, ch, prev)
+}
+
+// listKey handles the keys that move around the list or change what it
+// shows. It reports whether key was one of them.
+func (m *model) listKey(key string) (tea.Cmd, bool) {
 	switch key {
 	case "j", "down":
 		m.move(1)
@@ -76,7 +94,7 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "a":
 		m.randomPick()
 	case "n":
-		return m, m.openNodes()
+		return m.openNodes(), true
 	case "]", "}":
 		m.nextCategory(1)
 	case "[", "{":
@@ -87,7 +105,7 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.detail.HalfPageUp()
 	case "/":
 		m.filtering = true
-		return m, m.filter.Focus()
+		return m.filter.Focus(), true
 	case "esc":
 		if m.filter.Value() != "" {
 			m.filter.SetValue("")
@@ -103,172 +121,197 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.setMsg(msgInfo, "config filters on")
 		}
+	default:
+		return nil, false
 	}
-	if ch == nil {
-		return m, nil
-	}
+	return nil, true
+}
 
+// challengeKey handles the actions on the selected challenge ch. prev is the
+// key that was waiting for a second press, if any.
+func (m *model) challengeKey(key string, ch *challenge.Challenge, prev pending) tea.Cmd {
+	// Operations that touch the cluster run one at a time.
+	switch key {
+	case "enter", "s", "v", "r", "c":
+		if m.busy != "" {
+			return nil
+		}
+	}
 	switch key {
 	case "enter", "s":
-		if m.busy != "" {
-			return m, nil
-		}
-		if miss := m.missing(ch); len(miss) > 0 {
-			m.setMsg(msgError, "your cluster lacks: %s (kc doctor)", strings.Join(miss, ", "))
-			return m, nil
-		}
-		// The lock is bypassed by ! just before, or by the second s that
-		// confirms giving up the active one (the first s got past this check).
-		if lk := m.locked(ch); len(lk) > 0 && confirm != "!"+ch.ID && confirm != "s"+ch.ID {
-			m.setMsg(msgError, "locked, complete %s first (or press ! then s to start anyway)", strings.Join(lk, ", "))
-			return m, nil
-		}
-		// Only one challenge is in progress at a time. Starting another one
-		// gives up on the active one, which resets it. The active one itself
-		// is already set up: s only says so (r resets it to start over).
-		active, err := m.r.Store.Active()
-		if err != nil {
-			m.setMsg(msgError, "%v", err)
-			return m, nil
-		}
-		if active == "" {
-			return m, m.start(ch, nil)
-		}
-		if active == ch.ID {
-			m.setMsg(msgInfo, "you're already doing %s: t opens the shell, v verifies (r resets it to start over)", ch.ID)
-			return m, nil
-		}
-		if confirm != "s"+ch.ID {
-			m.confirm = "s" + ch.ID
-			m.setMsg(msgError, "%s is in progress. Press s again to give up on it (reset) and start %s", active, ch.ID)
-			return m, nil
-		}
-		prev, ok := m.r.Catalog.Get(active)
-		if !ok { // no longer in the catalog
-			if err := m.r.Store.ClearActive(active); err != nil {
-				m.setMsg(msgError, "%v", err)
-				return m, nil
-			}
-			prev = nil
-		}
-		return m, m.start(ch, prev)
+		return m.startKey(ch, prev)
 	case "!":
 		if lk := m.locked(ch); len(lk) > 0 {
-			m.confirm = "!" + ch.ID
+			m.confirm = pending{"!", ch.ID}
 			m.setMsg(msgInfo, "lock bypassed for %s, press s to start", ch.ID)
 		}
 	case "v":
-		if m.busy != "" {
-			return m, nil
-		}
-		return m, m.verify(ch)
+		return m.verify(ch)
 	case "e":
-		if !runner.HasMainFile(ch) {
-			m.setMsg(msgInfo, "no file to edit here, only the cluster is checked. Use the shell (t)")
-			return m, nil
-		}
-		if !m.hasWorkspace(ch) {
-			m.setMsg(msgError, "start the challenge first (s)")
-			return m, nil
-		}
-		args := append(m.cfg.EditorCmd(), m.r.MainFile(ch))
-		c := exec.Command(args[0], args[1:]...)
-		c.Dir = m.r.Workspace(ch)
-		return m, tea.ExecProcess(c, func(err error) tea.Msg { return execDoneMsg{err} })
+		return m.editKey(ch)
 	case "t":
 		if !m.hasWorkspace(ch) {
 			m.setMsg(msgError, "start the challenge first (s)")
-			return m, nil
+			return nil
 		}
-		return m, m.openTerm(ch)
+		return m.openTerm(ch)
 	case "h":
-		if len(ch.Hints) == 0 {
-			m.setMsg(msgInfo, "no hints for this one")
-			return m, nil
-		}
-		p := m.prog[ch.ID]
-		if p.HintsUsed >= len(ch.Hints) {
-			m.setMsg(msgInfo, "all hints revealed")
-			return m, nil
-		}
-		if !p.Done() && confirm != "h"+ch.ID {
-			m.confirm = "h" + ch.ID
-			hk := "h"
-			if m.termOpen() {
-				hk = termKeyHint
-			}
-			m.setMsg(msgInfo, "a hint costs 15%% of the points. Press %s again to reveal it", hk)
-			return m, nil
-		}
-		if err := m.r.Store.UseHint(ch.ID, p.HintsUsed+1); err != nil {
-			m.setMsg(msgError, "%v", err)
-			return m, nil
-		}
-		m.reload()
-		m.refreshDetail(false)
-		m.detail.GotoBottom()
+		m.hintKey(ch, prev)
 	case "S":
-		if m.solution[ch.ID] {
-			m.solution[ch.ID] = false
-			m.refreshDetail(false)
-			return m, nil
-		}
-		p := m.prog[ch.ID]
-		if !p.Done() && confirm != "S"+ch.ID {
-			m.confirm = "S" + ch.ID
-			m.setMsg(msgError, "the solution drops this challenge to 20%% of the points. Press S again to see it")
-			return m, nil
-		}
-		if !p.Done() {
-			if err := m.r.Store.ViewSolution(ch.ID); err != nil {
-				m.setMsg(msgError, "%v", err)
-				return m, nil
-			}
-		}
-		m.solution[ch.ID] = true
-		m.reload()
-		m.refreshDetail(false)
-		m.detail.GotoBottom()
+		m.solutionKey(ch, prev)
 	case "r":
-		if m.busy != "" {
-			return m, nil
-		}
-		// On the challenge in progress, r starts it over. On any other one,
-		// there's nothing to restart: r cleans up what it left.
-		active, err := m.r.Store.Active()
-		if err != nil {
-			m.setMsg(msgError, "%v", err)
-			return m, nil
-		}
-		if confirm != "r"+ch.ID {
-			m.confirm = "r" + ch.ID
-			if active == ch.ID {
-				m.setMsg(msgError, "press r again to start %s over: what it created is deleted and set up again (your files stay)", ch.ID)
-			} else {
-				m.setMsg(msgError, "press r again to delete %s and everything the challenge created", resetTarget(ch))
-			}
-			return m, nil
-		}
-		if active == ch.ID {
-			return m, m.startOver(ch)
-		}
-		return m, m.reset(ch)
+		return m.resetKey(ch, prev)
 	case "c":
-		if m.busy != "" {
-			return m, nil
-		}
 		if p := m.prog[ch.ID]; p.CleanedByKC && p.CleanedAt == nil {
 			m.setMsg(msgInfo, "kc already deleted what %s left (reset or gc), so there's no cleanup bonus", ch.ID)
-			return m, nil
+			return nil
 		}
-		return m, m.cleanCheck(ch)
+		return m.cleanCheck(ch)
 	case "d":
 		m.openDocs(ch)
 	case "L":
 		m.logs[ch.ID] = nil
 		m.refreshDetail(false)
 	}
-	return m, nil
+	return nil
+}
+
+// startKey starts ch. Only one challenge is in progress at a time: starting
+// another one gives up on the active one, which resets it, so that takes a
+// second s. The active one itself is already set up: s only says so.
+func (m *model) startKey(ch *challenge.Challenge, prev pending) tea.Cmd {
+	if miss := m.missing(ch); len(miss) > 0 {
+		m.setMsg(msgError, "your cluster lacks: %s (kc doctor)", strings.Join(miss, ", "))
+		return nil
+	}
+	// The lock is bypassed by ! just before, or by the second s that
+	// confirms giving up the active one (the first s got past this check).
+	bypassed := prev == pending{"!", ch.ID} || prev == pending{"s", ch.ID}
+	if lk := m.locked(ch); len(lk) > 0 && !bypassed {
+		m.setMsg(msgError, "locked, complete %s first (or press ! then s to start anyway)", strings.Join(lk, ", "))
+		return nil
+	}
+	active, err := m.r.Store.Active()
+	if err != nil {
+		m.setMsg(msgError, "%v", err)
+		return nil
+	}
+	if active == "" {
+		return m.start(ch, nil)
+	}
+	if active == ch.ID {
+		m.setMsg(msgInfo, "you're already doing %s: t opens the shell, v verifies (r resets it to start over)", ch.ID)
+		return nil
+	}
+	if prev != (pending{"s", ch.ID}) {
+		m.confirm = pending{"s", ch.ID}
+		m.setMsg(msgError, "%s is in progress. Press s again to give up on it (reset) and start %s", active, ch.ID)
+		return nil
+	}
+	activeCh, ok := m.r.Catalog.Get(active)
+	if !ok { // no longer in the catalog
+		if err := m.r.Store.ClearActive(active); err != nil {
+			m.setMsg(msgError, "%v", err)
+			return nil
+		}
+		activeCh = nil
+	}
+	return m.start(ch, activeCh)
+}
+
+// editKey opens the challenge's main file in the configured editor.
+func (m *model) editKey(ch *challenge.Challenge) tea.Cmd {
+	if !runner.HasMainFile(ch) {
+		m.setMsg(msgInfo, "no file to edit here, only the cluster is checked. Use the shell (t)")
+		return nil
+	}
+	if !m.hasWorkspace(ch) {
+		m.setMsg(msgError, "start the challenge first (s)")
+		return nil
+	}
+	args := append(m.cfg.EditorCmd(), m.r.MainFile(ch))
+	c := exec.Command(args[0], args[1:]...)
+	c.Dir = m.r.Workspace(ch)
+	return tea.ExecProcess(c, func(err error) tea.Msg { return execDoneMsg{err} })
+}
+
+// hintKey reveals the next hint. Before completion it costs points, so it
+// takes a second press.
+func (m *model) hintKey(ch *challenge.Challenge, prev pending) {
+	if len(ch.Hints) == 0 {
+		m.setMsg(msgInfo, "no hints for this one")
+		return
+	}
+	p := m.prog[ch.ID]
+	if p.HintsUsed >= len(ch.Hints) {
+		m.setMsg(msgInfo, "all hints revealed")
+		return
+	}
+	if !p.Done() && prev != (pending{"h", ch.ID}) {
+		m.confirm = pending{"h", ch.ID}
+		hk := "h"
+		if m.termOpen() {
+			hk = termKeyHint
+		}
+		m.setMsg(msgInfo, "a hint costs 15%% of the points. Press %s again to reveal it", hk)
+		return
+	}
+	if err := m.r.Store.UseHint(ch.ID, p.HintsUsed+1); err != nil {
+		m.setMsg(msgError, "%v", err)
+		return
+	}
+	m.reload()
+	m.refreshDetail(false)
+	m.detail.GotoBottom()
+}
+
+// solutionKey shows or hides the solution. Before completion, showing it
+// costs points, so it takes a second press.
+func (m *model) solutionKey(ch *challenge.Challenge, prev pending) {
+	if m.solution[ch.ID] {
+		m.solution[ch.ID] = false
+		m.refreshDetail(false)
+		return
+	}
+	p := m.prog[ch.ID]
+	if !p.Done() {
+		if prev != (pending{"S", ch.ID}) {
+			m.confirm = pending{"S", ch.ID}
+			m.setMsg(msgError, "the solution drops this challenge to 20%% of the points. Press S again to see it")
+			return
+		}
+		if err := m.r.Store.ViewSolution(ch.ID); err != nil {
+			m.setMsg(msgError, "%v", err)
+			return
+		}
+	}
+	m.solution[ch.ID] = true
+	m.reload()
+	m.refreshDetail(false)
+	m.detail.GotoBottom()
+}
+
+// resetKey asks for a second r, then starts the active challenge over or,
+// on any other one, deletes what it left.
+func (m *model) resetKey(ch *challenge.Challenge, prev pending) tea.Cmd {
+	active, err := m.r.Store.Active()
+	if err != nil {
+		m.setMsg(msgError, "%v", err)
+		return nil
+	}
+	if prev != (pending{"r", ch.ID}) {
+		m.confirm = pending{"r", ch.ID}
+		if active == ch.ID {
+			m.setMsg(msgError, "press r again to start %s over: what it created is deleted and set up again (your files stay)", ch.ID)
+		} else {
+			m.setMsg(msgError, "press r again to delete %s and everything the challenge created", resetTarget(ch))
+		}
+		return nil
+	}
+	if active == ch.ID {
+		return m.startOver(ch)
+	}
+	return m.reset(ch)
 }
 
 // nextCategory moves the cursor to the first challenge of the next (dir > 0)
