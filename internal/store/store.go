@@ -13,6 +13,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
+
+	"github.com/m0r4a/kubecracked/internal/config"
 )
 
 const schema = `
@@ -90,12 +92,7 @@ func (p Progress) Started() bool { return p.StartedAt != nil }
 
 // DefaultPath is the database location under $XDG_DATA_HOME.
 func DefaultPath() string {
-	base := os.Getenv("XDG_DATA_HOME")
-	if base == "" {
-		home, _ := os.UserHomeDir()
-		base = filepath.Join(home, ".local", "share")
-	}
-	return filepath.Join(base, "kubecracked", "progress.db")
+	return filepath.Join(config.DataDir(), "progress.db")
 }
 
 // Open opens the database at path, creating it and its tables if needed.
@@ -151,9 +148,18 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Second) }
 
+// wrap says what the store was doing when err happened, since the driver's
+// errors ("database is locked") don't. It returns nil for a nil err.
+func wrap(err error, format string, args ...any) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf(format+": %w", append(args, err)...)
+}
+
 func (s *Store) ensure(id string) error {
 	_, err := s.db.Exec(`INSERT OR IGNORE INTO progress(challenge_id) VALUES (?)`, id)
-	return err
+	return wrap(err, "adding progress for %s", id)
 }
 
 // MarkStarted records when a challenge was first started.
@@ -162,7 +168,7 @@ func (s *Store) MarkStarted(id string) error {
 		return err
 	}
 	_, err := s.db.Exec(`UPDATE progress SET started_at = COALESCE(started_at, ?) WHERE challenge_id = ?`, now(), id)
-	return err
+	return wrap(err, "marking %s started", id)
 }
 
 // RecordAttempt stores a verification attempt. When it passed for the first
@@ -176,7 +182,7 @@ func (s *Store) RecordAttempt(id string, passed bool, failed, total int, points 
 	}
 	if _, err := s.db.Exec(`INSERT INTO attempts(challenge_id, passed, failed_checks, total_checks, at) VALUES (?,?,?,?,?)`,
 		id, passed, failed, total, now()); err != nil {
-		return false, err
+		return false, wrap(err, "recording an attempt of %s", id)
 	}
 	if !passed {
 		return false, nil
@@ -189,7 +195,8 @@ func (s *Store) RecordAttempt(id string, passed bool, failed, total int, points 
 	// verifications pass at the same time.
 	res, err := s.db.Exec(`UPDATE progress SET completed_at = ?, started_at = COALESCE(started_at, ?), points = ?
 		WHERE challenge_id = ? AND completed_at IS NULL`, now(), now(), points(p), id)
-	return updatedOne(res, err)
+	done, err := updatedOne(res, err)
+	return done, wrap(err, "marking %s completed", id)
 }
 
 // updatedOne reports whether an UPDATE changed exactly one row.
@@ -211,7 +218,7 @@ func (s *Store) SetActive(id string) error { return s.setState("active", id) }
 // ClearActive forgets the active challenge if it is id (reset, completion).
 func (s *Store) ClearActive(id string) error {
 	_, err := s.db.Exec(`DELETE FROM state WHERE key = 'active' AND value = ?`, id)
-	return err
+	return wrap(err, "clearing the active challenge")
 }
 
 // getState returns the value stored under key in the state table, or "" when
@@ -222,13 +229,13 @@ func (s *Store) getState(key string) (string, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return v, err
+	return v, wrap(err, "reading %s", key)
 }
 
 // setState stores value under key in the state table, replacing the old one.
 func (s *Store) setState(key, value string) error {
 	_, err := s.db.Exec(`INSERT INTO state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
-	return err
+	return wrap(err, "saving %s", key)
 }
 
 // MarkCleaned records a verified cleanup. The bonus is awarded once, and
@@ -237,7 +244,8 @@ func (s *Store) MarkCleaned(id string, bonus int) (bool, error) {
 	res, err := s.db.Exec(`UPDATE progress SET cleaned_at = ?, cleanup_points = ?
 		WHERE challenge_id = ? AND completed_at IS NOT NULL AND cleaned_at IS NULL AND cleaned_by_kc = 0`,
 		now(), bonus, id)
-	return updatedOne(res, err)
+	ok, err := updatedOne(res, err)
+	return ok, wrap(err, "recording the cleanup of %s", id)
 }
 
 // MarkCleanedByKC records that kc, not the user, deleted what a completed
@@ -246,7 +254,7 @@ func (s *Store) MarkCleaned(id string, bonus int) (bool, error) {
 func (s *Store) MarkCleanedByKC(id string) error {
 	_, err := s.db.Exec(`UPDATE progress SET cleaned_by_kc = 1
 		WHERE challenge_id = ? AND completed_at IS NOT NULL AND cleaned_at IS NULL`, id)
-	return err
+	return wrap(err, "recording that kc cleaned %s", id)
 }
 
 // UseHint records that the first n hints were revealed.
@@ -255,7 +263,7 @@ func (s *Store) UseHint(id string, n int) error {
 		return err
 	}
 	_, err := s.db.Exec(`UPDATE progress SET hints_used = MAX(hints_used, ?) WHERE challenge_id = ?`, n, id)
-	return err
+	return wrap(err, "saving the hint of %s", id)
 }
 
 // ViewSolution records that the solution was revealed.
@@ -264,16 +272,16 @@ func (s *Store) ViewSolution(id string) error {
 		return err
 	}
 	_, err := s.db.Exec(`UPDATE progress SET solution_viewed = 1 WHERE challenge_id = ?`, id)
-	return err
+	return wrap(err, "recording the solution view of %s", id)
 }
 
 // ResetProgress forgets everything about a challenge (used by `kc forget`).
 func (s *Store) ResetProgress(id string) error {
 	if _, err := s.db.Exec(`DELETE FROM progress WHERE challenge_id = ?`, id); err != nil {
-		return err
+		return wrap(err, "forgetting %s", id)
 	}
 	if _, err := s.db.Exec(`DELETE FROM attempts WHERE challenge_id = ?`, id); err != nil {
-		return err
+		return wrap(err, "forgetting the attempts of %s", id)
 	}
 	return s.ClearActive(id)
 }
@@ -303,25 +311,25 @@ func (s *Store) Get(id string) (Progress, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return Progress{ChallengeID: id}, nil
 	}
-	return p, err
+	return p, wrap(err, "reading the progress of %s", id)
 }
 
 // All returns the progress of every challenge that has any, by id.
 func (s *Store) All() (map[string]Progress, error) {
 	rows, err := s.db.Query(selectProgress)
 	if err != nil {
-		return nil, err
+		return nil, wrap(err, "reading progress")
 	}
 	defer rows.Close()
 	out := map[string]Progress{}
 	for rows.Next() {
 		p, err := scanProgress(rows)
 		if err != nil {
-			return nil, err
+			return nil, wrap(err, "reading progress")
 		}
 		out[p.ChallengeID] = p
 	}
-	return out, rows.Err()
+	return out, wrap(rows.Err(), "reading progress")
 }
 
 func localTime(t sql.NullTime) *time.Time {
@@ -420,10 +428,10 @@ func (s *Store) StartExam(ids []string, deadline time.Time) (Exam, error) {
 	res, err := s.db.Exec(`INSERT INTO exams(started_at, deadline, challenges) VALUES (?, ?, ?)`,
 		e.StartedAt, e.Deadline, strings.Join(ids, " "))
 	if err != nil {
-		return Exam{}, err
+		return Exam{}, wrap(err, "starting the exam")
 	}
 	e.ID, err = res.LastInsertId()
-	return e, err
+	return e, wrap(err, "starting the exam")
 }
 
 // CurrentExam returns the exam that hasn't ended, if any.
@@ -438,7 +446,7 @@ func (s *Store) CurrentExam() (Exam, bool, error) {
 		return Exam{}, false, nil
 	}
 	if err != nil {
-		return Exam{}, false, err
+		return Exam{}, false, wrap(err, "reading the current exam")
 	}
 	e.StartedAt, e.Deadline = e.StartedAt.Local(), e.Deadline.Local()
 	e.EndedAt = localTime(ended)
@@ -450,7 +458,7 @@ func (s *Store) CurrentExam() (Exam, bool, error) {
 func (s *Store) EndExam(id int64, passed []string, score, maxScore int) error {
 	_, err := s.db.Exec(`UPDATE exams SET ended_at = ?, passed = ?, score = ?, max_score = ? WHERE id = ?`,
 		now(), strings.Join(passed, " "), score, maxScore, id)
-	return err
+	return wrap(err, "ending the exam")
 }
 
 // Setting returns a value kc keeps between runs (like the TUI's filters), or
@@ -466,5 +474,5 @@ func (s *Store) SetTask(id string, task int) error {
 		return err
 	}
 	_, err := s.db.Exec(`UPDATE progress SET task = ? WHERE challenge_id = ?`, task, id)
-	return err
+	return wrap(err, "saving the task of %s", id)
 }

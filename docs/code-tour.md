@@ -188,6 +188,7 @@ Glues catalog + kube + store + engine. Read this right after the engine.
 - **`Config`**: kubeconfig, context, workspace, database, challengesDir, editor, locks, filters.
   `UnmarshalStrict` again, so typos in the user's config are reported.
 - **`Path()`**: `$KC_CONFIG`, else `$XDG_CONFIG_HOME/kubecracked/config.yaml`, else `~/.config/...`.
+  **`DataDir()`** is the same for `$XDG_DATA_HOME` (progress DB, kind kubeconfigs).
 - **`Expand`** handles `~` and `$VARS` in paths.
 - **`Filters.Allows`** (static: difficulty/type/category) and **`Filters.Visible`** (adds completion and
   availability). Both the TUI and `kc list` use them.
@@ -300,7 +301,8 @@ for up to 3 minutes; if the cluster stays broken, the remaining challenges aren'
 Covered in detail in [tui.md](tui.md). The files:
 
 - **`tui.go`**: the model, `newModel`, list building (`rebuild`), layout and `Update`.
-- **`keys.go`**: `handleKey`, the search box and category jumps.
+- **`keys.go`**: `handleKey` (routes to `listKey` and `challengeKey`, one method per action), the search box and
+  category jumps.
 - **`ops.go`**: the async operations (start, reset, verify, cleanup check), all through `runOp`.
 - **`view.go`**: `View`, the detail pane (`refreshDetail`), the list rows, header, status and key bars.
 - **`help.go`**: the help tab text.

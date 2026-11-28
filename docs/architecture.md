@@ -31,7 +31,8 @@ around that core. Adding the 500th challenge means writing YAML, not Go.
 
 Rules that keep this tidy:
 
-- `challenge` depends on nothing internal. It's the shared vocabulary (types + loading + validation).
+- `challenge` depends only on `theme` (icons in the rendered markdown). It's the shared vocabulary (types + loading +
+  validation).
 - `verify` knows how to *check*, nothing about progress or UI.
 - `store` knows SQLite and nothing about Kubernetes.
 - `runner` is the only package that combines cluster, store and engine. Both the CLI and the TUI go through it,
@@ -97,7 +98,7 @@ whichever challenge was active or abandoned. It does nothing on clusters where n
            kc start / TUI "s"                         kc verify / TUI "v"
  ┌──────────────────────────────────┐        ┌──────────────────────────────────────┐
  │ runner.Start                      │        │ runner.Verify                         │
- │  1. create namespace kc-<id>      │        │  engine.Verify → run each Check       │
+ │  1. create namespace kc-<id>      │        │  VerifyChecks → run each Check        │
  │     (label kubecracked.dev/...)   │        │  → Report{Results}                    │
  │  2. write workspace files         │        │  store.RecordAttempt                  │
  │  3. kubectl apply setup.manifests │        │   first pass → completed_at + points  │

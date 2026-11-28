@@ -52,7 +52,7 @@ type model struct {
     spin                   spinner.Model
 
     busy, busyID string     // label + challenge of the running operation (one at a time)
-    confirm      string     // pending confirmation, e.g. "r<id>" after the first "r"
+    confirm      pending    // pending confirmation, e.g. {"r", id} after the first "r"
 
 
     reports  map[string]verify.Report   // last verification per challenge (session only)
@@ -82,14 +82,14 @@ value-receiver style with this much state.
 | `tea.WindowSizeMsg` | terminal | store size, clear the markdown cache, `layout()` |
 | `spinner.TickMsg` | spinner | advance the animation while busy; stop ticking when idle |
 | `envMsg` | `probe()` at startup | store the cluster env, rebuild the list (availability may hide or flag rows) |
-| `opMsg{op, id, err, logs}` | `start()` / `reset()` | clear busy, store logs, status line, `reload()` |
-| `verifyMsg{id, res, err}` | `verify()` | store the report, celebrate completion or a task unlock |
-| `cleanMsg` | `cleanCheck()` | store the cleanup report, announce the bonus |
+| `opMsg{op, id, err, logs}` | `start()` / `reset()` | `opDone`: clear busy, store logs, status line, `reload()` |
+| `verifyMsg{id, res, err}` | `verify()` | `verified`: store the report, celebrate completion or a task unlock |
+| `cleanMsg` | `cleanCheck()` | `cleanChecked`: store the cleanup report, announce the bonus |
 | `execDoneMsg` | returning from `$EDITOR` | show errors if any |
-| `termOutputMsg{id}` | `term.wait()`: the shell printed something | re-issue `wait()` (the next `View` draws the new screen) |
-| `termExitMsg{id, err}` | `term.wait()`: the shell exited | drop the terminal, back to the list |
+| `termOutputMsg{t}` | `term.wait()`: the shell printed something | re-issue `wait()` (the next `View` draws the new screen) |
+| `termExitMsg{t, err}` | `term.wait()`: the shell exited | drop the terminal if `t` is still the current one (a replaced shell's late exit is ignored) |
 | `tea.PasteMsg` | terminal paste | forwarded to the shell when it has focus |
-| `tea.KeyPressMsg` | keyboard | `termKey` while the shell is shown, `updateFilter` while searching, else `handleKey` |
+| `tea.KeyPressMsg` | keyboard | `routeKey`: an open window, `updateFilter` while searching, `termKey` while the shell is shown, else `handleKey` |
 | `tea.MouseWheelMsg` | mouse | scroll the list (left pane) or the viewport; in terminal mode the description or the shell (`term.wheel`) |
 
 Messages not handled explicitly fall through to the active viewport, which gives scrolling for free.
@@ -278,14 +278,16 @@ hidden, shows the user the real command. Both windows are drawn by `withOverlay`
 ## Confirmations
 
 Destructive or costly keys (`r` reset, `S` solution, `h` hint before completion) need a second press. The first
-press stores `confirm = "<key><id>"` and shows a warning. `handleKey` clears `m.confirm` at the start of every key
-press and keeps the previous value in a local variable, so any other key cancels the confirmation.
+press stores `confirm = pending{key, id}` and shows a warning. `handleKey` clears `m.confirm` at the start of every
+key press and passes the previous value on as `prev`, so any other key cancels the confirmation.
 
-Locks work the same way: `!` sets `confirm = "!<id>"`, and the next `s` sees it and starts the locked challenge.
+Locks work the same way: `!` sets `pending{"!", id}`, and the next `s` sees it and starts the locked challenge. The
+second `s` that gives up the active challenge counts as a bypass too (the first `s` already got past the lock).
 
 ## Adding a key binding
 
-1. Handle it in `handleKey` (the second `switch` if it needs a selected challenge).
+1. Handle it in `listKey` (moving around the list) or `challengeKey` (an action on the selected challenge). If the
+   action takes more than a few lines, give it its own method, like `hintKey`.
 2. If it's slow, write a `tea.Cmd`-returning method like `verify()` and a message type, and handle that message in
    `Update`.
 3. Add it to `viewKeys()` (bottom bar) and to `helpText` (Help tab).

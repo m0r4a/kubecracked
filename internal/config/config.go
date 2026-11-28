@@ -112,12 +112,22 @@ func Path() string {
 	if p := os.Getenv("KC_CONFIG"); p != "" {
 		return p
 	}
-	base := os.Getenv("XDG_CONFIG_HOME")
+	return filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "config.yaml")
+}
+
+// DataDir is where kc keeps its data (progress, kind kubeconfigs):
+// $XDG_DATA_HOME/kubecracked, by default ~/.local/share/kubecracked.
+func DataDir() string { return xdgDir("XDG_DATA_HOME", filepath.Join(".local", "share")) }
+
+// xdgDir is kc's directory under the XDG base directory named by env, or
+// under fallback in the home directory when env isn't set.
+func xdgDir(env, fallback string) string {
+	base := os.Getenv(env)
 	if base == "" {
 		home, _ := os.UserHomeDir()
-		base = filepath.Join(home, ".config")
+		base = filepath.Join(home, fallback)
 	}
-	return filepath.Join(base, "kubecracked", "config.yaml")
+	return filepath.Join(base, "kubecracked")
 }
 
 // Load reads the config file; a missing file yields the zero config.

@@ -34,19 +34,18 @@ import (
 type Client struct {
 	// Settings are what kc was told to use; Context below is the context
 	// it resolved to.
-	Settings  Settings
-	Config    *rest.Config
-	Context   string
-	Server    string
-	Dynamic   dynamic.Interface
-	Typed     kubernetes.Interface
-	Discovery discovery.CachedDiscoveryInterface
+	Settings Settings
+	Context  string
+	Server   string
+	Dynamic  dynamic.Interface
+	Typed    kubernetes.Interface
 
 	// AllowNodeAccess reports node-access even when the nodes aren't kind
 	// nodes (config nodeChallenges).
 	AllowNodeAccess bool
 
 	mu             sync.Mutex
+	disc           discovery.CachedDiscoveryInterface // nil in tests
 	mapper         meta.ResettableRESTMapper
 	short          meta.RESTMapper
 	lastInvalidate time.Time
@@ -99,15 +98,14 @@ func New(s Settings) (*Client, error) {
 	disc := memory.NewMemCacheClient(typed.Discovery())
 	mapper := restmapper.NewDeferredDiscoveryRESTMapper(disc)
 	return &Client{
-		Settings:  s,
-		Config:    cfg,
-		Context:   current,
-		Server:    cfg.Host,
-		Dynamic:   dyn,
-		Typed:     typed,
-		Discovery: disc,
-		mapper:    mapper,
-		short:     restmapper.NewShortcutExpander(mapper, disc, func(string) {}),
+		Settings: s,
+		Context:  current,
+		Server:   cfg.Host,
+		Dynamic:  dyn,
+		Typed:    typed,
+		disc:     disc,
+		mapper:   mapper,
+		short:    restmapper.NewShortcutExpander(mapper, disc, func(string) {}),
 	}, nil
 }
 
@@ -197,10 +195,10 @@ func (c *Client) Resolve(resource string) (Mapping, error) {
 func (c *Client) refreshDiscovery() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.Discovery == nil || time.Since(c.lastInvalidate) < 10*time.Second {
+	if c.disc == nil || time.Since(c.lastInvalidate) < 10*time.Second {
 		return false
 	}
-	c.Discovery.Invalidate()
+	c.disc.Invalidate()
 	c.mapper.Reset()
 	c.lastInvalidate = time.Now()
 	return true
@@ -280,7 +278,7 @@ func (c *Client) Probe(ctx context.Context) Env {
 	// The internet check can take its whole timeout offline: run it alongside the API calls.
 	internet := make(chan bool, 1)
 	go func() { internet <- hasInternet(ctx) }()
-	groups, _ := c.Discovery.ServerGroups()
+	groups, _ := c.disc.ServerGroups()
 	if groups != nil {
 		for _, g := range groups.Groups {
 			switch g.Name {

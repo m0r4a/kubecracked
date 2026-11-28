@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/m0r4a/kubecracked/internal/config"
 	"github.com/m0r4a/kubecracked/internal/kube"
 )
 
@@ -67,12 +68,7 @@ type Options struct {
 
 // KubeconfigPath is where kc keeps the kubeconfig of a managed cluster.
 func KubeconfigPath(name string) string {
-	base := os.Getenv("XDG_DATA_HOME")
-	if base == "" {
-		home, _ := os.UserHomeDir()
-		base = filepath.Join(home, ".local", "share")
-	}
-	return filepath.Join(base, "kubecracked", "kind-"+name+".kubeconfig")
+	return filepath.Join(config.DataDir(), "kind-"+name+".kubeconfig")
 }
 
 // Context is the kubeconfig context kind creates for a cluster.
