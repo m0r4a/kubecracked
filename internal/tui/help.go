@@ -23,13 +23,16 @@ You solve it with the tools you'd use for real (kubectl, helm, YAML) and kubecra
 | n | nodes: a root shell on any node, for the node troubleshooting challenges |
 | d | docs: official pages and ` + "`kubectl explain`" + ` for the challenge (in troubleshoot and fix challenges, after the first hint) |
 | m | your notes on the challenge: Markdown, **e** edits, **esc** saves (shown under the description, exported by ` + "`kc stats --json`" + `) |
-| D | jump to today's challenge (` + "`kc daily`" + `) |
 | S | show the reference solution (points drop to 20%) |
 | r | on the challenge in progress: start it over (delete what it created, set it up again); on another one: delete what it left |
 | c | check that you cleaned up (bonus once completed) |
 | / | search - **f** filters window (space checks status, level, type, tag, category; uncheck **blocked** to hide locked challenges) - **F** toggle config filters |
 | E | during an exam: grade it now and reset its challenges (press twice) |
 | tab, 1-3 | switch views - **q** quit |
+
+## Daily
+
+The **Daily** category on top of the list holds today's challenge (the same one ` + "`kc daily`" + ` shows), picked around your level among the ones you can start. It's also listed in its own category.
 
 ## Exams
 

@@ -41,7 +41,13 @@ type row struct {
 	// task is the task number (1-based) of a task row, shown under the
 	// selected challenge (ch). 0 for a challenge row.
 	task int
+	// daily marks the rows of the Daily category on top: today's challenge,
+	// which is also listed in its own category.
+	daily bool
 }
+
+// dailyTitle is the title of the category that lists today's challenge.
+const dailyTitle = "Daily"
 
 // selectable reports whether the cursor can stop on the row: a challenge,
 // or a task of the challenge in progress that isn't done yet (the current
@@ -135,8 +141,9 @@ type model struct {
 
 	timer timer // time spent in the shell (timer.go)
 
-	// daily is today's challenge (runner.Daily), picked once the cluster is
-	// probed; dailyDate is the day it was picked for.
+	// daily is today's challenge (runner.Daily), listed first in the Daily
+	// category once the cluster is probed; dailyDate is the day it was
+	// picked for.
 	daily     *challenge.Challenge
 	dailyDate string
 	// now is the clock that dates the daily pick (time.Now; tests fix it).
@@ -285,6 +292,7 @@ func (m *model) pickDaily() {
 		return
 	}
 	m.daily, m.dailyDate = ch, today
+	m.rebuild()
 }
 
 // inProgress reports whether challenge id is being worked on: the active
@@ -317,8 +325,9 @@ func (m *model) locked(ch *challenge.Challenge) []string {
 
 func (m *model) rebuild() {
 	var prevID string
+	prevDaily := false
 	if ch := m.selected(); ch != nil {
-		prevID = ch.ID
+		prevID, prevDaily = ch.ID, m.rows[m.cursor].daily
 	}
 	prevTask := m.selectedTask()
 	q := strings.ToLower(strings.TrimSpace(m.filter.Value()))
@@ -327,20 +336,33 @@ func (m *model) rebuild() {
 		f = config.Filters{}
 	}
 	var rows []row
-	headerIdx := -1
-	for _, ch := range m.r.Catalog.Challenges {
+	visible := func(ch *challenge.Challenge) bool {
 		p := m.prog[ch.ID]
 		switch {
 		case m.examOn:
 			// An exam shows its challenges and nothing else, whatever the filters.
-			if !m.inExam(ch.ID) || !matchesQuery(ch, q) {
-				continue
-			}
+			return m.inExam(ch.ID) && matchesQuery(ch, q)
 		case !f.Visible(ch, p.Done(), m.missing(ch)) || !m.matchesPicks(ch, p) || !matchesQuery(ch, q):
-			continue
+			return false
 		case m.hideBlocked && len(m.locked(ch)) > 0:
+			return false
+		}
+		return true
+	}
+	// Today's challenge first, in a category of its own (not during an exam).
+	if ch := m.daily; ch != nil && !m.examOn && visible(ch) {
+		h := row{header: dailyTitle, total: 1}
+		if m.prog[ch.ID].Done() {
+			h.done = 1
+		}
+		rows = append(rows, h, row{ch: ch, daily: true})
+	}
+	headerIdx := -1
+	for _, ch := range m.r.Catalog.Challenges {
+		if !visible(ch) {
 			continue
 		}
+		p := m.prog[ch.ID]
 		title := m.r.Catalog.CategoryTitle(ch.Category)
 		if headerIdx < 0 || rows[headerIdx].header != title {
 			rows = append(rows, row{header: title})
@@ -354,7 +376,10 @@ func (m *model) rebuild() {
 	}
 	m.rows = rows
 	// Keep the selected challenge if it's still listed, else select the first one.
-	m.cursor = slices.IndexFunc(rows, func(r row) bool { return r.ch != nil && r.ch.ID == prevID })
+	m.cursor = slices.IndexFunc(rows, func(r row) bool { return r.ch != nil && r.ch.ID == prevID && r.daily == prevDaily })
+	if m.cursor < 0 { // a daily row that went away (a new day): the same challenge in its category
+		m.cursor = slices.IndexFunc(rows, func(r row) bool { return r.ch != nil && r.ch.ID == prevID })
+	}
 	if m.cursor < 0 {
 		m.cursor = slices.IndexFunc(rows, func(r row) bool { return r.ch != nil })
 	}
@@ -447,17 +472,17 @@ func (m *model) showTasks(task int) {
 	if m.cursor < 0 || m.cursor >= len(m.rows) {
 		return
 	}
-	sel := m.rows[m.cursor].ch
+	sel, selDaily := m.rows[m.cursor].ch, m.rows[m.cursor].daily
 	rows := make([]row, 0, len(m.rows)+len(sel.Tasks))
 	for _, r := range m.rows {
 		if r.task > 0 {
 			continue
 		}
 		rows = append(rows, r)
-		if r.ch == sel {
+		if r.ch == sel && r.daily == selDaily {
 			m.cursor = len(rows) - 1
 			for t := range sel.Tasks {
-				rows = append(rows, row{ch: sel, task: t + 1})
+				rows = append(rows, row{ch: sel, task: t + 1, daily: selDaily})
 			}
 			// Back on the task, unless it can't be selected any more (just
 			// completed): then on the challenge.

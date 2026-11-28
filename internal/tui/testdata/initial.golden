@@ -1,12 +1,12 @@
  󱃾 kubecracked  kind-test v1.34.0 - 3 nodes   helm  metrics  ingress  default-storage … 0 pts -  0 - 0/2
  1 Challenges   2 Progress   3 Help                                                                           
 ╭──────────────────────────────────────────╮ ╭───────────────────────────────────────────────────────────────╮
-│ WORKLOADS                            0/1 │ │ Your first Pod - pods-001                                     │
+│ DAILY                                0/1 │ │ Your first Pod - pods-001                                     │
 │  build Your first Pod                 1 │ │ ▰▱▱▱▱▱▱▱▱▱  lv1  10 pts                                       │
-│ NETWORKING                           0/1 │ │                                                               │
-│  cli   Expose it                      3 │ │ ╭─────────────────────────────────────────────────────────╮   │
-│                                          │ │ │  s  start the challenge, it sets up namespace kc-pods-  │   │
-│                                          │ │ │ 001 and your workspace                                  │   │
+│ WORKLOADS                            0/1 │ │                                                               │
+│  build Your first Pod                 1 │ │ ╭─────────────────────────────────────────────────────────╮   │
+│ NETWORKING                           0/1 │ │ │  s  start the challenge, it sets up namespace kc-pods-  │   │
+│  cli   Expose it                      3 │ │ │ 001 and your workspace                                  │   │
 │                                          │ │ ╰─────────────────────────────────────────────────────────╯   │
 │                                          │ │                                                               │
 │                                          │ │ pods-001 - build - namespace kc-pods-001                      │

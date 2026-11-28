@@ -126,3 +126,36 @@ func TestExamMode(t *testing.T) {
 		t.Errorf("second E: busy %q; want the exam being graded", m.busy)
 	}
 }
+
+// TestDailyCategory lists today's challenge first, under Daily, and in its
+// own category too; the selection stays on the copy it was on.
+func TestDailyCategory(t *testing.T) {
+	m := newLockTestModel(t)
+	m.Update(envMsg(kube.Env{Has: map[string]bool{}}))
+	m.Update(tea.WindowSizeMsg{Width: 110, Height: 24})
+	if m.daily == nil {
+		t.Fatal("no daily picked")
+	}
+	if m.rows[0].header != dailyTitle || m.rows[1].ch != m.daily || !m.rows[1].daily {
+		t.Fatalf("first rows = %+v, %+v; want the Daily header and %s", m.rows[0], m.rows[1], m.daily.ID)
+	}
+	copies := 0
+	for _, r := range m.rows {
+		if r.ch == m.daily && r.task == 0 {
+			copies++
+		}
+	}
+	if copies != 2 {
+		t.Errorf("%s is listed %d times; want 2 (Daily and its category)", m.daily.ID, copies)
+	}
+	// Select the copy in its category: a rebuild must not move the cursor to the Daily one.
+	for i, r := range m.rows {
+		if r.ch == m.daily && !r.daily {
+			m.selectRow(i)
+		}
+	}
+	m.rebuild()
+	if r := m.rows[m.cursor]; r.ch != m.daily || r.daily {
+		t.Errorf("after a rebuild the cursor is on %+v; want %s in its own category", r, m.daily.ID)
+	}
+}

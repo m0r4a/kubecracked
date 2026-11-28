@@ -10,7 +10,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/m0r4a/kubecracked/internal/challenge"
-	"github.com/m0r4a/kubecracked/internal/theme"
 )
 
 func (m *model) updateFilter(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -92,8 +91,6 @@ func (m *model) listKey(key string) (tea.Cmd, bool) {
 		m.jump(true)
 	case "a":
 		m.randomPick()
-	case "D":
-		m.dailyKey()
 	case "n":
 		return m.openNodes(), true
 	case "]", "}":
@@ -319,23 +316,6 @@ func (m *model) endExamKey(prev pending) tea.Cmd {
 		return nil
 	}
 	return m.endExam()
-}
-
-// dailyKey moves the cursor to today's challenge.
-func (m *model) dailyKey() {
-	switch {
-	case m.daily == nil && !m.envLoaded:
-		m.setMsg(msgInfo, "today's challenge is picked once kc reaches the cluster")
-	case m.daily == nil:
-		m.setMsg(msgInfo, "nothing left to pick for today with your filters and this cluster")
-	default:
-		m.selectID(m.daily.ID)
-		if ch := m.selected(); ch == nil || ch.ID != m.daily.ID {
-			m.setMsg(msgInfo, "today's challenge, %s, is hidden by the filters or the search (F, esc)", m.daily.ID)
-			return
-		}
-		m.setMsg(msgInfo, theme.IconDaily+" today's challenge: %s", m.daily.ID)
-	}
 }
 
 // nextCategory moves the cursor to the first challenge of the next (dir > 0)

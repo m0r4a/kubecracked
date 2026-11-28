@@ -73,7 +73,7 @@ type model struct {
     notes     *notesPanel        // notes window (m), nil when closed
     notesText map[string]string  // store.Notes(), reloaded with the progress
     timer     timer              // time spent in the shell, see "Time per challenge"
-    daily     *challenge.Challenge // runner.Daily, picked once the cluster is probed (and again on a new day)
+    daily     *challenge.Challenge // runner.Daily, listed in the Daily category on top (picked again on a new day)
     now       func() time.Time   // clock that dates the daily pick (tests fix it)
 }
 ```
@@ -314,10 +314,13 @@ second while counting, so a longer gap means the machine slept or kc was stopped
 `store.AddTime` when the timed challenge changes or 30s piled up (`timerFlush`). `Run` calls `stopTimer` after the
 program exits. The shell's title line is drawn in `viewTermBody`, not cached in `refreshDetail`, so the time ticks.
 
-## The daily challenge (`D`)
+## The daily challenge
 
 `runner.Daily` (shared with `kc daily`) returns the stored pick of the day or makes one. The TUI calls it from
-`pickDaily` once the cluster was probed and on the first tick of a new day, and `D` selects it. Nothing else shows it on screen: the owner found a daily line in the tab row too much clutter.
+`pickDaily` once the cluster was probed and on the first tick of a new day. `rebuild` lists it first, under a
+**Daily** header, as well as in its own category (unless the filters or the search hide it, or an exam runs). Its
+rows have `row.daily` set, so keeping the selection and placing task rows (`showTasks`) tell the two copies apart.
+The owner rejected a tab row countdown and a `D` key: the category is the only place it shows.
 
 ## Confirmations
 

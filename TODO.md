@@ -92,7 +92,7 @@ That's fine for the embedded catalog. `files:` paths that escape the workspace a
 ## Features (from the roadmap)
 
 Done: `kc next`, `kc gc`, `kc daily`, `kc exam start|end`, `kc stats --json`, and since 2026-11-27 the daily in the
-TUI (`D` jumps to it; a tab row countdown was tried and dropped as clutter), notes per challenge (`m` / `alt+m`) and time per challenge (counted while the shell is
+TUI (a Daily category on top of the list; a tab row countdown and a `D` key were dropped as clutter), notes per challenge (`m` / `alt+m`) and time per challenge (counted while the shell is
 on screen). Still open, roughly by effort (the owner puts catalog quality first, so ask before starting any of
 them):
 

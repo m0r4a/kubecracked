@@ -22,5 +22,4 @@ const (
 	IconLogo      = "\U000f10fe" // nf-md-kubernetes
 	IconTime      = "\uf017"     // nf-fa-clock_o: time spent on a challenge
 	IconNotes     = "\uf24a"     // nf-fa-sticky_note_o: your notes on a challenge
-	IconDaily     = "\uf073"     // nf-fa-calendar: today's challenge (kc daily)
 )

@@ -44,7 +44,7 @@ kc reset           # start the challenge in progress over
 kc cleaned         # did you clean up after the last challenge you completed? (bonus)
 kc stats           # --json for scripts
 kc next            # what to do now (--start to start it)
-kc daily           # one challenge a day, the same all day (D jumps to it in the TUI)
+kc daily           # one challenge a day, the same all day (the TUI lists it on top, under Daily)
 kc exam start --count 5 --tag cka --max 6   # timed exam, opens the TUI in exam mode (E ends it, or kc exam end)
 kc gc              # reset what abandoned challenges left in the cluster
 ```
@@ -55,7 +55,7 @@ up to you), then verify (`v`). When there's a file to fill in (`answer.txt` or a
 it's in the workspace, where the shell opens.
 
 TUI keys: `s` start - `t` shell in workspace (under the description; `alt+v` verify, `alt+q` back) - `v` verify - `h` hint - `S` solution -
-`r` reset - `c` cleanup check - `m` your notes (Markdown) - `D` today's challenge - `/` search - `f` filters (space checks options) -
+`r` reset - `c` cleanup check - `m` your notes (Markdown) - `/` search - `f` filters (space checks options) -
 `F` toggle config filters - `tab` views. The TUI counts the time each challenge's shell is on screen (detail pane,
 Progress tab, `kc status`, `kc stats --json`).
 
