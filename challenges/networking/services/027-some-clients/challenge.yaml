@@ -1,0 +1,240 @@
+id: svc-027
+title: It works, but not for everyone
+category: networking
+resource: services
+resources: [networkpolicies, namespaces]
+type: troubleshoot
+difficulty: 7
+tags: [cka, ckad]
+requires: [multi-worker]
+prereqs: [svc-013, netpol-012]
+description: |
+  Service `api` in `kc-svc-027` answers some clients and not others, and every team swears it's someone else's
+  fault:
+
+  - Pod `client-a` (label `role: frontend`) gets an answer from `http://api`
+  - Pod `client-b` (same label, on another node) gets nothing
+  - Pod `ops-client` in namespace `kc-svc-027-ops` (the operations team's namespace) gets nothing from
+    `http://api.kc-svc-027`
+
+  Make all three get an answer from `api`, every time, without loosening security:
+
+  - Pod `intruder` in `kc-svc-027` (no `role` label) still **can't** reach `api`
+  - the operations namespace keeps its egress lockdown (NetworkPolicy `egress-lockdown`): `ops-client` may reach
+    `api` but still **not** Service `admin` in `kc-svc-027`
+  - `api` stays on the node it's pinned to (don't change its `nodeSelector`), and no client Pod is changed
+hints:
+  - "Compare what's different about each failing client: its node, its namespace, its labels. Then look at everything between it and `api`: the Service's spec, the NetworkPolicies in both namespaces."
+  - "`client-b` runs on a node with no `api` Pod. Read every field of Service `api`: one of them keeps traffic on the client's own node."
+  - "`ops-client` is blocked twice: on the way out by its own namespace's lockdown, and on the way in by `api`'s policy, which selects the namespace by a label it doesn't have (`kubectl get ns --show-labels`)."
+docs:
+  - title: Service Internal Traffic Policy
+    url: https://kubernetes.io/docs/concepts/services-networking/service-traffic-policy/
+    summary: What internalTrafficPolicy Local does when the client's node has no endpoint
+    explain: services.spec.internalTrafficPolicy
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    summary: Ingress and egress rules, namespaceSelector, and how policies in both namespaces add up
+    explain: networkpolicies.spec.egress.to.namespaceSelector
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      api.conf: |
+        server { listen 80; default_type text/plain; return 200 "api $hostname\n"; }
+      admin.conf: |
+        server { listen 80; default_type text/plain; return 200 "admin\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: admin
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: admin}
+      template:
+        metadata:
+          labels: {app: admin}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - {name: conf, mountPath: /etc/nginx/conf.d}
+          volumes:
+            - name: conf
+              configMap:
+                name: web-conf
+                items: [{key: admin.conf, path: default.conf}]
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: admin
+    spec:
+      selector: {app: admin}
+      ports: [{port: 80}]
+  script: |
+    set -- $(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    a=$1 b=$2
+
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          nodeSelector:
+            kubernetes.io/hostname: $a
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - {name: conf, mountPath: /etc/nginx/conf.d}
+          volumes:
+            - name: conf
+              configMap:
+                name: web-conf
+                items: [{key: api.conf, path: default.conf}]
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      internalTrafficPolicy: Local
+      ports: [{port: 80}]
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: api-ingress
+    spec:
+      podSelector:
+        matchLabels: {app: api}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels: {role: frontend}
+            - namespaceSelector:
+                matchLabels: {team: ops}
+          ports: [{port: 80}]
+    YAML
+
+    kubectl create namespace kc-svc-027-ops --dry-run=client -o yaml | kubectl apply -f -
+    kubectl label namespace kc-svc-027-ops team=operations kubecracked.dev/challenge="$KC_ID" --overwrite
+    kubectl apply -n kc-svc-027-ops -f - <<'YAML'
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-lockdown
+    spec:
+      podSelector: {}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kube-system}
+              podSelector:
+                matchLabels: {k8s-app: kube-dns}
+          ports:
+            - {port: 53, protocol: UDP}
+            - {port: 53, protocol: TCP}
+    YAML
+
+    kubectl run client-a -n "$KC_NS" -l role=frontend --image=busybox:1.37 --overrides="{\"spec\":{\"nodeName\":\"$a\",\"terminationGracePeriodSeconds\":1}}" -- sleep 86400
+    kubectl run client-b -n "$KC_NS" -l role=frontend --image=busybox:1.37 --overrides="{\"spec\":{\"nodeName\":\"$b\",\"terminationGracePeriodSeconds\":1}}" -- sleep 86400
+    kubectl run intruder -n "$KC_NS" --image=busybox:1.37 --overrides="{\"spec\":{\"nodeName\":\"$a\",\"terminationGracePeriodSeconds\":1}}" -- sleep 86400
+    kubectl run ops-client -n kc-svc-027-ops --image=busybox:1.37 --overrides="{\"spec\":{\"nodeName\":\"$b\",\"terminationGracePeriodSeconds\":1}}" -- sleep 86400
+    kubectl rollout status deployment/api deployment/admin -n "$KC_NS" --timeout=120s
+    kubectl wait pod/client-a pod/client-b pod/intruder -n "$KC_NS" --for=condition=Ready --timeout=120s
+    kubectl wait pod/ops-client -n kc-svc-027-ops --for=condition=Ready --timeout=120s
+solution:
+  notes: |
+    Three faults, and `ops-client` is behind all three:
+
+    1. **`internalTrafficPolicy: Local`** on Service `api`: in-cluster traffic only goes to endpoints on the
+       client's own node. Both `api` Pods are pinned to one worker, so clients on the other one (`client-b`,
+       `ops-client`) are dropped. Set it back to `Cluster`.
+    2. **`api-ingress` selects the wrong namespace label**: it allows `team: ops`, the namespace is labelled
+       `team: operations`. Fix the selector (or select the namespace by `kubernetes.io/metadata.name`), keeping
+       the `role: frontend` rule so `intruder` stays out.
+    3. **The operations namespace denies all egress but DNS**: an ingress rule on `api`'s side isn't enough, the
+       traffic never leaves `ops-client`. Add an egress policy in `kc-svc-027-ops` that allows only `api`'s Pods
+       on port 80, so `admin` stays unreachable.
+
+    The method: compare a client that works with each one that doesn't, and walk the path (Service, then the
+    destination's policies, then the source's) instead of guessing.
+  script: |
+    kubectl patch service api -n "$KC_NS" -p '{"spec":{"internalTrafficPolicy":"Cluster"}}'
+    kubectl patch networkpolicy api-ingress -n "$KC_NS" --type json \
+      -p '[{"op":"replace","path":"/spec/ingress/0/from/1/namespaceSelector/matchLabels","value":{"team":"operations"}}]'
+    kubectl apply -n kc-svc-027-ops -f - <<'YAML'
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-api
+    spec:
+      podSelector: {}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kc-svc-027}
+              podSelector:
+                matchLabels: {app: api}
+          ports: [{port: 80}]
+    YAML
+checks:
+  - name: client-a, client-b and ops-client always get an answer from api
+    type: script
+    timeout: 60s
+    run: |
+      ask() { kubectl exec "$2" -n "$1" -- sh -c "for i in 1 2 3 4 5 6; do wget -qO- -T 2 $3 | cut -d' ' -f1 || echo failed; done" 2>/dev/null | sort -u | tr '\n' ' '; }
+      for c in client-a client-b; do
+        got=$(ask "$KC_NS" "$c" http://api)
+        [ "$got" = "api " ] || { echo "$c got: ${got:-nothing}"; exit 1; }
+      done
+      got=$(ask kc-svc-027-ops ops-client http://api.kc-svc-027)
+      [ "$got" = "api " ] || { echo "ops-client got: ${got:-nothing}"; exit 1; }
+  - name: intruder still can't reach api
+    type: exec
+    pod: intruder
+    command: [wget, -qO-, -T, "3", http://api]
+    fail: true
+  - name: ops-client still can't reach admin, and the lockdown is still there
+    type: script
+    timeout: 30s
+    run: |
+      kubectl get networkpolicy egress-lockdown -n kc-svc-027-ops > /dev/null 2>&1 || { echo "NetworkPolicy egress-lockdown was removed"; exit 1; }
+      if kubectl exec ops-client -n kc-svc-027-ops -- wget -qO- -T 3 http://admin.kc-svc-027 > /dev/null 2>&1; then
+        echo "ops-client can reach admin: the egress rule is too wide"; exit 1
+      fi
+  - name: api is still pinned to its node, the clients are unchanged
+    type: script
+    run: |
+      sel=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.spec.template.spec.nodeSelector.kubernetes\.io/hostname}')
+      [ -n "$sel" ] || { echo "api's nodeSelector was changed"; exit 1; }
+      for c in client-a client-b intruder; do
+        g=$(kubectl get pod "$c" -n "$KC_NS" -o jsonpath='{.metadata.generation}')
+        [ "$g" = 1 ] || { echo "Pod $c was changed"; exit 1; }
+      done
+      l=$(kubectl get pod intruder -n "$KC_NS" -o jsonpath='{.metadata.labels.role}')
+      [ -z "$l" ] || { echo "Pod intruder got a role label"; exit 1; }
+cleanup:
+  namespaces: [kc-svc-027-ops]

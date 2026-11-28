@@ -1,0 +1,107 @@
+id: svc-029
+title: The app works, the dashboards are empty
+category: networking
+resource: services
+resources: [endpointslices]
+type: troubleshoot
+difficulty: 4
+tags: [cka, ckad]
+prereqs: [svc-004]
+description: |
+  Deployment `orders` in `kc-svc-029` serves its pages on one port and Prometheus metrics on another. Service
+  `orders` exposes both: port **80** for the app and port **9090** for metrics. The app works through the
+  Service, but monitoring has been empty since the last deploy: nothing answers on `orders:9090`.
+
+  Make Pod `client` get both `http://orders` (the page) and `http://orders:9090/metrics` (it contains
+  `orders_requests_total`) through the Service, every time. The `orders` Pods already serve both ports
+  correctly.
+hints:
+  - "Ask the Pods directly: `kubectl exec client -- wget -qO- http://<pod-ip>:9090/metrics`. Then compare with what the Service has as endpoints for each port (`kubectl get endpointslices -l kubernetes.io/service-name=orders -o yaml`)."
+  - "Each Service port has its own `targetPort`. A name there must match a `ports[].name` in the container, letter by letter."
+docs:
+  - title: "Service: multi-port Services"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#multi-port-services
+    summary: Services with several ports, which must all be named
+    explain: services.spec.ports.targetPort
+  - title: EndpointSlices
+    url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+    summary: How a Service's endpoints are listed per port
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: orders-conf
+    data:
+      default.conf: |
+        server { listen 8080; default_type text/plain; location / { return 200 "orders $hostname\n"; } }
+        server { listen 9090; default_type text/plain; location /metrics { return 200 "orders_requests_total 42\n"; } }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: orders
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: orders}
+      template:
+        metadata:
+          labels: {app: orders}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - {name: http, containerPort: 8080}
+                - {name: metric, containerPort: 9090}
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: orders-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: orders
+    spec:
+      selector: {app: orders}
+      ports:
+        - {name: http, port: 80, targetPort: http}
+        - {name: metrics, port: 9090, targetPort: metrics}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/orders, pod/client]
+solution:
+  notes: |
+    Every port of a Service resolves its `targetPort` on its own. Port `http` targets the container port named
+    `http`, which exists, so the app works. Port `metrics` targets the name `metrics`, but the container calls it
+    `metric`: no Pod has a port with that name, so the Service has no endpoints **for that port** while the other
+    port is fine. `kubectl get endpointslices` shows one port with addresses and nothing for the other.
+
+    Fix either side: `targetPort: metric` (or `9090`) in the Service, or rename the container port to `metrics`
+    (which rolls the Pods). Named target ports are worth it: they let you change the container's port number
+    without touching the Service.
+  script: |
+    kubectl patch service orders -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/ports/1/targetPort","value":"metric"}]'
+checks:
+  - name: client gets the page from http://orders
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in 1 2 3 4; do wget -qO- -T 2 http://orders | cut -d" " -f1 || echo failed; done' 2>/dev/null | sort -u | tr '\n' ' ')
+      [ "$got" = "orders " ] || { echo "http://orders answered: ${got:-nothing}"; exit 1; }
+  - name: client gets the metrics from http://orders:9090/metrics
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in 1 2 3 4; do wget -qO- -T 2 http://orders:9090/metrics | cut -d" " -f1 || echo failed; done' 2>/dev/null | sort -u | tr '\n' ' ')
+      [ "$got" = "orders_requests_total " ] || { echo "http://orders:9090/metrics answered: ${got:-nothing}"; exit 1; }

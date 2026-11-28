@@ -1,0 +1,149 @@
+id: ing-010
+title: An Ingress from the old docs
+category: networking
+resource: ingresses
+type: fix
+difficulty: 3
+tags: [cka, ckad]
+prereqs: [ing-001]
+description: |
+  The shop team copied **`ingress.yaml`** (in your workspace) from an old wiki page to publish Service `shop`
+  in `kc-ing-010`. `kubectl apply -f ingress.yaml` fails.
+
+  Fix the file and apply it, so that Ingress **`shop`**:
+
+  - routes every path for host **`shop.kubecracked.local`** to Service `shop` on port 80
+  - uses the **`cilium`** IngressClass, through the `ingressClassName` field (the old annotation is deprecated)
+
+  Pod `client` can test it: `curl -H 'Host: shop.kubecracked.local' http://cilium-ingress.kube-system/`.
+hints:
+  - "The error says which API version the server doesn't know. `kubectl api-resources | grep -i ingress` shows the one it serves, and `kubectl explain ingress.spec.rules.http.paths` shows its fields."
+  - "In `networking.k8s.io/v1` each path needs a `pathType`, and the backend is `service: {name: ..., port: {number: ...}}` instead of `serviceName`/`servicePort`."
+  - "Replace the `kubernetes.io/ingress.class` annotation with `spec.ingressClassName: cilium`."
+docs:
+  - title: Ingress
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/
+    summary: The networking.k8s.io/v1 Ingress, path types and IngressClass
+    explain: ingresses.spec.rules.http.paths
+  - title: Deprecated API Migration Guide
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+    summary: Which API versions were removed in which release, and what changed in each replacement
+files:
+  ingress.yaml: |
+    apiVersion: extensions/v1beta1
+    kind: Ingress
+    metadata:
+      name: shop
+      annotations:
+        kubernetes.io/ingress.class: cilium
+    spec:
+      rules:
+        - host: shop.kubecracked.local
+          http:
+            paths:
+              - path: /
+                backend:
+                  serviceName: shop
+                  servicePort: 80
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server {
+          listen 80;
+          location / {
+            default_type text/plain;
+            return 200 "$hostname $request_uri\n";
+          }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          command: [sleep, "86400"]
+  waitFor: [deployment/shop, pod/client]
+solution:
+  notes: |
+    `extensions/v1beta1` (and `networking.k8s.io/v1beta1`) Ingresses were removed in Kubernetes 1.22. The
+    `networking.k8s.io/v1` version changed three things this file needs:
+
+    - every path has a `pathType` (`Prefix` here, so `/` matches every path)
+    - the backend is `service.name` and `service.port.number` (or `port.name`)
+    - the class is `spec.ingressClassName`, which replaces the `kubernetes.io/ingress.class` annotation
+
+    `kubectl explain` against the cluster always shows the fields of the version it serves, and the deprecation
+    guide lists every removed API with its replacement.
+  script: |
+    cat > ingress.yaml <<'YAML'
+    apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: shop
+    spec:
+      ingressClassName: cilium
+      rules:
+        - host: shop.kubecracked.local
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service:
+                    name: shop
+                    port:
+                      number: 80
+    YAML
+    kubectl apply -n "$KC_NS" -f ingress.yaml
+checks:
+  - name: shop uses the cilium IngressClass through ingressClassName
+    resource: ingresses
+    objName: shop
+    assert:
+      - path: .spec.ingressClassName
+        equals: cilium
+  - name: shop.kubecracked.local reaches shop, on any path
+    type: exec
+    pod: client
+    timeout: 120s
+    command: [curl, -s, -m, "3", -H, "Host: shop.kubecracked.local", http://cilium-ingress.kube-system/some/page]
+    output:
+      matches: '^shop-.* /some/page'

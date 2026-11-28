@@ -1,0 +1,155 @@
+id: svc-028
+title: EXTERNAL-IP pending, forever
+category: networking
+resource: services
+resources: [ciliumloadbalancerippools]
+type: troubleshoot
+difficulty: 5
+tags: [cka]
+requires: [cilium]
+prereqs: [lbpool-001]
+description: |
+  The platform team gives `type: LoadBalancer` Services their addresses with Cilium LB IPAM, from the pool
+  **`kc-svc-028-pool`**: it serves only Services labelled **`kubecracked.dev/lb: public`**. Service `shop` in
+  `kc-svc-028` was created an hour ago, and `kubectl get svc` still shows `EXTERNAL-IP <pending>`.
+
+  Make `shop` get an address **from `kc-svc-028-pool`** and serve the `shop` Pods on it: Pod `client` must get
+  the shop page from `http://<that address>`. Keep `shop` a LoadBalancer Service on port 80, and don't change
+  the pool (other teams depend on what it serves).
+hints:
+  - "Nothing in Kubernetes itself hands out LoadBalancer addresses: a controller does, and only for Services it considers its own. `kubectl describe svc shop` and `kubectl get ciliumloadbalancerippool kc-svc-028-pool -o yaml`."
+  - "Compare the pool's `serviceSelector` with `shop`'s labels. Then look for a field in `shop`'s spec that tells every controller but one to keep away from it."
+  - "`loadBalancerClass` can't be changed on an existing Service: save `shop`'s YAML, fix it, delete and create it again."
+docs:
+  - title: "Service: type LoadBalancer"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#loadbalancer
+    summary: How LoadBalancer Services get an address, and what loadBalancerClass does
+    explain: services.spec.loadBalancerClass
+  - title: LoadBalancer IP Address Management (LB IPAM)
+    url: https://docs.cilium.io/en/stable/network/lb-ipam/
+    summary: Cilium's IP pools, their serviceSelector and how Services get an address
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: echo-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "shop $hostname\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: echo-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+      labels:
+        kubecracked.dev/lb: internet
+    spec:
+      type: LoadBalancer
+      loadBalancerClass: example.com/hardware-lb
+      selector: {app: shop}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/shop, pod/client]
+  script: |
+    kubectl apply -f - <<'YAML'
+    apiVersion: cilium.io/v2
+    kind: CiliumLoadBalancerIPPool
+    metadata:
+      name: kc-svc-028-pool
+    spec:
+      blocks:
+        - cidr: 10.250.252.0/29
+      serviceSelector:
+        matchLabels:
+          kubecracked.dev/lb: public
+    YAML
+solution:
+  notes: |
+    Two things kept every controller away from `shop`:
+
+    1. **`loadBalancerClass: example.com/hardware-lb`**: a Service with a class is only handled by the controller
+       that implements that class. Nobody here does, so nobody ever answers. Cilium LB IPAM handles Services
+       without a class (or with `io.cilium/bgp-control-plane` / `io.cilium/l2-announcer`). The field is
+       immutable: recreate the Service without it.
+    2. **The label**: the pool serves `kubecracked.dev/lb: public`, `shop` says `internet`.
+
+    `kubectl describe svc` shows no events for a Service no controller owns: silence is the clue. Inside the
+    cluster, Cilium routes the LoadBalancer address straight to the Pods; on a real network the address must also
+    be announced (BGP or L2) to be reachable from outside.
+  script: |
+    kubectl delete service shop -n "$KC_NS"
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+      labels:
+        kubecracked.dev/lb: public
+    spec:
+      type: LoadBalancer
+      selector: {app: shop}
+      ports: [{port: 80}]
+    YAML
+    for _ in $(seq 1 30); do
+      ip=$(kubectl get service shop -n "$KC_NS" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+      [ -n "$ip" ] && break
+      sleep 2
+    done
+checks:
+  - name: shop is a LoadBalancer on port 80 with an address from kc-svc-028-pool
+    type: script
+    timeout: 60s
+    run: |
+      t=$(kubectl get service shop -n "$KC_NS" -o jsonpath='{.spec.type} {.spec.ports[0].port}')
+      [ "$t" = "LoadBalancer 80" ] || { echo "shop is: $t"; exit 1; }
+      ip=$(kubectl get service shop -n "$KC_NS" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+      case "$ip" in 10.250.252.[0-7]) ;; "") echo "shop has no external address yet"; exit 1 ;; *) echo "shop's address $ip isn't from kc-svc-028-pool"; exit 1 ;; esac
+  - name: client gets the shop page from the external address
+    type: script
+    timeout: 60s
+    run: |
+      ip=$(kubectl get service shop -n "$KC_NS" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+      [ -n "$ip" ] || { echo "shop has no external address"; exit 1; }
+      got=$(kubectl exec client -n "$KC_NS" -- wget -qO- -T 3 "http://$ip" 2>&1 | head -1)
+      echo "$got" | grep -q '^shop ' || { echo "http://$ip answered: ${got:-nothing}"; exit 1; }
+  - name: the pool is unchanged
+    resource: ciliumloadbalancerippools
+    objName: kc-svc-028-pool
+    namespace: ""
+    assert:
+      - path: .metadata.generation
+        equals: 1
+        message: pool kc-svc-028-pool was changed
+cleanup:
+  resources:
+    - {resource: ciliumloadbalancerippools, name: kc-svc-028-pool}

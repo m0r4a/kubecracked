@@ -1,0 +1,160 @@
+id: netpol-020
+title: Apply says configured, nothing changes
+category: networking
+resource: networkpolicies
+type: rollback
+difficulty: 5
+tags: [cka, ckad]
+prereqs: [netpol-001]
+description: |
+  NetworkPolicy `api-ingress` in `kc-netpol-020` lets only Pods labelled `role: frontend` reach Deployment `api`.
+  The pipeline manages it from **`api-ingress.yaml`** (in your workspace) with `kubectl apply`.
+
+  This morning someone "tidied up" the live policy by hand. Since then Pod `batch` can reach `api`, which it must
+  never do. The pipeline re-applied `api-ingress.yaml` twice: `kubectl apply` said `configured`, `kubectl diff`
+  shows nothing, and `batch` still gets through.
+
+  Roll `api-ingress` back to **exactly** what `api-ingress.yaml` says, so that `frontend` reaches `api` and
+  `batch` doesn't. Don't change `api-ingress.yaml`, the Pods or the Deployment.
+hints:
+  - "Don't trust `apply` or `diff` here: compare the live object with the file yourself (`kubectl get networkpolicy api-ingress -o yaml`). Which Pods does the live policy select?"
+  - "`kubectl apply` merges three versions: the file, the live object and the last applied file (in the `kubectl.kubernetes.io/last-applied-configuration` annotation). A key added by hand that is in neither file is never removed, and `kubectl diff` uses the same merge."
+  - "`kubectl replace -f api-ingress.yaml` makes the live object exactly the file."
+docs:
+  - title: Declarative Management of Kubernetes Objects Using Configuration Files
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/
+    summary: How kubectl apply computes its patch from the file, the live object and the last applied configuration
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    summary: A policy only isolates the Pods its podSelector selects
+    explain: networkpolicies.spec.podSelector
+files:
+  api-ingress.yaml: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: api-ingress
+    spec:
+      podSelector:
+        matchLabels:
+          app: api
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels:
+                  role: frontend
+          ports:
+            - port: 80
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: frontend
+      labels: {role: frontend}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: batch
+      labels: {role: batch}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/api, pod/frontend, pod/batch]
+  script: |
+    # What the pipeline applied, from a clean copy (the user's file may already be edited when starting over).
+    cat > /tmp/kc-netpol-020-$$.yaml <<'YAML'
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: api-ingress
+    spec:
+      podSelector:
+        matchLabels:
+          app: api
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels:
+                  role: frontend
+          ports:
+            - port: 80
+    YAML
+    kubectl apply -n "$KC_NS" -f /tmp/kc-netpol-020-$$.yaml > /dev/null
+    rm -f /tmp/kc-netpol-020-$$.yaml
+    # The hand edit: a label in the podSelector that no api Pod has, so the policy selects nothing.
+    kubectl patch networkpolicy api-ingress -n "$KC_NS" --type merge -p '{"spec":{"podSelector":{"matchLabels":{"tier":"backend"}}}}' > /dev/null
+solution:
+  notes: |
+    The hand edit added `tier: backend` to the policy's `podSelector`. No `api` Pod has that label, so the policy
+    selects nothing and `api` isn't isolated at all: everyone gets in.
+
+    `kubectl apply` computes a three-way merge: what the file says, what's live, and what was last applied (the
+    `last-applied-configuration` annotation). It removes a field only if it was in the last applied file and isn't
+    in the new one. `tier` was added by hand, so it's in neither file: apply leaves it alone, and `kubectl diff`
+    (which runs the same merge) shows nothing to do. That's configuration drift that apply can't see.
+
+    `kubectl replace -f api-ingress.yaml` sends the whole object and makes the live policy exactly the file
+    (`kubectl apply --server-side --force-conflicts` takes over the fields too, but keeps keys owned by other
+    managers). Lesson: when a rollback with apply "does nothing", compare the live object with the file by hand.
+  script: |
+    kubectl replace -n "$KC_NS" -f api-ingress.yaml
+checks:
+  - name: the live policy selects the api Pods, like the file
+    resource: networkpolicies
+    objName: api-ingress
+    assert:
+      - path: .spec.podSelector.matchLabels.app
+        equals: api
+      - path: .spec.podSelector.matchLabels.tier
+        exists: false
+        message: the live podSelector still has a key that isn't in api-ingress.yaml
+  - name: frontend reaches api
+    type: exec
+    pod: frontend
+    timeout: 45s
+    command: [wget, -qO-, -T, "3", http://api]
+  - name: batch can't reach api
+    type: exec
+    pod: batch
+    timeout: 45s
+    command: [wget, -qO-, -T, "3", http://api]
+    fail: true
+  - name: api-ingress.yaml is unchanged
+    type: script
+    run: |
+      grep -q 'tier' api-ingress.yaml && { echo "api-ingress.yaml was changed"; exit 1; }
+      grep -q 'app: api' api-ingress.yaml || { echo "api-ingress.yaml was changed"; exit 1; }
