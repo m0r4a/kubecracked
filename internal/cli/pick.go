@@ -14,19 +14,9 @@ import (
 	"github.com/m0r4a/kubecracked/internal/theme"
 )
 
-// startable lists the challenges you can start now, in catalog order: not
-// completed, not locked, shown by the config filters and available on the
-// cluster.
+// startable lists the challenges you can start now (runner.Startable).
 func (a *App) startable(prog map[string]store.Progress, env kube.Env) []*challenge.Challenge {
-	var out []*challenge.Challenge
-	for _, ch := range a.Catalog.Challenges {
-		p := prog[ch.ID]
-		if p.Done() || len(runner.LockedBy(ch, prog, a.Config.LocksEnabled())) > 0 || !a.Config.Filters.Visible(ch, false, env.Missing(ch.Requires)) {
-			continue
-		}
-		out = append(out, ch)
-	}
-	return out
+	return runner.Startable(a.Catalog, a.Config, prog, env)
 }
 
 // probe returns what the cluster offers, for picking challenges that can run.

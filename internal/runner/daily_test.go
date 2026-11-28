@@ -1,4 +1,4 @@
-package cli
+package runner
 
 import (
 	"testing"
@@ -24,17 +24,17 @@ func TestPickDaily(t *testing.T) {
 	done := time.Now()
 	prog := map[string]store.Progress{hardest.ID: {ChallengeID: hardest.ID, CompletedAt: &done}}
 
-	got := pickDaily(cat, cat.Challenges, prog, "2026-11-27")
+	got := PickDaily(cat, cat.Challenges, prog, "2026-11-27")
 	if got == nil || got.Difficulty < 5 || got.Difficulty > 7 {
-		t.Fatalf("pickDaily() = %v; want a level 5-7 challenge (around the hardest done, 6)", got)
+		t.Fatalf("PickDaily() = %v; want a level 5-7 challenge (around the hardest done, 6)", got)
 	}
-	if again := pickDaily(cat, cat.Challenges, prog, "2026-11-27"); again != got {
-		t.Errorf("pickDaily() twice on one date = %s, then %s; want the same", got.ID, again.ID)
+	if again := PickDaily(cat, cat.Challenges, prog, "2026-11-27"); again != got {
+		t.Errorf("PickDaily() twice on one date = %s, then %s; want the same", got.ID, again.ID)
 	}
-	if fresh := pickDaily(cat, cat.Challenges, nil, "2026-11-27"); fresh.Difficulty > 3 {
-		t.Errorf("pickDaily() with no progress = level %d; want 1-3", fresh.Difficulty)
+	if fresh := PickDaily(cat, cat.Challenges, nil, "2026-11-27"); fresh.Difficulty > 3 {
+		t.Errorf("PickDaily() with no progress = level %d; want 1-3", fresh.Difficulty)
 	}
-	if none := pickDaily(cat, nil, prog, "2026-11-27"); none != nil {
-		t.Errorf("pickDaily() without candidates = %s; want nil", none.ID)
+	if none := PickDaily(cat, nil, prog, "2026-11-27"); none != nil {
+		t.Errorf("PickDaily() without candidates = %s; want nil", none.ID)
 	}
 }
