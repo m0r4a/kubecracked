@@ -9,7 +9,7 @@ categories:
     resources: [configmaps, secrets]
   - id: networking
     title: Networking
-    resources: [services, endpoints, endpointslices, servicecidrs, ipaddresses, ingresses, ingressclasses, gateways, httproutes, grpcroutes, networkpolicies]
+    resources: [services, endpoints, endpointslices, servicecidrs, ipaddresses, ingresses, ingressclasses, gateways, httproutes, grpcroutes, tlsroutes, networkpolicies]
   - id: storage
     title: Storage
     resources: [persistentvolumeclaims, persistentvolumes, storageclasses, csidrivers, volumeattributesclasses]
@@ -18,10 +18,10 @@ categories:
     resources: [serviceaccounts, roles, rolebindings, clusterroles, clusterrolebindings, selfsubjectreviews, subjectaccessreviews, tokenreviews, certificatesigningrequests]
   - id: policy
     title: Policy & Limits
-    resources: [resourcequotas, limitranges, poddisruptionbudgets, priorityclasses, validatingadmissionpolicies]
+    resources: [resourcequotas, limitranges, poddisruptionbudgets, priorityclasses, validatingadmissionpolicies, mutatingadmissionpolicies]
   - id: scheduling
     title: Scheduling & Nodes
-    resources: [nodes, runtimeclasses]
+    resources: [nodes, bindings, runtimeclasses]
   - id: autoscaling
     title: Autoscaling
     resources: [horizontalpodautoscalers]
