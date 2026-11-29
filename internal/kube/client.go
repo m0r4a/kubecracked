@@ -324,8 +324,21 @@ func (c *Client) Probe(ctx context.Context) Env {
 		env.Has[challenge.ReqHelm] = true
 	}
 	env.Has[challenge.ReqGatewayAPI] = c.hasAcceptedGatewayClass(ctx)
+	env.Has[challenge.ReqServiceTopology] = c.hasServiceTopology(ctx, env.Has[challenge.ReqCilium])
 	env.Has[challenge.ReqInternet] = <-internet
 	return env
+}
+
+// hasServiceTopology reports whether Services honour trafficDistribution:
+// Cilium's kube-proxy replacement only does with enable-service-topology,
+// kube-proxy always does.
+func (c *Client) hasServiceTopology(ctx context.Context, cilium bool) bool {
+	if cilium {
+		cm, err := c.Typed.CoreV1().ConfigMaps("kube-system").Get(ctx, "cilium-config", metav1.GetOptions{})
+		return err == nil && cm.Data["enable-service-topology"] == "true"
+	}
+	_, err := c.Typed.AppsV1().DaemonSets("kube-system").Get(ctx, "kube-proxy", metav1.GetOptions{})
+	return err == nil
 }
 
 // hasInternet reports whether this machine reaches a public site. Any HTTP

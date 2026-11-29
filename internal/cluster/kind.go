@@ -194,6 +194,7 @@ func Up(ctx context.Context, o Options) error {
 		"--set", "ingressController.enabled=true",
 		"--set", "ingressController.loadbalancerMode=shared",
 		"--set", "gatewayAPI.enabled=true",
+		"--set", "loadBalancer.serviceTopology=true",
 		"--wait", "--timeout", addonWaitTimeout}
 	if o.CiliumVersion != "" {
 		cilium = append(cilium, "--version", o.CiliumVersion)

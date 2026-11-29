@@ -31,7 +31,7 @@ resources: [endpointslices]        # extra tags, searchable in the TUI
 type: troubleshoot                 # build|fix|troubleshoot|incident|imperative|rbac|network|rollback|helm|cleanup
 difficulty: 3                      # 1..10
 namespace: ""                      # omit → kc-<id>; "" → none; or an explicit kc-* name (reset deletes it)
-requires: [cilium]                 # cilium|helm|metrics|ingress|default-storage|gateway-api|multi-worker|internet|node-changes|node-access
+requires: [cilium]                 # cilium|helm|metrics|ingress|default-storage|gateway-api|multi-worker|internet|service-topology|node-changes|node-access
 prereqs: [svc-004]                 # soft lock
 tags: [cka, ckad]                  # certifications it prepares for: cka, ckad, cks (closed list, kc lint checks it)
 description: |

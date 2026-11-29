@@ -71,7 +71,8 @@ section alone, which `kc solution` prints.
 - **`Probe(ctx)`** → `Env`: server version, node count and capabilities. `cilium.io` group → cilium,
   `metrics.k8s.io` group → metrics, any IngressClass → ingress, a default StorageClass → default-storage, an
   Accepted GatewayClass → gateway-api, `helm` on PATH → helm, 2+ nodes without the control-plane label →
-  multi-worker, a HEAD to https://example.com (3s, run in parallel) → internet, all nodes `kind://` (or
+  multi-worker, a HEAD to https://example.com (3s, run in parallel) → internet, `enable-service-topology: "true"`
+  in `cilium-config` (or a kube-proxy DaemonSet without Cilium) → service-topology, all nodes `kind://` (or
   `nodeChallenges: true`) → node-changes, plus Docker on PATH → node-access. `Env.Missing(reqs)` lists what a challenge needs but the cluster lacks.
 
 ### `exec.go`

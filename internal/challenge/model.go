@@ -45,11 +45,14 @@ const (
 	ReqNodeChanges    = "node-changes"
 	ReqMultiWorker    = "multi-worker"
 	ReqInternet       = "internet"
+	// ReqServiceTopology means Services honour trafficDistribution: kube-proxy does, Cilium only with
+	// enable-service-topology (kc cluster up sets it).
+	ReqServiceTopology = "service-topology"
 )
 
 // KnownRequirements lists every valid value of a challenge's requires field.
 var KnownRequirements = []string{ReqCilium, ReqHelm, ReqMetrics, ReqIngress, ReqDefaultStorage, ReqGatewayAPI,
-	ReqMultiWorker, ReqInternet, ReqNodeChanges, ReqNodeAccess}
+	ReqMultiWorker, ReqInternet, ReqServiceTopology, ReqNodeChanges, ReqNodeAccess}
 
 // RequirementHints explains requirements that need more than "your cluster
 // lacks it", shown when one is missing.
@@ -64,6 +67,9 @@ var RequirementHints = map[string]string{
 		"label). kc's kind cluster has 2.",
 	ReqInternet: "the challenge reaches a public site (a Helm repository, example.com), and kc couldn't " +
 		"reach https://example.com from this machine.",
+	ReqServiceTopology: "Services must honour trafficDistribution. Cilium ignores it unless it runs with " +
+		"loadBalancer.serviceTopology=true (enable-service-topology in ConfigMap cilium-config): kc cluster up " +
+		"sets it, so run it again on an older kind cluster.",
 }
 
 // Challenge is one challenge.yaml file.

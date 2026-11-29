@@ -35,7 +35,7 @@ pods-001` is a good one: `cli/commands.go` → `runner.Verify` → `verify.Engin
 | **Reset** | Delete everything a challenge created: namespaces, listed cluster objects, helm releases |
 | **Cleanup check** | Verifying the user removed everything themselves (`kc cleaned`), worth bonus points |
 | **Managed cluster** | The local kind cluster kc creates with `kc cluster up` (default mode); `existing` mode uses your own cluster instead |
-| **Requirement** | A cluster/host capability a challenge needs (`cilium`, `helm`, `metrics`, `ingress`, `default-storage`, `gateway-api`, `multi-worker`, `internet`, `node-changes`, `node-access`) |
+| **Requirement** | A cluster/host capability a challenge needs (`cilium`, `helm`, `metrics`, `ingress`, `default-storage`, `gateway-api`, `multi-worker`, `internet`, `service-topology`, `node-changes`, `node-access`) |
 | **Prereq** | Another challenge that should be completed first (soft lock) |
 | **Self-test** | `kc dev test`: apply the reference solution and verify it, to prove a challenge works |
 | **Negative test** | `kc dev test --negative`: verify *without* the solution, to prove a challenge can't pass by accident |
