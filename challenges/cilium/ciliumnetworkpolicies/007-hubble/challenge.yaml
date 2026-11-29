@@ -85,13 +85,16 @@ setup:
     kubectl wait pod/target -n "$KC_NS" --for=condition=Ready --timeout=120s
     ip=$(kubectl get pod target -n "$KC_NS" -o jsonpath='{.status.podIP}')
     kubectl create configmap legacy-target -n "$KC_NS" --from-literal=ip="$ip"
-    kubectl create secret generic legacy-config -n "$KC_NS" --from-literal=p=9437
+    # A different port on every setup, so the answer can't be remembered from an earlier run.
+    port=$(shuf -i 9100-9899 -n 1)
+    echo "$port" > "$KC_WORKSPACE/.port"
+    kubectl create secret generic legacy-config -n "$KC_NS" --from-literal=p="$port"
     kubectl wait pod/legacy-job -n "$KC_NS" --for=condition=Ready --timeout=120s
 solution:
   notes: |
     Hubble records every flow the Cilium agent handles, with the verdict and the reason. `hubble observe --pod
     kc-cnp-007/legacy-job --verdict DROPPED` on the agent of `legacy-job`'s node shows lines like
-    `... -> kc-cnp-007/target:9437 policy-verdict:none EGRESS DENIED`: the port is right there. With Hubble Relay
+    `... -> kc-cnp-007/target:<port> policy-verdict:none EGRESS DENIED`: the port is right there. With Hubble Relay
     and the `hubble` CLI on your machine, the same query covers every node.
   script: |
     node=$(kubectl get pod legacy-job -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
@@ -101,7 +104,8 @@ solution:
       --last 50 -o jsonpb | grep -o '"destination_port":[0-9]*' | head -1 | cut -d: -f2 > "$KC_WORKSPACE/answer.txt"
 checks:
   - name: answer.txt holds the port legacy-job tries to reach
-    type: answer
-    path: answer.txt
-    assert:
-      - equals: "9437"
+    type: script
+    run: |
+      got=$(grep -v '^[[:space:]]*#' "$KC_WORKSPACE/answer.txt" | tr -d '[:space:]')
+      [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+      [ "$got" = "$(cat "$KC_WORKSPACE/.port")" ] || { echo "$got isn't the port legacy-job tries to reach"; exit 1; }

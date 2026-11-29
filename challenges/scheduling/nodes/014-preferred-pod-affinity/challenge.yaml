@@ -1,0 +1,113 @@
+id: node-014
+title: Next to the app, if at all possible
+category: scheduling
+resource: nodes
+resources: [pods, deployments]
+type: build
+difficulty: 4
+tags: [cka, ckad]
+requires: [multi-worker, node-changes]
+prereqs: [node-010]
+description: |
+  Deployment `web` in `kc-node-014` reads from a cache, and it's fastest when the cache runs on the **same node**.
+  But the cache must never be missing: a cache on another node is slower, no cache at all is an outage. Tonight
+  `web`'s node is cordoned for maintenance (it takes no new Pods), and the cache has to start now anyway.
+
+  Create Deployment **`cache`** in `kc-node-014`: image `nginx:1.27-alpine`, **2 replicas**, label `app: cache`, whose
+  Pods the scheduler **prefers** to put on a node running a Pod labelled `app: web`, but schedules elsewhere when it
+  can't. Don't pin it to nodes: if `web` moves, new `cache` Pods should follow it. Both replicas must be running
+  tonight.
+hints:
+  - "This is about which Pods already run on a node, so it's Pod affinity, not node affinity. With `required...` the cache would wait (Pending) until `web`'s node takes Pods again."
+  - "`podAffinity.preferredDuringSchedulingIgnoredDuringExecution` takes a list of `{weight, podAffinityTerm}`; the term has a `labelSelector` for `app: web` and `topologyKey: kubernetes.io/hostname`."
+docs:
+  - title: "Assigning Pods to Nodes: inter-pod affinity"
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#inter-pod-affinity-and-anti-affinity
+    summary: podAffinity and podAntiAffinity, required and preferred, and what topologyKey means
+    explain: pods.spec.affinity.podAffinity.preferredDuringSchedulingIgnoredDuringExecution
+setup:
+  script: |
+    a=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[1].metadata.name}')
+    kubectl create configmap kc-node-014-node -n kube-system --from-literal=node="$a" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          terminationGracePeriodSeconds: 1
+          nodeSelector:
+            kubernetes.io/hostname: $a
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+    YAML
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+    kubectl cordon "$a" > /dev/null
+solution:
+  notes: |
+    Inter-pod affinity places a Pod relative to other Pods, within a `topologyKey` domain (a node here).
+    `required...` is a filter: with `web`'s node cordoned, no node qualifies and the cache stays Pending, exactly
+    the outage to avoid. `preferred...` only adds `weight` to the score of nodes running `web`: when that node is
+    available the cache goes there, and tonight it runs on another node instead. Both are checked only at
+    scheduling time, so tomorrow's new cache Pods will move next to `web` again.
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cache
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          terminationGracePeriodSeconds: 1
+          affinity:
+            podAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    labelSelector:
+                      matchLabels: {app: web}
+                    topologyKey: kubernetes.io/hostname
+          containers:
+            - name: cache
+              image: nginx:1.27-alpine
+    YAML
+    kubectl rollout status deployment/cache -n "$KC_NS" --timeout=120s
+checks:
+  - name: cache has 2 available replicas of nginx:1.27-alpine
+    resource: deployments
+    objName: cache
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: '.spec.template.spec.containers[0].image'
+        equals: nginx:1.27-alpine
+  - name: cache prefers web's node through a preferred pod affinity, without pinning
+    type: script
+    run: |
+      t=$(kubectl get deployment cache -n "$KC_NS" -o jsonpath='{.spec.template.spec.affinity.podAffinity.preferredDuringSchedulingIgnoredDuringExecution[*].podAffinityTerm.topologyKey}')
+      l=$(kubectl get deployment cache -n "$KC_NS" -o jsonpath='{.spec.template.spec.affinity.podAffinity.preferredDuringSchedulingIgnoredDuringExecution[*].podAffinityTerm.labelSelector.matchLabels.app}')
+      [ "$t" = kubernetes.io/hostname ] && [ "$l" = web ] || { echo "cache has no preferred podAffinity for app=web per node"; exit 1; }
+      r=$(kubectl get deployment cache -n "$KC_NS" -o jsonpath='{.spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution}')
+      [ -z "$r" ] || { echo "cache also has a required podAffinity: it would wait while web's node is cordoned"; exit 1; }
+      sel=$(kubectl get deployment cache -n "$KC_NS" -o jsonpath='{.spec.template.spec.nodeName}{.spec.template.spec.nodeSelector}{.spec.template.spec.affinity.nodeAffinity}')
+      [ -z "$sel" ] || { echo "cache is pinned to nodes: it must follow web, not a node"; exit 1; }
+cleanup:
+  script: |
+    n=$(kubectl get configmap kc-node-014-node -n kube-system -o jsonpath='{.data.node}' 2>/dev/null || true)
+    [ -z "$n" ] || kubectl uncordon "$n" > /dev/null 2>&1 || true
+    kubectl delete configmap kc-node-014-node -n kube-system --ignore-not-found > /dev/null

@@ -3,7 +3,7 @@ title: Volume performance tiers
 category: storage
 resource: volumeattributesclasses
 type: build
-difficulty: 3
+difficulty: 2
 tags: [cka]
 namespace: ""
 description: |

@@ -6,7 +6,7 @@ resources: [persistentvolumeclaims, deployments]
 type: troubleshoot
 difficulty: 6
 tags: [cka]
-prereqs: [pv-005]
+prereqs: [pv-003]
 description: |
   The storage admin restored the reports archive onto PersistentVolume **`kc-pv-009-reports`** (class
   `kc-pv-009-manual`, 1Gi) for claim `reports` in `kc-pv-009`. Before `reports` was created, another team created

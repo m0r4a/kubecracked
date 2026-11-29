@@ -1,0 +1,140 @@
+id: events-002
+title: Who took its place?
+category: cluster
+resource: events
+resources: [pods, priorityclasses]
+type: troubleshoot
+difficulty: 4
+tags: [cka, ckad]
+prereqs: [events-001]
+description: |
+  The `report` Pod of Deployment `report` in `kc-events-002` was running fine, then it was gone, and its
+  replacement has been Pending since. Its logs went with it. Nobody deleted it and the node is healthy.
+
+  Find out which Pod made the scheduler remove it, and write **that Pod's name** in `answer.txt` in your
+  workspace. Then give `report` its replica back: it must be Running again, on the node it's pinned to, with
+  the same CPU request. Whatever took its place was a one-off nobody needs today.
+hints:
+  - "A deleted Pod's events outlive it (for an hour by default). `kubectl events -n kc-events-002`, or `kubectl get events --sort-by=.lastTimestamp`, and look at the old Pod's name."
+  - "The `Preempted` event says it was preempted by a Pod, but names it by UID. `kubectl get pods -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,UID:.metadata.uid` turns a UID into a name."
+  - "The preemptor belongs to a Job with a high PriorityClass that wants most of the node's CPU. The report replica gets its room back once that Job is gone (it's a one-off backfill nobody needs today)."
+docs:
+  - title: Pod Priority and Preemption
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/
+    summary: How a higher priority Pod makes the scheduler evict lower priority ones, and the events it leaves
+    explain: pods.spec.priorityClassName
+  - title: "kubectl events"
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_events/
+    summary: List events, sorted and filtered, including those of objects that no longer exist
+files:
+  answer.txt: ""
+setup:
+  script: |
+    w=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    cpu=$(kubectl get node "$w" -o jsonpath='{.status.allocatable.cpu}')
+    case "$cpu" in *m) m=${cpu%m} ;; *) m=$(( cpu * 1000 )) ;; esac
+    # Each Pod asks for 55% of the node's CPU: both can't fit at once.
+    req=$(( m * 55 / 100 ))m
+    kubectl apply -f - <<YAML
+    apiVersion: scheduling.k8s.io/v1
+    kind: PriorityClass
+    metadata:
+      name: kc-events-002-backfill
+    value: 100000
+    preemptionPolicy: PreemptLowerPriority
+    description: Backfill jobs (kubecracked events-002)
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: report
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: report}
+      template:
+        metadata:
+          labels: {app: report}
+        spec:
+          nodeSelector: {kubernetes.io/hostname: $w}
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: report
+              image: busybox:1.37
+              command: [sh, -c, 'echo "report generated"; sleep 86400']
+              resources:
+                requests: {cpu: "$req"}
+    YAML
+    kubectl rollout status deployment/report -n "$KC_NS" --timeout=120s
+    kubectl get deployment report -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}' > "$KC_WORKSPACE/.req"
+    kubectl get pods -n "$KC_NS" -l app=report -o jsonpath='{.items[0].metadata.name}' > "$KC_WORKSPACE/.victim"
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: backfill
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          priorityClassName: kc-events-002-backfill
+          nodeSelector: {kubernetes.io/hostname: $w}
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: backfill
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              resources:
+                requests: {cpu: "$req"}
+    YAML
+    for _ in $(seq 1 60); do
+      p=$(kubectl get pods -n "$KC_NS" -l job-name=backfill --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+      [ -n "$p" ] && break
+      sleep 2
+    done
+    [ -n "$p" ] || { echo "the backfill Pod didn't start"; exit 1; }
+    echo "$p" > "$KC_WORKSPACE/.preemptor"
+    pending=$(kubectl get pods -n "$KC_NS" -l app=report --field-selector=status.phase=Pending -o name)
+    [ -n "$pending" ] || { echo "report wasn't preempted"; exit 1; }
+solution:
+  notes: |
+    A Pod with a higher `priorityClassName` that doesn't fit makes the scheduler **preempt** lower priority Pods
+    on a node. The victim gets a `Preempted` event (`Preempted by pod <uid> on node <node>`), and since events are
+    kept for an hour after their object is gone, `kubectl events` still shows it. The preemptor is named by UID
+    only: map it with `kubectl get pods -A -o custom-columns=NAME:.metadata.name,UID:.metadata.uid`.
+
+    The replacement `report` Pod is Pending because the node's CPU is held by the backfill Job. Deleting the Job
+    frees it; a long-term fix would be a PriorityClass for `report` at least as high, or a backfill class with
+    `preemptionPolicy: Never`.
+  script: |
+    cp "$KC_WORKSPACE/.preemptor" "$KC_WORKSPACE/answer.txt"
+    kubectl delete job backfill -n "$KC_NS" --wait=true
+    kubectl rollout status deployment/report -n "$KC_NS" --timeout=120s
+checks:
+  - name: answer.txt names the Pod that preempted report
+    type: script
+    run: |
+      got=$(grep -v '^[[:space:]]*#' "$KC_WORKSPACE/answer.txt" | tr -d '[:space:]')
+      [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+      [ "$got" = "$(cat "$KC_WORKSPACE/.preemptor")" ] || { echo "$got isn't the Pod that preempted $(cat "$KC_WORKSPACE/.victim")"; exit 1; }
+  - name: report runs again on its node
+    resource: deployments
+    objName: report
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+  - name: report still asks for the same node and CPU
+    type: script
+    run: |
+      w=$(kubectl get deployment report -n "$KC_NS" -o jsonpath='{.spec.template.spec.nodeSelector.kubernetes\.io/hostname}')
+      [ -n "$w" ] || { echo "report isn't pinned to its node anymore"; exit 1; }
+      p=$(kubectl get pods -n "$KC_NS" -l app=report --field-selector=status.phase=Running -o jsonpath='{.items[0].spec.nodeName}')
+      [ "$p" = "$w" ] || { echo "report runs on ${p:-no node}, not on $w"; exit 1; }
+      r=$(kubectl get deployment report -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}')
+      [ "$r" = "$(cat "$KC_WORKSPACE/.req")" ] || { echo "report's CPU request changed to ${r:-nothing}"; exit 1; }
+cleanup:
+  resources:
+    - {resource: priorityclasses, name: kc-events-002-backfill}

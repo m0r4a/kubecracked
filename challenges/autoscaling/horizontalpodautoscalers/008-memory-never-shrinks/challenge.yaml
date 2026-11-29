@@ -1,0 +1,125 @@
+id: hpa-008
+title: Six replicas for zero traffic
+category: autoscaling
+resource: horizontalpodautoscalers
+resources: [deployments]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+requires: [metrics]
+prereqs: [hpa-002]
+description: |
+  HPA `cache` in `kc-hpa-008` scales Deployment `cache` between 2 and 6 replicas. It went to 6 an hour after it
+  was created, with no traffic at all, and it has never come down. Every `cache` Pod loads its whole index into
+  memory at startup and keeps it, whatever the load. CPU is what follows the load.
+
+  Make the autoscaling follow the load: HPA `cache` scales on **CPU, at 70% average utilization**, still between
+  **2 and 6** replicas, and with no traffic it settles at **2** running replicas. Keep the Pods' resource
+  requests as they are.
+hints:
+  - "`kubectl get hpa cache` and `kubectl top pods`: what is each Pod's memory compared with its request, and does it change with the number of replicas?"
+  - "The HPA wants `replicas × (usage / target)`. If every new Pod uses the same 80% of its request at idle, no replica count ever brings the average under a 60% target: memory that doesn't follow the load can't drive scaling."
+  - "Replace the memory metric with a CPU `Utilization` target of 70 in `spec.metrics`. The HPA already scales down quickly (`behavior.scaleDown`), so it comes back to 2 within a minute or two."
+docs:
+  - title: Horizontal Pod Autoscaling
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+    summary: The scaling formula, resource metrics and scale-down behavior
+    explain: horizontalpodautoscalers.spec.metrics.resource.target
+  - title: HorizontalPodAutoscaler Walkthrough
+    url: https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
+    summary: An HPA on CPU, watched while load goes up and down
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cache
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: cache
+              image: busybox:1.37
+              # Loads an ~80 MB index into memory and keeps it.
+              command: [sh, -c, 'index=$(head -c 80000000 /dev/zero | tr "\0" i); echo "index loaded"; while true; do sleep 3600; done']
+              resources:
+                requests: {cpu: 50m, memory: 100Mi}
+                limits: {memory: 200Mi}
+    ---
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: cache
+    spec:
+      scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: cache}
+      minReplicas: 2
+      maxReplicas: 6
+      metrics:
+        - type: Resource
+          resource:
+            name: memory
+            target: {type: Utilization, averageUtilization: 60}
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 30
+  waitFor: [deployment/cache]
+  script: |
+    for _ in $(seq 1 90); do
+      r=$(kubectl get hpa cache -n "$KC_NS" -o jsonpath='{.status.desiredReplicas}')
+      [ "${r:-0}" -ge 4 ] && break
+      sleep 3
+    done
+    [ "${r:-0}" -ge 4 ] || { echo "the HPA didn't scale up on memory (desired: ${r:-none})"; exit 1; }
+solution:
+  notes: |
+    The HPA computes `desired = current × (average usage / target)`. Each `cache` Pod holds an 80 MB index from
+    the moment it starts, about 80% of its 100Mi request, no matter how much traffic there is. With a 60% target,
+    `desired` is always a third more than `current`, so the HPA climbs to `maxReplicas` and stays there: adding
+    Pods never lowers the average. Memory is a bad scaling signal for apps whose memory doesn't follow the load
+    (caches, JVM heaps, anything that never frees).
+
+    Scale on what follows the load. With CPU at 70% and no traffic, utilization is near zero, so the HPA goes
+    down to `minReplicas` (quickly, thanks to the 30-second scale-down window).
+  script: |
+    kubectl patch hpa cache -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/metrics","value":[{"type":"Resource","resource":{"name":"cpu","target":{"type":"Utilization","averageUtilization":70}}}]}]'
+    for _ in $(seq 1 60); do
+      [ "$(kubectl get deployment cache -n "$KC_NS" -o jsonpath='{.status.replicas}')" = 2 ] && break
+      sleep 3
+    done
+checks:
+  - name: HPA cache scales on CPU at 70%, between 2 and 6
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: cache
+    assert:
+      - path: .spec.metrics[*].resource.name
+        equals: cpu
+        message: the HPA must scale on CPU only
+      - path: .spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization
+        equals: 70
+      - path: .spec.minReplicas
+        equals: 2
+      - path: .spec.maxReplicas
+        equals: 6
+  - name: with no traffic, cache settles at 2 running replicas
+    type: script
+    timeout: 240s
+    run: |
+      d=$(kubectl get hpa cache -n "$KC_NS" -o jsonpath='{.status.desiredReplicas}')
+      r=$(kubectl get deployment cache -n "$KC_NS" -o jsonpath='{.status.readyReplicas}')
+      a=$(kubectl get hpa cache -n "$KC_NS" -o jsonpath='{.status.conditions[?(@.type=="ScalingActive")].status}')
+      [ "$a" = True ] || { echo "the HPA can't read its metric"; exit 1; }
+      [ "$d" = 2 ] && [ "$r" = 2 ] || { echo "the HPA wants ${d:-?} replicas and cache has ${r:-0} ready"; exit 1; }
+  - name: the Pods' requests are unchanged
+    resource: deployments
+    objName: cache
+    assert:
+      - path: .spec.template.spec.containers[0].resources.requests.cpu
+        equals: 50m
+      - path: .spec.template.spec.containers[0].resources.requests.memory
+        equals: 100Mi

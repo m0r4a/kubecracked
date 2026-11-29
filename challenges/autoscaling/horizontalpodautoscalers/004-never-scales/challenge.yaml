@@ -124,6 +124,9 @@ checks:
         equals: 1
       - path: .spec.maxReplicas
         equals: 4
+      - path: .spec.behavior.scaleUp.selectPolicy
+        notEquals: Disabled
+        message: scaling up is still disabled in the HPA's behavior
   - name: under load, api scaled out by itself
     resource: deployments
     objName: api

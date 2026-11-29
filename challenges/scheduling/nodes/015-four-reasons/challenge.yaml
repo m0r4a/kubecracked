@@ -1,0 +1,137 @@
+id: node-015
+title: Pending, and every fix finds another reason
+category: scheduling
+resource: nodes
+resources: [deployments]
+type: troubleshoot
+difficulty: 7
+tags: [cka]
+requires: [node-changes, multi-worker]
+prereqs: [node-007]
+description: |
+  Deployment `analytics` in `kc-node-015` was copied from the team's other cluster and has been Pending since. It
+  must run on the cluster's **SSD node**, which is reserved for it. The hardware inventory is in
+  `inventory.txt` in your workspace: it names the SSD node. The app needs **100m CPU and 64Mi of memory** per
+  replica, and its image is built for every architecture.
+
+  Get **both replicas Running on the SSD node**. Keep the rules that make it the app's dedicated node: only Pods
+  that tolerate the reservation run there, and `analytics` only runs on SSD nodes (nodes labelled `disk=ssd`; no
+  other node gets that label).
+hints:
+  - "`kubectl describe pod` on a Pending replica: the scheduler says why each node was rejected. Fix one reason and look again: the next one shows up."
+  - "Compare each placement rule of the Pod template with the nodes: labels (`kubectl get nodes --show-labels`), taints (`kubectl describe node | grep -A2 Taints`), allocatable resources, and `kubernetes.io/arch`."
+  - "Four things: the SSD node lacks the label the selector wants, the toleration doesn't match the taint exactly, the memory request has the wrong unit, and a node affinity on the architecture came from the other cluster."
+docs:
+  - title: Assigning Pods to Nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: nodeSelector, node affinity and how they combine
+    explain: pods.spec.affinity.nodeAffinity
+  - title: Taints and Tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    summary: How a toleration must match a taint's key, value and effect
+  - title: Resource Management for Pods and Containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: Memory units, and how requests decide where a Pod fits
+setup:
+  script: |
+    ws=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    set -- $ws
+    [ $# -ge 2 ] || { echo "this challenge needs 2 workers"; exit 1; }
+    ssd=$2
+    printf 'node            disk   notes\n%s   ssd    reserved for analytics\n' "$ssd" > "$KC_WORKSPACE/inventory.txt"
+    for n in $ws; do
+      [ "$n" = "$ssd" ] && continue
+      printf '%s   hdd\n' "$n" >> "$KC_WORKSPACE/inventory.txt"
+    done
+    kubectl taint node "$ssd" dedicated=analytics:NoSchedule --overwrite > /dev/null
+    arch=$(kubectl get node "$ssd" -o jsonpath='{.metadata.labels.kubernetes\.io/arch}')
+    other=arm64; [ "$arch" = arm64 ] && other=amd64
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: analytics
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: analytics}
+      template:
+        metadata:
+          labels: {app: analytics}
+        spec:
+          terminationGracePeriodSeconds: 1
+          nodeSelector: {disk: ssd}
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - {key: kubernetes.io/arch, operator: In, values: [$other]}
+          tolerations:
+            - {key: dedicated, operator: Equal, value: analytic, effect: NoSchedule}
+          containers:
+            - name: analytics
+              image: busybox:1.37
+              command: [sleep, "86400"]
+              resources:
+                requests: {cpu: 100m, memory: 64Gi}
+    YAML
+    sleep 5
+    p=$(kubectl get pods -n "$KC_NS" -l app=analytics --field-selector=status.phase=Pending -o name | grep -c . || true)
+    [ "$p" = 2 ] || { echo "analytics isn't Pending"; exit 1; }
+solution:
+  notes: |
+    The scheduler runs its filters per node and reports the first one each node fails, so the message changes as
+    you fix things. Four separate problems:
+
+    1. `nodeSelector: {disk: ssd}`, but no node has that label: label the SSD node from the inventory
+       (`kubectl label node <ssd> disk=ssd`), and only that one.
+    2. The node's taint is `dedicated=analytics:NoSchedule`; the toleration says `value: analytic`. With
+       `operator: Equal`, key, value and effect must match exactly.
+    3. `memory: 64Gi` is a thousand times what the app needs; no node has that much allocatable memory. `64Mi`.
+    4. A required node affinity on `kubernetes.io/arch` copied from an ARM (or x86) cluster excludes every node
+       here. The image is multi-arch, so drop it.
+
+    Keep the taint and the selector: they're what makes the node dedicated.
+  script: |
+    ssd=$(awk '$2 == "ssd" {print $1}' "$KC_WORKSPACE/inventory.txt")
+    kubectl label node "$ssd" disk=ssd --overwrite
+    kubectl patch deployment analytics -n "$KC_NS" --type json -p '[
+      {"op":"remove","path":"/spec/template/spec/affinity"},
+      {"op":"replace","path":"/spec/template/spec/tolerations/0/value","value":"analytics"},
+      {"op":"replace","path":"/spec/template/spec/containers/0/resources/requests/memory","value":"64Mi"}]'
+    kubectl rollout status deployment/analytics -n "$KC_NS" --timeout=120s
+checks:
+  - name: both replicas run on the SSD node
+    type: script
+    timeout: 90s
+    run: |
+      ssd=$(awk '$2 == "ssd" {print $1}' "$KC_WORKSPACE/inventory.txt")
+      n=0
+      for p in $(kubectl get pods -n "$KC_NS" -l app=analytics --field-selector=status.phase=Running -o jsonpath='{.items[*].spec.nodeName}'); do
+        [ "$p" = "$ssd" ] || { echo "a replica runs on $p, not on the SSD node $ssd"; exit 1; }
+        n=$((n+1))
+      done
+      [ "$n" = 2 ] || { echo "$n replicas are Running"; exit 1; }
+  - name: only the SSD node is labelled disk=ssd, and it keeps its taint
+    type: script
+    run: |
+      ssd=$(awk '$2 == "ssd" {print $1}' "$KC_WORKSPACE/inventory.txt")
+      l=$(kubectl get nodes -l disk=ssd -o jsonpath='{.items[*].metadata.name}')
+      [ "$l" = "$ssd" ] || { echo "nodes labelled disk=ssd: ${l:-none}"; exit 1; }
+      t=$(kubectl get node "$ssd" -o jsonpath='{range .spec.taints[*]}{.key}={.value}:{.effect}{" "}{end}')
+      case "$t" in *dedicated=analytics:NoSchedule*) ;; *) echo "the SSD node lost its taint dedicated=analytics:NoSchedule"; exit 1 ;; esac
+  - name: analytics still only runs on SSD nodes, with 100m CPU and 64Mi
+    type: script
+    run: |
+      sel=$(kubectl get deployment analytics -n "$KC_NS" -o jsonpath='{.spec.template.spec.nodeSelector.disk}')
+      aff=$(kubectl get deployment analytics -n "$KC_NS" -o jsonpath='{.spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[*].matchExpressions[?(@.key=="disk")].values[*]}')
+      [ "$sel" = ssd ] || [ "$aff" = ssd ] || { echo "analytics is no longer restricted to disk=ssd nodes"; exit 1; }
+      r=$(kubectl get deployment analytics -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu} {.spec.template.spec.containers[0].resources.requests.memory}')
+      [ "$r" = "100m 64Mi" ] || { echo "requests are $r"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl label node "$n" disk- > /dev/null 2>&1 || true
+      kubectl taint node "$n" dedicated=analytics:NoSchedule- > /dev/null 2>&1 || true
+    done

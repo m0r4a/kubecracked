@@ -22,8 +22,8 @@ hints:
 docs:
 - title: Horizontal Pod Autoscaling
   url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
-  summary: How the HPA computes replicas from metrics, and its behavior settings
-  explain: horizontalpodautoscalers.spec.behavior
+  summary: How the HPA computes utilization, its conditions, and container resource metrics
+  explain: horizontalpodautoscalers.status.conditions
 - title: Resource management for Pods
   url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
   summary: Requests, and why the HPA needs them
@@ -74,8 +74,8 @@ solution:
   notes: |
     The HPA's CPU utilization is the Pod's usage divided by the sum of its containers' requests, so one container
     without a CPU request makes it undefined: `ScalingActive` is `False` with `missing request for cpu in container
-    log-shipper`. A small request on the sidecar fixes it. (A `ContainerResource` metric can target one container, but
-    still needs its request.)
+    log-shipper`. A small request on the sidecar fixes it. Another valid fix: a `ContainerResource` metric on the
+    `web` container (50% of its own request), which ignores the sidecar altogether.
   script: |
     kubectl patch deployment app -n "$KC_NS" --type json -p '[{"op":"add","path":"/spec/template/spec/containers/1/resources","value":{"requests":{"cpu":"10m"}}}]'
     kubectl rollout status deployment/app -n "$KC_NS" --timeout=120s
@@ -88,11 +88,11 @@ checks:
   - path: .status.conditions[?(@.type=="ScalingActive")].status
     equals: 'True'
 - name: the HPA still targets 50% CPU
-  resource: horizontalpodautoscalers.v2.autoscaling
-  objName: app
-  assert:
-  - path: .spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization
-    equals: 50
+  type: script
+  run: |
+    r=$(kubectl get hpa.v2.autoscaling app -n "$KC_NS" -o jsonpath='{.spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization}')
+    c=$(kubectl get hpa.v2.autoscaling app -n "$KC_NS" -o jsonpath='{.spec.metrics[?(@.containerResource.name=="cpu")].containerResource.target.averageUtilization}')
+    [ "$r" = 50 ] || [ "$c" = 50 ] || { echo "the HPA no longer targets 50% CPU"; exit 1; }
 - name: the log-shipper sidecar is still there
   resource: deployments
   objName: app

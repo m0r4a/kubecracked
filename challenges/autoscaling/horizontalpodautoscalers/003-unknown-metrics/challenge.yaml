@@ -3,7 +3,7 @@ title: "TARGETS: <unknown>/50%"
 category: autoscaling
 resource: horizontalpodautoscalers
 type: troubleshoot
-difficulty: 5
+difficulty: 4
 tags: [cka, ckad]
 requires: [metrics]
 prereqs: [hpa-001]
@@ -56,6 +56,8 @@ setup:
           resource:
             name: cpu
             target: {type: Utilization, averageUtilization: 50}
+  script: |
+    kubectl get hpa api -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.hpa-uid"
 solution:
   notes: |
     Utilization is usage divided by the container's CPU request. The Deployment had no request, so the HPA had
@@ -78,3 +80,8 @@ checks:
     assert:
       - path: '.status.currentMetrics[?(@.resource.name=="cpu")].resource.current.averageUtilization'
         exists: true
+  - name: the HPA is the original one
+    type: script
+    run: |
+      uid=$(kubectl get hpa api -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "HPA api is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.hpa-uid")" ] || { echo "HPA api was deleted and recreated"; exit 1; }

@@ -3,7 +3,7 @@ title: Throttle a noisy client
 category: cluster
 resource: flowschemas
 type: build
-difficulty: 8
+difficulty: 7
 tags: [cka]
 prereqs: [fs-001]
 description: |
@@ -121,6 +121,16 @@ checks:
     assert:
       - path: '.status.conditions[?(@.type=="Dangling")].status'
         equals: "False"
+  - name: scraper's requests are classified into kc-scraper and kc-limited
+    type: script
+    timeout: 30s
+    run: |
+      # APF runs before authorization, so even a forbidden request carries its classification headers.
+      out=$(kubectl get pods -n "$KC_NS" --as=system:serviceaccount:kc-fs-002:scraper -v=8 2>&1 || true)
+      fs=$(echo "$out" | grep -i 'X-Kubernetes-Pf-Flowschema-Uid' | head -1 | awk '{print $NF}' | tr -d '\r')
+      pl=$(echo "$out" | grep -i 'X-Kubernetes-Pf-Prioritylevel-Uid' | head -1 | awk '{print $NF}' | tr -d '\r')
+      [ "$fs" = "$(kubectl get flowschema kc-scraper -o jsonpath='{.metadata.uid}' 2>/dev/null)" ] || { echo "scraper's requests are classified by another FlowSchema"; exit 1; }
+      [ "$pl" = "$(kubectl get prioritylevelconfiguration kc-limited -o jsonpath='{.metadata.uid}' 2>/dev/null)" ] || { echo "scraper's requests go to another priority level"; exit 1; }
 cleanup:
   resources:
     - {resource: flowschemas, name: kc-scraper}

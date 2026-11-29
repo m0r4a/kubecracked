@@ -19,8 +19,7 @@ description: |
 hints:
   - "`kubectl describe pod` on a Pending one: the scheduler mentions the topology spread constraint. Read the whole constraint in the Deployment."
   - "`minDomains` says how many zones must exist before Pods may pile up. With fewer zones than that, the scheduler treats the missing ones as having 0 Pods."
-  - "Drop `minDomains` (or set it to the number of zones here) and keep `maxSkew: 1` with `whenUnsatisfiable: DoNotSchedule`."
-  - "Ended up 1 and 3? During the rollout the constraint also counted the old ReplicaSet's Pods, which then went away. `matchLabelKeys: [pod-template-hash]` makes each ReplicaSet spread on its own."
+  - "Drop `minDomains` (or set it to the number of zones here) and keep `maxSkew: 1` with `whenUnsatisfiable: DoNotSchedule`. Ended up 1 and 3? The rollout also counted the old ReplicaSet's Pods: `matchLabelKeys: [pod-template-hash]` makes each ReplicaSet spread on its own."
 docs:
   - title: Pod topology spread constraints
     url: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/

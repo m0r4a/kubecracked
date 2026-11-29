@@ -1,0 +1,134 @@
+id: hpa-009
+title: The autoscaler wants ten, the namespace allows four
+category: autoscaling
+resource: horizontalpodautoscalers
+resources: [resourcequotas, deployments]
+type: incident
+difficulty: 6
+tags: [cka, ckad]
+requires: [metrics]
+prereqs: [hpa-001, quota-002]
+description: |
+  Black Friday traffic hit `checkout` in `kc-hpa-009` and every Pod is saturated. HPA `checkout` is doing its job
+  and wants its maximum, **10** replicas, but the Deployment is stuck far below that and checkout is timing out.
+  The platform team approved giving the namespace more room **for tonight**.
+
+  Let `checkout` scale to what the HPA wants: **10 ready replicas**. Do it by giving the namespace room, not by
+  changing the app or the autoscaler: keep HPA `checkout` (2 to 10 replicas, 50% CPU), keep the Pods' requests,
+  and keep the namespace under a ResourceQuota named `budget` that still caps CPU requests.
+hints:
+  - "The HPA asks the Deployment for 10, and the Deployment's ReplicaSet creates Pods. Where do failed Pod creations show up? `kubectl describe rs -l app=checkout`, or `kubectl get events`."
+  - "`kubectl describe resourcequota budget`: compare *Used* with *Hard* for every line. More than one limit may stand in the way of ten Pods."
+  - "Raise each limit that blocks to fit 10 Pods (each requests 50m CPU). The ReplicaSet retries on its own."
+docs:
+  - title: Resource Quotas
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+    summary: Compute and object count quotas, and how they reject Pod creation
+    explain: resourcequotas.spec.hard
+  - title: Horizontal Pod Autoscaling
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+    summary: How the HPA sets replicas, and why the Deployment may not reach them
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: budget
+    spec:
+      hard:
+        requests.cpu: 200m
+        pods: "5"
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: checkout
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: checkout}
+      template:
+        metadata:
+          labels: {app: checkout}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: checkout
+              image: busybox:1.37
+              # Saturated by tonight's traffic: always busy, capped by its CPU limit.
+              command: [sh, -c, 'while :; do :; done']
+              resources:
+                requests: {cpu: 50m, memory: 16Mi}
+                limits: {cpu: 100m, memory: 32Mi}
+    ---
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: checkout
+    spec:
+      scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: checkout}
+      minReplicas: 2
+      maxReplicas: 10
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target: {type: Utilization, averageUtilization: 50}
+  waitFor: [deployment/checkout]
+  script: |
+    for _ in $(seq 1 90); do
+      d=$(kubectl get hpa checkout -n "$KC_NS" -o jsonpath='{.status.desiredReplicas}')
+      [ "${d:-0}" = 10 ] && break
+      sleep 3
+    done
+    [ "${d:-0}" = 10 ] || { echo "the HPA doesn't want 10 replicas (${d:-none})"; exit 1; }
+    sleep 5
+    r=$(kubectl get deployment checkout -n "$KC_NS" -o jsonpath='{.status.readyReplicas}')
+    [ "${r:-0}" -lt 10 ] || { echo "checkout already has 10 replicas"; exit 1; }
+solution:
+  notes: |
+    The HPA only sets `replicas` on the Deployment; the ReplicaSet then creates Pods, and the quota admission
+    check rejects each one that would exceed `budget` (`exceeded quota: budget, requested: requests.cpu=50m,
+    used: requests.cpu=200m, limited: requests.cpu=200m`). The HPA shows the right number, the Deployment shows
+    fewer, and only the ReplicaSet's events say why.
+
+    Two limits block: `requests.cpu: 200m` fits 4 Pods and `pods: 5` fits 5. Ten Pods need `requests.cpu: 500m`
+    and `pods: 10` (some headroom is wise for rollouts: a rolling update creates extra Pods). The ReplicaSet
+    retries by itself and the Deployment reaches 10. Lowering the Pods' requests would also fit more of them, but
+    it changes the HPA's math (utilization is measured against requests) and the scheduler's.
+  script: |
+    kubectl patch resourcequota budget -n "$KC_NS" --type merge -p '{"spec":{"hard":{"requests.cpu":"600m","pods":"12"}}}'
+    for _ in $(seq 1 60); do
+      [ "$(kubectl get deployment checkout -n "$KC_NS" -o jsonpath='{.status.readyReplicas}')" = 10 ] && break
+      sleep 3
+    done
+checks:
+  - name: checkout has 10 ready replicas
+    resource: deployments
+    objName: checkout
+    timeout: 180s
+    assert:
+      - path: .status.readyReplicas
+        equals: 10
+  - name: HPA checkout still scales 2 to 10 on 50% CPU
+    resource: horizontalpodautoscalers.v2.autoscaling
+    objName: checkout
+    assert:
+      - path: .spec.minReplicas
+        equals: 2
+      - path: .spec.maxReplicas
+        equals: 10
+      - path: .spec.metrics[?(@.resource.name=="cpu")].resource.target.averageUtilization
+        equals: 50
+  - name: the Pods keep their requests
+    resource: deployments
+    objName: checkout
+    assert:
+      - path: .spec.template.spec.containers[0].resources.requests.cpu
+        equals: 50m
+  - name: the namespace is still under quota budget, capping CPU requests
+    resource: resourcequotas
+    objName: budget
+    assert:
+      - path: '.spec.hard.requests\.cpu'
+        exists: true

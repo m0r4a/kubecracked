@@ -1,9 +1,9 @@
 id: hpa-002
-title: autoscaling/v2 with behavior
+title: Scale on CPU and memory
 category: autoscaling
 resource: horizontalpodautoscalers
 type: build
-difficulty: 5
+difficulty: 4
 tags: [cka, ckad]
 requires: [metrics]
 prereqs: [hpa-001]
@@ -12,16 +12,16 @@ description: |
 
   - 1 to 10 replicas
   - CPU average utilization target **60%** *and* memory average utilization target **70%**
-  - scale-down **stabilization window of 120 seconds**
-  - scale up by at most **2 Pods per 60 seconds**
+
+  It must be working: able to read both metrics.
 hints:
-  - "`spec.metrics` takes a list; each is `type: Resource` with `resource.name` and `target.averageUtilization`."
-  - "`spec.behavior.scaleDown.stabilizationWindowSeconds`; `spec.behavior.scaleUp.policies: [{type: Pods, value: 2, periodSeconds: 60}]`"
+  - "`kubectl autoscale` only knows CPU: write the HPA as YAML (`kubectl autoscale ... --dry-run=client -o yaml` is a start)."
+  - "`spec.metrics` takes a list; each is `type: Resource` with `resource.name` and `target: {type: Utilization, averageUtilization: N}`."
 docs:
   - title: Horizontal Pod Autoscaling
     url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
-    summary: Multiple metrics, scaling behavior and stabilization windows
-    explain: horizontalpodautoscalers.spec.behavior
+    summary: Multiple metrics, and how the HPA combines them
+    explain: horizontalpodautoscalers.spec.metrics
   - title: HPA walkthrough
     url: https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
     summary: A step by step example, including autoscaling/v2 manifests
@@ -47,10 +47,9 @@ setup:
                 limits: {cpu: 200m, memory: 64Mi}
 solution:
   notes: |
-    In `autoscaling/v2` every metric proposes a replica count and the HPA takes the highest.
-    `behavior.scaleDown.stabilizationWindowSeconds: 120` makes it use the highest recommendation of the last 120
-    seconds before removing Pods, so a short dip doesn't shrink the Deployment. A `scaleUp` policy of type `Pods`
-    caps how many Pods it may add per period.
+    In `autoscaling/v2` every metric proposes a replica count and the HPA takes the **highest**, so the
+    Deployment grows when either CPU or memory is above its target. `kubectl autoscale` can only create a CPU
+    metric; a second metric means writing the manifest. Both resources need requests on every container.
   manifests: |
     apiVersion: autoscaling/v2
     kind: HorizontalPodAutoscaler
@@ -72,14 +71,6 @@ solution:
           resource:
             name: memory
             target: {type: Utilization, averageUtilization: 70}
-      behavior:
-        scaleDown:
-          stabilizationWindowSeconds: 120
-        scaleUp:
-          policies:
-            - type: Pods
-              value: 2
-              periodSeconds: 60
 checks:
   - name: 1 to 10 replicas
     resource: horizontalpodautoscalers.v2.autoscaling
@@ -97,20 +88,6 @@ checks:
         equals: 60
       - path: '.spec.metrics[?(@.resource.name=="memory")].resource.target.averageUtilization'
         equals: 70
-  - name: Scale-down stabilization 120s
-    resource: horizontalpodautoscalers.v2.autoscaling
-    objName: web
-    assert:
-      - path: .spec.behavior.scaleDown.stabilizationWindowSeconds
-        equals: 120
-  - name: Scale up max 2 Pods / 60s
-    resource: horizontalpodautoscalers.v2.autoscaling
-    objName: web
-    assert:
-      - path: '.spec.behavior.scaleUp.policies[?(@.type=="Pods")].value'
-        equals: 2
-      - path: '.spec.behavior.scaleUp.policies[?(@.type=="Pods")].periodSeconds'
-        equals: 60
   - name: web reads its metrics and can scale
     resource: horizontalpodautoscalers.v2.autoscaling
     objName: web
@@ -119,3 +96,6 @@ checks:
       - path: '.status.conditions[?(@.type=="ScalingActive")].status'
         equals: "True"
         message: web can't compute its metrics yet (kubectl describe hpa web; metrics can take a minute)
+      - path: '.status.currentMetrics[*].resource.name'
+        contains: memory
+        message: the HPA isn't reading the memory metric yet

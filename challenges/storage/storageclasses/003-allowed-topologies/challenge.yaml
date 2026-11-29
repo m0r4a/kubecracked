@@ -1,0 +1,158 @@
+id: sc-003
+title: A class that can't reach the node
+category: storage
+resource: storageclasses
+resources: [persistentvolumeclaims, pods]
+type: troubleshoot
+difficulty: 5
+tags: [cka]
+requires: [default-storage, multi-worker]
+prereqs: [pvc-004]
+description: |
+  Pod `ingest` in `kc-sc-003` must run on the node named in `node.txt` in your workspace (that's where its data
+  feed arrives), and it stores its work in PVC `ingest-data`, which uses StorageClass `kc-sc-003-zonal`. The Pod
+  has been Pending since it was created, and the claim was never provisioned.
+
+  Get `ingest` Running **on that node** with its claim bound. Don't change how `ingest` is placed, and leave
+  StorageClass `kc-sc-003-zonal` as it is: other teams depend on it. The claim is still empty, so it may be
+  replaced. If you create a StorageClass, name it `kc-sc-003-any`.
+hints:
+  - "`kubectl describe pod ingest`: the scheduler explains, node by node, why none of them fits. Then look at the StorageClass in full: `kubectl get sc kc-sc-003-zonal -o yaml`."
+  - "With `WaitForFirstConsumer`, the volume is provisioned where the Pod is scheduled, and `allowedTopologies` restricts the nodes a class can provision on. The Pod's node isn't in that list."
+  - "A StorageClass can't be edited after creation. Recreate the PVC (it holds no data yet) with a class that can provision on the Pod's node: the cluster's default class, or a new one."
+docs:
+  - title: "Storage Classes: allowed topologies"
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/#allowed-topologies
+    summary: How a class restricts the nodes or zones its volumes can be provisioned on
+    explain: storageclasses.allowedTopologies
+  - title: "Storage Classes: volume binding mode"
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode
+    summary: WaitForFirstConsumer, and how the scheduler takes storage into account
+setup:
+  script: |
+    ws=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    set -- $ws
+    [ $# -ge 2 ] || { echo "this challenge needs 2 workers"; exit 1; }
+    allowed=$1; target=$2
+    echo "$target" > "$KC_WORKSPACE/node.txt"
+    prov=$(kubectl get sc -o jsonpath='{.items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")].provisioner}')
+    [ -n "$prov" ] || { echo "no default StorageClass"; exit 1; }
+    kubectl apply -f - <<YAML
+    apiVersion: storage.k8s.io/v1
+    kind: StorageClass
+    metadata:
+      name: kc-sc-003-zonal
+    provisioner: $prov
+    reclaimPolicy: Delete
+    volumeBindingMode: WaitForFirstConsumer
+    allowedTopologies:
+      - matchLabelExpressions:
+          - key: kubernetes.io/hostname
+            values: [$allowed]
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: ingest-data
+    spec:
+      storageClassName: kc-sc-003-zonal
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests: {storage: 1Gi}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: ingest
+    spec:
+      nodeSelector: {kubernetes.io/hostname: $target}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: ingest
+          image: busybox:1.37
+          command: [sh, -c, 'echo started > /data/started; sleep 86400']
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: ingest-data}
+    YAML
+    sleep 10
+    p=$(kubectl get pod ingest -n "$KC_NS" -o jsonpath='{.status.phase}')
+    [ "$p" = Pending ] || { echo "ingest is $p"; exit 1; }
+solution:
+  notes: |
+    With `volumeBindingMode: WaitForFirstConsumer`, the scheduler picks the node first and the volume is
+    provisioned there. `allowedTopologies` limits the class to the nodes it lists, and the Pod is pinned to a node
+    that isn't one of them: the Pod can only go to its node, the class can only provision elsewhere, so nothing
+    fits (`didn't find available persistent volumes to bind`).
+
+    StorageClasses are immutable, and others use this one. The claim is still unbound and empty, so recreate it
+    with a class that can provision on the Pod's node (the cluster's default class here). Delete the Pod first:
+    a claim used by a Pod, even a Pending one, is protected (`kubernetes.io/pvc-protection`) and waits in
+    `Terminating`. Then create the claim and the Pod again with the same spec.
+  script: |
+    kubectl delete pod ingest -n "$KC_NS" --wait=true
+    kubectl delete pvc ingest-data -n "$KC_NS" --wait=true
+    target=$(cat "$KC_WORKSPACE/node.txt")
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: ingest-data
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests: {storage: 1Gi}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: ingest
+    spec:
+      nodeSelector: {kubernetes.io/hostname: $target}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: ingest
+          image: busybox:1.37
+          command: [sh, -c, 'echo started > /data/started; sleep 86400']
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: ingest-data}
+    YAML
+    kubectl wait pod/ingest -n "$KC_NS" --for=condition=Ready --timeout=120s
+checks:
+  - name: ingest runs on its node and writes to its volume
+    type: script
+    timeout: 120s
+    run: |
+      target=$(cat "$KC_WORKSPACE/node.txt")
+      n=$(kubectl get pod ingest -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+      p=$(kubectl get pod ingest -n "$KC_NS" -o jsonpath='{.status.phase}')
+      [ "$p" = Running ] || { echo "ingest is ${p:-missing}"; exit 1; }
+      [ "$n" = "$target" ] || { echo "ingest runs on $n, not on $target"; exit 1; }
+      kubectl exec -n "$KC_NS" ingest -- cat /data/started > /dev/null || { echo "ingest can't read its volume"; exit 1; }
+  - name: ingest is still pinned to its node, with claim ingest-data
+    resource: pods
+    objName: ingest
+    assert:
+      - path: '.spec.nodeSelector.kubernetes\.io/hostname'
+        exists: true
+      - path: .spec.volumes[*].persistentVolumeClaim.claimName
+        contains: ingest-data
+  - name: ingest-data is bound
+    resource: persistentvolumeclaims
+    objName: ingest-data
+    assert:
+      - path: .status.phase
+        equals: Bound
+  - name: kc-sc-003-zonal is unchanged
+    type: script
+    run: |
+      t=$(kubectl get sc kc-sc-003-zonal -o jsonpath='{.allowedTopologies[0].matchLabelExpressions[0].values[0]}' 2>/dev/null || true)
+      [ -n "$t" ] || { echo "StorageClass kc-sc-003-zonal is gone or lost its allowedTopologies"; exit 1; }
+cleanup:
+  resources:
+    - {resource: storageclasses, name: kc-sc-003-zonal}
+    - {resource: storageclasses, name: kc-sc-003-any}

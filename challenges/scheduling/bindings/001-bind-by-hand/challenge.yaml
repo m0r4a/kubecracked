@@ -1,0 +1,98 @@
+id: bind-001
+title: Be the scheduler for one Pod
+category: scheduling
+resource: bindings
+resources: [pods]
+type: imperative
+difficulty: 4
+tags: [cka]
+prereqs: [node-005]
+description: |
+  Pod `report` in `kc-bind-001` was created for a vendor scheduler, `vendor-scheduler`, that was uninstalled
+  last week. It's been Pending since. The Pod can't be recreated today: a reporting tool tracks it by its UID.
+
+  Do what a scheduler does, by hand: get `report` **running on a worker node** (any node without the
+  `node-role.kubernetes.io/control-plane` label) **without deleting or recreating it**. Keep its
+  `schedulerName` as it is.
+hints:
+  - "A Pod's `nodeName` can't be edited after creation, and `schedulerName` is immutable too. So how does a scheduler place a Pod that already exists?"
+  - "Schedulers don't edit the Pod: they create a `Binding` (the Pod's `binding` subresource) that names the target node. `kubectl explain binding`."
+  - "Write a `Binding` whose `metadata.name` is the Pod's name and whose `target` is `{apiVersion: v1, kind: Node, name: <worker>}`, then `kubectl create -f` it in the Pod's namespace."
+docs:
+  - title: Kubernetes Scheduler
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/
+    summary: What the scheduler does, ending with binding the Pod to the chosen node
+  - title: Assigning Pods to Nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: Every way to influence placement, including nodeName at creation time
+    explain: pods.spec.nodeName
+  - title: Binding (API reference)
+    url: https://kubernetes.io/docs/reference/kubernetes-api/cluster-resources/binding-v1/
+    summary: The object that ties a Pod to a node, created through the pods/binding subresource
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: report
+    spec:
+      schedulerName: vendor-scheduler
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: report, image: busybox:1.37, command: [sleep, "86400"]}
+  script: |
+    sleep 3
+    kubectl get pod report -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.report-uid"
+    n=$(kubectl get pod report -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+    [ -z "$n" ] || { echo "report got scheduled on $n"; exit 1; }
+solution:
+  notes: |
+    A scheduler never edits the Pod: once it chooses a node it creates a **Binding**, which the API server turns
+    into the Pod's `spec.nodeName`; the kubelet on that node then starts it. You can do the same:
+
+    ```yaml
+    apiVersion: v1
+    kind: Binding
+    metadata:
+      name: report
+    target:
+      apiVersion: v1
+      kind: Node
+      name: <a worker node>
+    ```
+
+    `kubectl create -n kc-bind-001 -f binding.yaml`. No scheduler checks are run (resources, taints,
+    affinity): a Binding is trusted, which is also why only schedulers are allowed to create them. For a Pod you
+    create yourself, setting `spec.nodeName` at creation does the same.
+  script: |
+    w=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    kubectl create -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Binding
+    metadata:
+      name: report
+    target:
+      apiVersion: v1
+      kind: Node
+      name: $w
+    YAML
+    kubectl wait pod/report -n "$KC_NS" --for=condition=Ready --timeout=120s
+checks:
+  - name: report runs on a worker node
+    type: script
+    timeout: 60s
+    run: |
+      n=$(kubectl get pod report -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+      [ -n "$n" ] || { echo "report isn't bound to any node"; exit 1; }
+      if kubectl get node "$n" --show-labels | grep 'node-role.kubernetes.io/control-plane' > /dev/null; then
+        echo "report runs on the control plane node $n"; exit 1
+      fi
+      phase=$(kubectl get pod report -n "$KC_NS" -o jsonpath='{.status.phase}')
+      [ "$phase" = Running ] || { echo "report is $phase on $n"; exit 1; }
+  - name: report is the same Pod, still for vendor-scheduler
+    type: script
+    run: |
+      uid=$(kubectl get pod report -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "report is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.report-uid")" ] || { echo "report was deleted and recreated"; exit 1; }
+      s=$(kubectl get pod report -n "$KC_NS" -o jsonpath='{.spec.schedulerName}')
+      [ "$s" = vendor-scheduler ] || { echo "report's schedulerName is $s"; exit 1; }

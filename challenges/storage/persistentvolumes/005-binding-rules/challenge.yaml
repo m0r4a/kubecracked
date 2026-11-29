@@ -1,0 +1,182 @@
+id: pv-005
+title: The volume is Available, the claim is Pending
+category: storage
+resource: persistentvolumes
+resources: [persistentvolumeclaims, pods]
+type: troubleshoot
+difficulty: 4
+tags: [cka]
+prereqs: [pv-001]
+description: |
+  The storage admin restored the orders database onto PersistentVolume **`kc-pv-005`** (class `kc-manual`) and it
+  shows `Available`. The team created claim `orders` in `kc-pv-005` for it, from an old manifest, and Pod `reader`
+  uses that claim. The claim has been `Pending` for an hour, next to an `Available` volume of the same class.
+
+  Get `reader` Running with `/data/orders.db` from `kc-pv-005`, through a claim still called **`orders`**. The
+  volume is the admin's: don't change it.
+hints:
+  - "A claim binds to a static volume only if every criterion matches: class, access modes, a capacity at least as big as the request, and the claim's label `selector`, if it has one. Compare `kubectl get pv kc-pv-005 -o yaml` with the claim, line by line."
+  - "Three things in the old manifest don't fit this volume. Which ones can be changed on an existing claim?"
+  - "Recreate the claim (and the Pod, which holds it) with the volume's access mode, a request no bigger than its capacity and a selector its labels satisfy (or none, with `volumeName: kc-pv-005`)."
+docs:
+  - title: "Persistent Volumes: binding"
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#binding
+    summary: How a claim is matched to a volume, and why it can stay unbound forever
+    explain: persistentvolumeclaims.spec.selector
+  - title: "Persistent Volumes: access modes"
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes
+    summary: ReadWriteOnce, ReadOnlyMany, ReadWriteMany and ReadWriteOncePod, and how they are matched
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: restore
+    spec:
+      nodeName: "$node"
+      restartPolicy: Never
+      containers:
+        - name: restore
+          image: busybox:1.37
+          command: [sh, -c, "echo order-42 > /disk/orders.db"]
+          volumeMounts:
+            - {name: disk, mountPath: /disk}
+      volumes:
+        - name: disk
+          hostPath:
+            path: /tmp/kc-pv-005
+            type: DirectoryOrCreate
+    YAML
+    kubectl wait pod/restore -n "$KC_NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=90s
+    kubectl delete pod restore -n "$KC_NS" --wait=true
+    kubectl apply -f - <<YAML
+    apiVersion: v1
+    kind: PersistentVolume
+    metadata:
+      name: kc-pv-005
+      labels: {data: orders, tier: archive}
+    spec:
+      capacity:
+        storage: 100Mi
+      accessModes: [ReadWriteOnce]
+      persistentVolumeReclaimPolicy: Retain
+      storageClassName: kc-manual
+      hostPath:
+        path: /tmp/kc-pv-005
+      nodeAffinity:
+        required:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - {key: kubernetes.io/hostname, operator: In, values: ["$node"]}
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: orders
+    spec:
+      storageClassName: kc-manual
+      accessModes: [ReadWriteMany]
+      selector:
+        matchLabels: {data: orders, tier: gold}
+      resources:
+        requests:
+          storage: 1Gi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reader
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: reader
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: orders
+    YAML
+    kubectl get pv kc-pv-005 -o jsonpath='{.metadata.uid} {.spec.capacity.storage} {.spec.accessModes} {.metadata.labels}' > "$KC_WORKSPACE/.keep"
+    sleep 5
+    p=$(kubectl get pvc orders -n "$KC_NS" -o jsonpath='{.status.phase}')
+    [ "$p" = Pending ] || { echo "claim orders is $p"; exit 1; }
+solution:
+  notes: |
+    Binding a claim to a static volume needs **every** criterion to match, and the controller never explains which
+    one fails: the claim just waits (`no persistent volumes available for this claim`). The old manifest got three
+    wrong:
+
+    1. **Access mode**: it asks for `ReadWriteMany`; the volume only offers `ReadWriteOnce`.
+    2. **Size**: it requests `1Gi`; the volume has `100Mi`. A volume must be at least as big as the request.
+    3. **Selector**: it wants `tier: gold`; the volume is labelled `tier: archive`.
+
+    A claim's spec is immutable once created (except growing the request), so delete the Pod and the claim and
+    create them again with `ReadWriteOnce`, `100Mi` and a selector the volume satisfies (`data: orders`), or no
+    selector plus `volumeName: kc-pv-005`.
+  script: |
+    kubectl delete pod reader -n "$KC_NS" --wait=true
+    kubectl delete pvc orders -n "$KC_NS" --wait=true
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: orders
+    spec:
+      storageClassName: kc-manual
+      accessModes: [ReadWriteOnce]
+      selector:
+        matchLabels: {data: orders}
+      resources:
+        requests:
+          storage: 100Mi
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reader
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: reader
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: orders
+    YAML
+    kubectl wait pod/reader -n "$KC_NS" --for=condition=Ready --timeout=120s
+checks:
+  - name: orders is bound to kc-pv-005
+    resource: persistentvolumeclaims
+    objName: orders
+    timeout: 60s
+    assert:
+      - path: .status.phase
+        equals: Bound
+      - path: .spec.volumeName
+        equals: kc-pv-005
+  - name: reader sees the restored orders
+    type: exec
+    pod: reader
+    timeout: 90s
+    command: [cat, /data/orders.db]
+    output:
+      equals: order-42
+  - name: kc-pv-005 is unchanged
+    type: script
+    run: |
+      now=$(kubectl get pv kc-pv-005 -o jsonpath='{.metadata.uid} {.spec.capacity.storage} {.spec.accessModes} {.metadata.labels}' 2>/dev/null || true)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "kc-pv-005 was changed, deleted or recreated"; exit 1; }
+cleanup:
+  resources:
+    - {resource: persistentvolumes, name: kc-pv-005}

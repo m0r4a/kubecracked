@@ -3,7 +3,7 @@ title: LoadBalancer IPs without a cloud
 category: cilium
 resource: ciliumloadbalancerippools
 type: build
-difficulty: 6
+difficulty: 4
 requires: [cilium]
 prereqs: [svc-003]
 description: |
@@ -16,7 +16,7 @@ description: |
 
   The Service must receive an external IP from the pool.
 
-  ⚠ On a real network, pick a block that is free there and announce it (BGP/L2) to make it reachable. Here we only check
+  Note: on a real network, pick a block that is free there and announce it (BGP/L2) to make it reachable. Here we only check
   the assignment. Delete the pool afterwards.
 hints:
   - "`spec.blocks: [{cidr: ...}]` and `spec.serviceSelector.matchLabels`."

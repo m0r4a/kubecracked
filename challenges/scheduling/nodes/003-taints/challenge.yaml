@@ -14,7 +14,7 @@ description: |
   2. In `kc-node-003`, create Pod `gpu-worker` (`busybox:1.37`, `sleep 3600`) that **tolerates** the taint and
      is pinned to that node (use `nodeName` or a nodeSelector on `kubernetes.io/hostname`).
 
-  ⚠ While the taint exists, nothing else can schedule on that node. Remove it when you're done:
+  Note: while the taint exists, nothing else can schedule on that node. Remove it when you're done:
   `kubectl taint node NAME kubecracked.dev/dedicated-`
 hints:
   - "`kubectl taint node <name> key=value:Effect`"

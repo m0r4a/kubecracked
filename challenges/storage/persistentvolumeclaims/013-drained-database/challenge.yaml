@@ -1,0 +1,112 @@
+id: pvc-013
+title: The drain that took the database with it
+category: storage
+resource: persistentvolumeclaims
+resources: [persistentvolumes, statefulsets, nodes]
+type: incident
+difficulty: 5
+tags: [cka]
+requires: [default-storage, multi-worker, node-changes]
+prereqs: [pv-004]
+description: |
+  Ten minutes ago the on-call engineer drained a worker node for an upgrade that is actually scheduled for
+  **next week**. Since then StatefulSet `db` in `kc-pvc-013` is down: its Pod is Pending and the orders service
+  has no database. There's no time for root cause analysis; restore service now.
+
+  - `db` is back with 1 ready replica, and it still has its data (the file `/data/orders.db` written before the
+    incident is intact).
+  - Don't lose or replace the database's volume: claim `data-db-0` and its PersistentVolume stay the same.
+hints:
+  - "`kubectl describe pod db-0`: the scheduler lists why each node is rejected. Two different reasons."
+  - "The volume comes from a local provisioner: it lives on one node's disk, and its PersistentVolume has a node affinity that pins every user of the volume to that node (`kubectl get pv -o yaml`)."
+  - "The least risky action is to undo the mistake: make that node schedulable again. Moving the database elsewhere would mean a new, empty volume."
+docs:
+  - title: Safely Drain a Node
+    url: https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
+    summary: What drain and cordon do, and how to make a node schedulable again
+    explain: nodes.spec.unschedulable
+  - title: "Persistent Volumes: node affinity"
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#node-affinity
+    summary: Why Pods using a local volume can only run on the node that holds it
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: db
+    spec:
+      serviceName: db
+      replicas: 1
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: db
+              image: busybox:1.37
+              command: [sh, -c, '[ -f /data/orders.db ] || echo "order-1 order-2 order-3" > /data/orders.db; sleep 86400']
+              readinessProbe:
+                exec: {command: [test, -s, /data/orders.db]}
+                periodSeconds: 2
+              volumeMounts: [{name: data, mountPath: /data}]
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests: {storage: 1Gi}
+  waitFor: [statefulset/db]
+  script: |
+    node=$(kubectl get pod db-0 -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+    kubectl create configmap kc-pvc-013-node -n kube-system --from-literal=node="$node" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl get pvc data-db-0 -n "$KC_NS" -o jsonpath='{.metadata.uid} {.spec.volumeName}' > "$KC_WORKSPACE/.volume"
+    kubectl exec -n "$KC_NS" db-0 -- cat /data/orders.db > "$KC_WORKSPACE/.data"
+    kubectl drain "$node" --ignore-daemonsets --delete-emptydir-data --force --timeout=120s > /dev/null
+    for _ in $(seq 1 30); do
+      p=$(kubectl get pod db-0 -n "$KC_NS" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+      [ "$p" = Pending ] && break
+      sleep 2
+    done
+    [ "$p" = Pending ] || { echo "db-0 isn't Pending after the drain ($p)"; exit 1; }
+solution:
+  notes: |
+    The local provisioner creates volumes on one node's disk, so the PersistentVolume carries a node affinity for
+    that node. The drain cordoned it and evicted `db-0`; the replacement can't go anywhere else (`volume node
+    affinity conflict` on the other nodes, `unschedulable` on its own).
+
+    The least risky mitigation is to undo the mistake: `kubectl uncordon <node>`. `db-0` schedules back next to
+    its data within seconds. The other "fixes" are worse during an incident: deleting the claim gives the
+    database a new, empty volume, and forcing the Pod elsewhere isn't possible with local storage. The lesson for
+    the upgrade next week: databases on local volumes need a plan (replicas, a backup) before their node is drained.
+  script: |
+    node=$(kubectl get configmap kc-pvc-013-node -n kube-system -o jsonpath='{.data.node}')
+    kubectl uncordon "$node"
+    kubectl rollout status statefulset/db -n "$KC_NS" --timeout=120s
+checks:
+  - name: db has 1 ready replica
+    resource: statefulsets
+    objName: db
+    timeout: 90s
+    assert:
+      - path: .status.readyReplicas
+        equals: 1
+  - name: the database still has its data
+    type: script
+    timeout: 30s
+    run: |
+      got=$(kubectl exec -n "$KC_NS" db-0 -- cat /data/orders.db 2>/dev/null || true)
+      [ "$got" = "$(cat "$KC_WORKSPACE/.data")" ] || { echo "/data/orders.db is ${got:-missing}: the data is not the one from before the incident"; exit 1; }
+  - name: the claim and its volume are the original ones
+    type: script
+    run: |
+      now=$(kubectl get pvc data-db-0 -n "$KC_NS" -o jsonpath='{.metadata.uid} {.spec.volumeName}' 2>/dev/null || true)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.volume")" ] || { echo "claim data-db-0 or its volume was replaced"; exit 1; }
+cleanup:
+  script: |
+    node=$(kubectl get configmap kc-pvc-013-node -n kube-system -o jsonpath='{.data.node}' 2>/dev/null || true)
+    [ -z "$node" ] || kubectl uncordon "$node" > /dev/null 2>&1 || true
+    kubectl delete configmap kc-pvc-013-node -n kube-system --ignore-not-found > /dev/null
