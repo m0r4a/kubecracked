@@ -1,0 +1,3 @@
+# The vendor exposes only these settings.
+replicas: 1
+port: 80

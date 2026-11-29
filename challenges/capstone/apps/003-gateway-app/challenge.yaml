@@ -257,6 +257,13 @@ checks:
     timeout: 60s
     fail: true
     command: [curl, -s, -f, -m, "3", http://api]
+  - name: release-bot may create HTTPRoutes
+    type: can-i
+    as: system:serviceaccount:kc-capstone-003:release-bot
+    verb: create
+    resource: httproutes
+    group: gateway.networking.k8s.io
+    expect: true
   - name: release-bot may change HTTPRoutes
     type: can-i
     as: system:serviceaccount:kc-capstone-003:release-bot
@@ -278,12 +285,14 @@ checks:
     resource: gateways
     group: gateway.networking.k8s.io
     expect: false
-  - name: PDB storefront keeps 1 Pod and allows a disruption
+  - name: PDB storefront keeps at least 1 Pod and allows a disruption
     resource: poddisruptionbudgets
     objName: storefront
     timeout: 60s
     assert:
-      - path: .spec.minAvailable
-        equals: 1
+      - path: .status.desiredHealthy
+        gte: 1
+        message: PDB storefront doesn't keep any storefront Pod available
       - path: .status.disruptionsAllowed
         gte: 1
+        message: PDB storefront allows no disruption at all (a drain would hang)

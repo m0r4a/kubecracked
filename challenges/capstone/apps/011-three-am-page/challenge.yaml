@@ -15,8 +15,6 @@ prereqs:
 - svc-004
 - netpol-002
 - deploy-002
-requires:
-- cilium
 description: |
   **PAGER**: `api` is down in `kc-capstone-011`. The frontend (Pod `client`, label `role: frontend`) gets nothing from
   `http://api`. Last night someone ran a cost-saving script, someone else "tidied up" the Service, and security

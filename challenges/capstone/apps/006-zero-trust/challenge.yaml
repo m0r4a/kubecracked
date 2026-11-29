@@ -4,9 +4,8 @@ category: capstone
 resource: apps
 resources: [networkpolicies, serviceaccounts, namespaces, deployments]
 type: build
-difficulty: 9
-tags: [cka, ckad]
-requires: [cilium]
+difficulty: 8
+tags: [cka, ckad, cks]
 prereqs: [netpol-001, netpol-004, sa-001, pods-023]
 description: |
   `kc-capstone-006` runs a three-tier app: `frontend` (port 8080), `backend` (port 8080) and `db` (port 5432,
@@ -18,7 +17,7 @@ description: |
   - anyone in the cluster may reach `frontend` on 8080
   - `frontend` may reach `backend` on 8080, and **nothing else** except DNS
   - `backend` may reach `db` on 5432, and **nothing else** except DNS
-  - `db` accepts traffic only from `backend`
+  - `db` accepts traffic only from `backend`, and opens **no** connections except DNS
   - every Pod can still resolve names through the cluster DNS (`kube-dns` in `kube-system`)
 
   **Identity**: each Deployment runs as its **own ServiceAccount**, named like the Deployment, and **no** Pod
@@ -381,6 +380,12 @@ checks:
     timeout: 60s
     fail: true
     command: [wget, -qO-, -T, "3", "http://db:5432"]
+  - name: frontend can't reach anything else (Service external)
+    type: exec
+    selector: app=frontend
+    timeout: 60s
+    fail: true
+    command: [wget, -qO-, -T, "3", "http://external.kc-capstone-006-outside.svc.cluster.local"]
   - name: backend reaches db by name
     type: exec
     selector: app=backend

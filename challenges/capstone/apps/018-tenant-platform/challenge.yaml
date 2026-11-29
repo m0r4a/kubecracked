@@ -1,0 +1,172 @@
+id: capstone-018
+title: Guardrails first, then the vendor's app
+category: capstone
+resource: apps
+resources: [validatingadmissionpolicies, charts, namespaces]
+type: build
+difficulty: 8
+tags: [cka, ckad, cks]
+requires: [helm]
+prereqs: [vap-001, helm-025]
+description: |
+  The platform team is opening the cluster to tenant teams. Tenant namespaces are the ones labelled
+  `platform.kubecracked.dev/tenant=true`, and they get guardrails before any app moves in. The first tenant is the
+  search team, in `kc-capstone-018-search`, with the vendor chart in `charts/kc-search` (third-party: never edit it).
+
+  This has two tasks: build the guardrails, then onboard the search team so its app passes them.
+tasks:
+  - title: Build the guardrails
+    description: |
+      Create ValidatingAdmissionPolicy `kc-capstone-018-guardrails` and a binding with the same name that, in
+      **tenant namespaces only**, rejects any Deployment (create or update) whose Pod template:
+
+      - has a container **without a memory limit**, or
+      - lacks the label **`cost-center`**.
+
+      Label `kc-capstone-018-search` as a tenant. Deployments in namespaces that aren't tenants are not affected.
+    solution:
+      notes: |
+        Two CEL validations on `object.spec.template`, with messages that tell teams what to fix, bound with a
+        `namespaceSelector` on the tenant label. `validationActions: [Deny]` makes them enforcing.
+      script: |
+        kubectl label namespace kc-capstone-018-search platform.kubecracked.dev/tenant=true --overwrite
+        kubectl apply -f - <<'YAML'
+        apiVersion: admissionregistration.k8s.io/v1
+        kind: ValidatingAdmissionPolicy
+        metadata:
+          name: kc-capstone-018-guardrails
+        spec:
+          failurePolicy: Fail
+          matchConstraints:
+            resourceRules:
+              - {apiGroups: [apps], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [deployments]}
+          validations:
+            - expression: >
+                object.spec.template.spec.containers.all(c, has(c.resources) && has(c.resources.limits) && "memory" in c.resources.limits)
+              message: every container needs a memory limit
+            - expression: >
+                has(object.spec.template.metadata.labels) && "cost-center" in object.spec.template.metadata.labels
+              message: the Pod template needs a cost-center label
+        ---
+        apiVersion: admissionregistration.k8s.io/v1
+        kind: ValidatingAdmissionPolicyBinding
+        metadata:
+          name: kc-capstone-018-guardrails
+        spec:
+          policyName: kc-capstone-018-guardrails
+          validationActions: [Deny]
+          matchResources:
+            namespaceSelector:
+              matchLabels: {platform.kubecracked.dev/tenant: "true"}
+        YAML
+        sleep 3
+    checks:
+      - name: a Deployment without a memory limit is rejected in the tenant namespace
+        type: script
+        timeout: 20s
+        run: |
+          d='{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"kc-probe"},"spec":{"selector":{"matchLabels":{"app":"p"}},"template":{"metadata":{"labels":{"app":"p","cost-center":"x"}},"spec":{"containers":[{"name":"p","image":"nginx:1.27-alpine"}]}}}}'
+          if out=$(echo "$d" | kubectl create -n kc-capstone-018-search --dry-run=server -f - 2>&1); then
+            echo "a Deployment without memory limits was accepted"; exit 1
+          fi
+          echo "$out" | grep -i 'memory limit' > /dev/null || { echo "rejected, but not for the memory limit: $(echo "$out" | tail -1)"; exit 1; }
+      - name: a Deployment without a cost-center label is rejected
+        type: script
+        timeout: 20s
+        run: |
+          d='{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"kc-probe"},"spec":{"selector":{"matchLabels":{"app":"p"}},"template":{"metadata":{"labels":{"app":"p"}},"spec":{"containers":[{"name":"p","image":"nginx:1.27-alpine","resources":{"limits":{"memory":"64Mi"}}}]}}}}'
+          if out=$(echo "$d" | kubectl create -n kc-capstone-018-search --dry-run=server -f - 2>&1); then
+            echo "a Deployment without cost-center was accepted"; exit 1
+          fi
+          echo "$out" | grep -i 'cost-center' > /dev/null || { echo "rejected, but not for the label: $(echo "$out" | tail -1)"; exit 1; }
+      - name: a compliant Deployment is accepted, and other namespaces aren't affected
+        type: script
+        timeout: 20s
+        run: |
+          ok='{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"kc-probe"},"spec":{"selector":{"matchLabels":{"app":"p"}},"template":{"metadata":{"labels":{"app":"p","cost-center":"search"}},"spec":{"containers":[{"name":"p","image":"nginx:1.27-alpine","resources":{"limits":{"memory":"64Mi"}}}]}}}}'
+          echo "$ok" | kubectl create -n kc-capstone-018-search --dry-run=server -f - > /dev/null 2>&1 || { echo "a compliant Deployment was rejected"; exit 1; }
+          kubectl create deployment kc-probe -n "$KC_NS" --image=nginx:1.27-alpine --dry-run=server > /dev/null 2>&1 || { echo "the guardrails also apply outside tenant namespaces"; exit 1; }
+  - title: Onboard the search team
+    description: |
+      Deploy `charts/kc-search` into `kc-capstone-018-search` with Kustomize (release name **`search`**, 2 replicas),
+      from `kustomization.yaml` next to `charts/` in your workspace, patched so it passes the guardrails: memory
+      limit **`256Mi`** and `cost-center: search`. The vendor chart stays untouched, the live objects match what
+      `kubectl kustomize --enable-helm .` renders, and `search-search` has 2 available replicas.
+    solution:
+      notes: |
+        Kustomize's `helmCharts` renders the vendor chart, and `patches` add what its values don't offer. The
+        guardrails make the platform's rules visible at the door: without the patches, the apply fails with the
+        policy's messages instead of a Pod misbehaving later.
+      script: |
+        cat >> kustomization.yaml <<'YAML'
+        helmGlobals:
+          chartHome: charts
+        helmCharts:
+          - name: kc-search
+            releaseName: search
+            namespace: kc-capstone-018-search
+            valuesInline: {replicas: 2}
+        patches:
+          - target: {kind: Deployment, name: search-search}
+            patch: |
+              - op: add
+                path: /spec/template/spec/containers/0/resources
+                value: {limits: {memory: 256Mi}}
+              - op: add
+                path: /spec/template/metadata/labels/cost-center
+                value: search
+        YAML
+        kubectl kustomize --enable-helm . | kubectl apply -n kc-capstone-018-search -f -
+        kubectl rollout status deployment/search-search -n kc-capstone-018-search --timeout=120s
+    checks:
+      - name: search-search has 2 available replicas with the guardrails satisfied
+        resource: deployments
+        objName: search-search
+        namespace: kc-capstone-018-search
+        timeout: 90s
+        assert:
+          - path: .status.availableReplicas
+            equals: 2
+          - path: '.spec.template.spec.containers[0].resources.limits.memory'
+            equals: 256Mi
+          - path: '.spec.template.metadata.labels.cost-center'
+            equals: search
+      - name: the kustomization renders exactly what's live
+        type: script
+        timeout: 30s
+        run: |
+          cd "$KC_WORKSPACE"
+          grep -E '^\s*helmCharts:' kustomization.yaml > /dev/null || { echo "kustomization.yaml doesn't use helmCharts"; exit 1; }
+          r=$(kubectl kustomize --enable-helm . 2>&1) || { echo "the kustomization doesn't build: $(echo "$r" | tail -1)"; exit 1; }
+          if ! out=$(echo "$r" | kubectl diff -n kc-capstone-018-search -f - 2>&1); then
+            echo "the cluster differs from the kustomization: $(echo "$out" | grep '^[-+] ' | head -4 | tr '\n' ' ')"; exit 1
+          fi
+      - name: the vendor chart is untouched
+        type: script
+        run: |
+          now=$(cd "$KC_WORKSPACE/charts" && find . -type f | sort | xargs sha256sum)
+          [ "$now" = "$(cat "$KC_WORKSPACE/.chart")" ] || { echo "files under charts/ changed"; exit 1; }
+hints:
+  - "Guardrails: a ValidatingAdmissionPolicy with two CEL `validations` over `object.spec.template`, and a binding whose `matchResources.namespaceSelector` selects the tenant label. Test with `kubectl create ... --dry-run=server`."
+  - "Kustomize can render a Helm chart (`helmCharts` with `helmGlobals.chartHome: charts`, built with `--enable-helm`) and patch the result like any resource. Set `namespace:` inside the `helmCharts` entry."
+  - "Apply with `kubectl kustomize --enable-helm . | kubectl apply -n kc-capstone-018-search -f -`. If the guardrails reject it, the message says what's missing."
+docs:
+  - title: Validating Admission Policy
+    url: https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
+    summary: CEL validations, messages, and bindings scoped by namespace selectors
+    explain: validatingadmissionpolicybindings.spec.matchResources.namespaceSelector
+  - title: Declarative Management of Kubernetes Objects Using Kustomize
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
+    summary: Kustomization files and patches
+setup:
+  script: |
+    kubectl create namespace kc-capstone-018-search --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl label namespace kc-capstone-018-search kubecracked.dev/challenge=capstone-018 --overwrite > /dev/null
+    [ -f kustomization.yaml ] || printf '# Deploy the search team'"'"'s vendor chart (charts/kc-search) with Kustomize.\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n' > kustomization.yaml
+    # Hash the chart once: a restart must not bless edits made since.
+    [ -f "$KC_WORKSPACE/.chart" ] || (cd charts && find . -type f | sort | xargs sha256sum) > "$KC_WORKSPACE/.chart"
+cleanup:
+  namespaces: [kc-capstone-018-search]
+  resources:
+    - {resource: validatingadmissionpolicybindings, name: kc-capstone-018-guardrails}
+    - {resource: validatingadmissionpolicies, name: kc-capstone-018-guardrails}

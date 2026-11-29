@@ -4,7 +4,7 @@ category: capstone
 resource: apps
 resources: [deployments, configmaps, services, networkpolicies]
 type: troubleshoot
-difficulty: 10
+difficulty: 8
 tags: [cka, ckad]
 prereqs: [pods-006, cm-005, svc-005, netpol-005]
 description: |
@@ -101,6 +101,8 @@ setup:
       labels: {role: client}
     spec:
       containers: [{name: main, image: busybox:1.37, command: [sleep, "86400"]}]
+  script: |
+    kubectl get pod client -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.client-uid"
 solution:
   notes: |
     Four faults: the image tag typo, the ConfigMap key (`index.htm` vs `index.html`), the Service targetPort (8080 vs 80),
@@ -111,12 +113,12 @@ solution:
     kubectl patch svc shop -n "$KC_NS" --type=json -p='[{"op":"replace","path":"/spec/ports/0/targetPort","value":80}]'
     kubectl patch netpol shop-ingress -n "$KC_NS" --type=json -p='[{"op":"replace","path":"/spec/ingress/0/from/0/podSelector/matchLabels","value":{"role":"client"}}]'
 checks:
-  - name: client was not modified
-    resource: pods
-    objName: client
-    assert:
-      - path: .metadata.labels.role
-        equals: client
+  - name: client was not modified or recreated
+    type: script
+    run: |
+      uid=$(kubectl get pod client -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.client-uid")" ] || { echo "Pod client was deleted or recreated"; exit 1; }
+      [ "$(kubectl get pod client -n "$KC_NS" -o jsonpath='{.metadata.labels.role}')" = client ] || { echo "Pod client's labels were changed"; exit 1; }
   - name: NetworkPolicy shop-ingress still exists
     resource: networkpolicies
     objName: shop-ingress

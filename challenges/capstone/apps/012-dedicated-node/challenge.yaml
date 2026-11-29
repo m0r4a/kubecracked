@@ -1,0 +1,202 @@
+id: capstone-012
+title: A node of their own
+category: capstone
+resource: apps
+resources: [nodes, priorityclasses, daemonsets, deployments]
+type: build
+difficulty: 7
+tags: [cka, ckad]
+requires: [node-changes, multi-worker]
+prereqs: [node-001, node-003, pc-001, ds-002]
+description: |
+  The ML team bought a worker of their own: the node named in `node.txt` in your workspace. In `kc-capstone-012`,
+  Deployment `train` (2 replicas) is theirs, Deployment `web` (3 replicas) belongs to everyone else, and DaemonSet
+  `node-agent` is the platform's log agent, which must run on **every worker**.
+
+  Reserve the node for the ML team:
+
+  - The node carries the label **`kubecracked.dev/team=ml`** and the taint **`kubecracked.dev/team=ml`** (effect
+    `NoSchedule` or `NoExecute`), so nothing lands there by accident.
+  - `train` has **2 available replicas**, all running on that node, and is pinned to it (a `nodeSelector` or a
+    required node affinity on the label): a toleration alone only allows the node, it doesn't choose it.
+  - `train` runs with a new PriorityClass **`kc-capstone-012-ml`** of value **100000**.
+  - `web` keeps **3 available replicas**, none of them on the ML node.
+  - `node-agent` still runs a ready Pod on **every worker**, the ML node included.
+hints:
+  - "`kubectl label node` and `kubectl taint node` reserve the node. Then look at where everything runs with `kubectl get pods -o wide`: what does a `NoSchedule` taint do to Pods that were already there?"
+  - "`train` needs both halves: a toleration for the taint, and a `nodeSelector` on the label. A DaemonSet only tolerates the taints Kubernetes adds itself, so `node-agent` needs a toleration for yours too (`kubectl get ds node-agent` shows how many Pods it wants)."
+  - "`NoSchedule` never evicts: delete the `web` Pods still on the ML node (or use `NoExecute`, which evicts what doesn't tolerate it). The PriorityClass is `kubectl create priorityclass kc-capstone-012-ml --value=100000`, used through `priorityClassName`."
+docs:
+  - title: Taints and Tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    summary: How taints repel Pods, what each effect does to running Pods, and the tolerations DaemonSets get
+    explain: pods.spec.tolerations
+  - title: Assigning Pods to Nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+    summary: nodeSelector and node affinity, which choose nodes, as opposed to tolerations, which only allow them
+  - title: Pod Priority and Preemption
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/
+    summary: PriorityClass objects and how a Pod gets its priority
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | sort | tail -1)
+    others=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | grep -vx "$node" || true)
+    [ -n "$node" ] && [ -n "$others" ] || { echo "this challenge needs two workers"; exit 1; }
+    echo "$node" > "$KC_WORKSPACE/node.txt"
+    # Nodes cordoned here are marked, so any reset can uncordon exactly those.
+    cordon() { kubectl annotate node "$1" kubecracked.dev/cordoned-by=kc-capstone-012 --overwrite > /dev/null; kubectl cordon "$1" > /dev/null; }
+    uncordon() { kubectl uncordon "$1" > /dev/null; kubectl annotate node "$1" kubecracked.dev/cordoned-by- > /dev/null; }
+
+    # web starts entirely on the future ML node, train entirely elsewhere.
+    for n in $others; do cordon "$n"; done
+    kubectl apply -n "$KC_NS" -f - > /dev/null <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: web, image: nginx:1.27-alpine}
+    ---
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: node-agent
+    spec:
+      selector:
+        matchLabels: {app: node-agent}
+      template:
+        metadata:
+          labels: {app: node-agent}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: agent, image: busybox:1.37, command: [sleep, "86400"]}
+    YAML
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s > /dev/null
+    for n in $others; do uncordon "$n"; done
+    cordon "$node"
+    kubectl apply -n "$KC_NS" -f - > /dev/null <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: train
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: train}
+      template:
+        metadata:
+          labels: {app: train}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: train, image: busybox:1.37, command: [sleep, "86400"]}
+    YAML
+    kubectl rollout status deployment/train -n "$KC_NS" --timeout=120s > /dev/null
+    uncordon "$node"
+    kubectl rollout status daemonset/node-agent -n "$KC_NS" --timeout=120s > /dev/null
+    on=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | grep -cx "$node" || true)
+    [ "$on" = 3 ] || { echo "web should start on $node, $on of 3 Pods are there"; exit 1; }
+solution:
+  notes: |
+    Reserving a node takes two different tools. The **taint** keeps everyone off: only Pods that tolerate it may
+    land there. The **label** plus a `nodeSelector` (or required node affinity) is what sends `train` there: a
+    toleration allows the node but doesn't choose it, so `train` with a toleration alone could still run anywhere.
+
+    Two side effects catch people out. `NoSchedule` affects only new scheduling decisions: the `web` Pods already on
+    the node keep running until they're deleted (`NoExecute` would evict them right away). And a DaemonSet only gets
+    tolerations for the taints Kubernetes itself sets (`node.kubernetes.io/not-ready`, `unschedulable`...): with a
+    custom taint, `node-agent`'s desired count drops by one, and its Pod on the node won't come back after a restart,
+    until its template tolerates the taint.
+
+    The PriorityClass gives `train`'s Pods `priority: 100000`, so on a full node the scheduler would preempt
+    lower-priority Pods to make room for them.
+  script: |
+    n=$(cat "$KC_WORKSPACE/node.txt")
+    kubectl label node "$n" kubecracked.dev/team=ml --overwrite
+    kubectl taint node "$n" kubecracked.dev/team=ml:NoSchedule --overwrite
+    kubectl create priorityclass kc-capstone-012-ml --value=100000
+    kubectl patch deployment train -n "$KC_NS" --type merge -p '{"spec":{"template":{"spec":{"priorityClassName":"kc-capstone-012-ml","nodeSelector":{"kubecracked.dev/team":"ml"},"tolerations":[{"key":"kubecracked.dev/team","operator":"Equal","value":"ml","effect":"NoSchedule"}]}}}}'
+    kubectl patch daemonset node-agent -n "$KC_NS" --type merge -p '{"spec":{"template":{"spec":{"tolerations":[{"key":"kubecracked.dev/team","operator":"Exists"}]}}}}'
+    kubectl delete pod -n "$KC_NS" -l app=web --field-selector spec.nodeName="$n"
+    kubectl rollout status deployment/train -n "$KC_NS" --timeout=120s
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+    kubectl rollout status daemonset/node-agent -n "$KC_NS" --timeout=120s
+checks:
+  - name: the ML node is labelled and tainted
+    type: script
+    run: |
+      n=$(cat "$KC_WORKSPACE/node.txt")
+      l=$(kubectl get node "$n" -o jsonpath='{.metadata.labels.kubecracked\.dev/team}')
+      [ "$l" = ml ] || { echo "$n doesn't have the label kubecracked.dev/team=ml"; exit 1; }
+      t=$(kubectl get node "$n" -o jsonpath='{range .spec.taints[*]}{.key}={.value}:{.effect}{"\n"}{end}')
+      echo "$t" | grep -xE 'kubecracked\.dev/team=ml:(NoSchedule|NoExecute)' > /dev/null || { echo "$n doesn't have the taint kubecracked.dev/team=ml with NoSchedule or NoExecute"; exit 1; }
+  - name: train runs 2 replicas, all on the ML node, and is pinned to it
+    type: script
+    timeout: 90s
+    run: |
+      n=$(cat "$KC_WORKSPACE/node.txt")
+      a=$(kubectl get deployment train -n "$KC_NS" -o jsonpath='{.status.availableReplicas} {.status.updatedReplicas} {.status.replicas}')
+      [ "$a" = "2 2 2" ] || { echo "train (available, updated, total): $a"; exit 1; }
+      for p in $(kubectl get pods -n "$KC_NS" -l app=train -o jsonpath='{range .items[*]}{.metadata.name}={.spec.nodeName}{"\n"}{end}'); do
+        [ "${p#*=}" = "$n" ] || { echo "${p%%=*} runs on ${p#*=}, not on $n"; exit 1; }
+      done
+      sel=$(kubectl get deployment train -n "$KC_NS" -o jsonpath='{.spec.template.spec.nodeSelector.kubecracked\.dev/team}')
+      aff=$(kubectl get deployment train -n "$KC_NS" -o jsonpath='{.spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[*].matchExpressions[*].key}')
+      [ "$sel" = ml ] || case " $aff " in *" kubecracked.dev/team "*) ;; *) echo "train only tolerates the node: nothing pins it there (nodeSelector or required node affinity)"; exit 1 ;; esac
+  - name: train runs with PriorityClass kc-capstone-012-ml (100000)
+    type: script
+    run: |
+      v=$(kubectl get priorityclass kc-capstone-012-ml -o jsonpath='{.value}' 2>/dev/null || true)
+      [ "$v" = 100000 ] || { echo "PriorityClass kc-capstone-012-ml has value ${v:-nothing}, not 100000"; exit 1; }
+      for p in $(kubectl get pods -n "$KC_NS" -l app=train -o jsonpath='{range .items[*]}{.metadata.name}={.spec.priority}{"\n"}{end}'); do
+        [ "${p#*=}" = 100000 ] || { echo "${p%%=*} runs with priority ${p#*=}"; exit 1; }
+      done
+  - name: web keeps 3 available replicas, none on the ML node
+    type: script
+    timeout: 90s
+    run: |
+      n=$(cat "$KC_WORKSPACE/node.txt")
+      a=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+      [ "${a:-0}" = 3 ] || { echo "web has ${a:-0} available replicas"; exit 1; }
+      on=$(kubectl get pods -n "$KC_NS" -l app=web --field-selector spec.nodeName="$n" -o name | grep -c . || true)
+      [ "$on" = 0 ] || { echo "$on web Pod(s) still run on $n"; exit 1; }
+  - name: node-agent runs a ready Pod on every worker
+    type: script
+    timeout: 90s
+    run: |
+      n=$(cat "$KC_WORKSPACE/node.txt")
+      w=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name | grep -c .)
+      s=$(kubectl get daemonset node-agent -n "$KC_NS" -o jsonpath='{.status.desiredNumberScheduled} {.status.numberReady} {.status.updatedNumberScheduled}')
+      [ "$s" = "$w $w $w" ] || { echo "node-agent (desired, ready, updated) is $s, there are $w workers"; exit 1; }
+      on=$(kubectl get pods -n "$KC_NS" -l app=node-agent --field-selector spec.nodeName="$n",status.phase=Running -o name | grep -c . || true)
+      [ "$on" = 1 ] || { echo "node-agent has no running Pod on $n"; exit 1; }
+cleanup:
+  resources:
+    - {resource: priorityclasses, name: kc-capstone-012-ml}
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl label node "$n" kubecracked.dev/team- > /dev/null 2>&1 || true
+      kubectl taint node "$n" kubecracked.dev/team- > /dev/null 2>&1 || true
+      if [ "$(kubectl get node "$n" -o jsonpath='{.metadata.annotations.kubecracked\.dev/cordoned-by}')" = kc-capstone-012 ]; then
+        kubectl uncordon "$n" > /dev/null
+        kubectl annotate node "$n" kubecracked.dev/cordoned-by- > /dev/null
+      fi
+    done
+  checks:
+    - name: no node keeps the ML label or taint
+      type: script
+      run: |
+        l=$(kubectl get nodes -l kubecracked.dev/team -o name | grep -c . || true)
+        [ "$l" = 0 ] || { echo "$l node(s) still have the label kubecracked.dev/team"; exit 1; }
+        t=$(kubectl get nodes -o jsonpath='{range .items[*]}{.spec.taints[*].key}{"\n"}{end}' | grep -c 'kubecracked.dev/team' || true)
+        [ "$t" = 0 ] || { echo "a node still has the taint kubecracked.dev/team"; exit 1; }

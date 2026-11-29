@@ -5,7 +5,7 @@ resource: apps
 resources: [resourcequotas, limitranges, roles, rolebindings, serviceaccounts, namespaces]
 type: build
 difficulty: 8
-tags: [cka, ckad]
+tags: [cka, ckad, cks]
 prereqs: [quota-001, limits-001, role-001, sa-001, pods-023]
 description: |
   The payments team gets its own namespace, `kc-capstone-007` (it already exists and is empty). Set it up so the
@@ -133,15 +133,18 @@ solution:
     kubectl label namespace "$KC_NS" pod-security.kubernetes.io/enforce=baseline --overwrite
 checks:
   - name: team-quota allows at most 10 Pods, 2 CPUs and 2Gi of requests
-    resource: resourcequotas
-    objName: team-quota
-    assert:
-      - path: .spec.hard.pods
-        equals: 10
-      - path: '.spec.hard.requests\.cpu'
-        equals: 2
-      - path: '.spec.hard.requests\.memory'
-        equals: 2Gi
+    type: script
+    run: |
+      # cpu/memory mean the same as requests.cpu/requests.memory, count/pods the same as pods.
+      kubectl get resourcequota team-quota -n "$KC_NS" > /dev/null 2>&1 || { echo "ResourceQuota team-quota doesn't exist"; exit 1; }
+      # kubectl's JSONPath needs an escaped dot in a key: requests\.cpu (a bracket key with a dot finds nothing).
+      hard() { kubectl get resourcequota team-quota -n "$KC_NS" -o jsonpath="{.spec.hard.$1}"; }
+      pods=$(hard pods); [ -n "$pods" ] || pods=$(hard count/pods)
+      cpu=$(hard 'requests\.cpu'); [ -n "$cpu" ] || cpu=$(hard cpu)
+      mem=$(hard 'requests\.memory'); [ -n "$mem" ] || mem=$(hard memory)
+      [ "$pods" = 10 ] || { echo "team-quota allows ${pods:-any number of} Pods, not 10"; exit 1; }
+      [ "$cpu" = 2 ] || { echo "team-quota caps CPU requests at ${cpu:-nothing}, not 2"; exit 1; }
+      [ "$mem" = 2Gi ] || { echo "team-quota caps memory requests at ${mem:-nothing}, not 2Gi"; exit 1; }
   - name: a Pod that sets nothing gets the default requests and limits
     type: script
     timeout: 30s

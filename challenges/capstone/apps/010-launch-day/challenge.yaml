@@ -9,7 +9,7 @@ resources:
 - horizontalpodautoscalers
 - poddisruptionbudgets
 type: build
-difficulty: 8
+difficulty: 7
 tags:
 - cka
 - ckad
@@ -19,7 +19,6 @@ prereqs:
 - hpa-001
 - pdb-001
 requires:
-- cilium
 - metrics
 description: |
   The `shop` team launches today in `kc-capstone-010`. Their nginx configuration is ready in ConfigMap `shop-conf`:

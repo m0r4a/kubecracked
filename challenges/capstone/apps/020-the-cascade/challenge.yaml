@@ -1,0 +1,184 @@
+id: capstone-020
+title: Every fix uncovers the next outage
+category: capstone
+resource: apps
+resources: [horizontalpodautoscalers, resourcequotas, configmaps, deployments]
+type: incident
+difficulty: 9
+tags: [cka, ckad]
+requires: [metrics]
+prereqs: [hpa-009, cm-006]
+description: |
+  The evening peak hit `kc-capstone-020`. Deployment `web` is saturated, HPA `web` wants its maximum of **6**
+  replicas, and checkout is timing out. The on-call notes from the last hour, in order:
+
+  - "the autoscaler can't add Pods, something about a quota"
+  - "last night's config change went out fine, all Pods are healthy"
+
+  Get `web` to **6 ready replicas** now, serving Pod `client` at `http://web` from every replica. The namespace keeps
+  a ResourceQuota named `budget` that caps the number of Pods, HPA `web` stays as it is (2 to 6, 50% CPU), and so do
+  `web`'s resource requests. Don't delete or recreate `web`.
+hints:
+  - "Start where the HPA and the Deployment disagree: `kubectl describe rs -l app=web` shows why Pods can't be created. Then watch the new Pods once they exist: `kubectl get pods -l app=web -w`."
+  - "The old Pods read their configuration when they started, before last night's change. Only new Pods see the ConfigMap as it is now: compare `kubectl logs` of a new Pod with what `web-config` contains."
+  - "Two faults in a row: the quota's Pod count leaves no room for 6 replicas, and the ConfigMap's key was renamed, so every new Pod exits at startup."
+docs:
+  - title: Resource Quotas
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+    summary: Object count quotas and how they reject new Pods
+    explain: resourcequotas.status.used
+  - title: ConfigMaps
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/
+    summary: Why running Pods keep the environment they started with
+  - title: Horizontal Pod Autoscaling
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+    summary: How the HPA sets replicas, and what the Deployment does with them
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: budget
+    spec:
+      hard:
+        pods: "4"
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-config
+    data:
+      PAYMENT_URL: http://payments.internal
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: busybox:1.37
+              envFrom:
+                - configMapRef: {name: web-config}
+              # Refuses to start without its payments endpoint; then serves and stays busy with the peak.
+              command:
+                - sh
+                - -c
+                - |
+                  [ -n "$PAYMENT_URL" ] || { echo "PAYMENT_URL is not set, refusing to start"; exit 1; }
+                  mkdir -p /www && echo "web $(hostname)" > /www/index.html
+                  httpd -p 80 -h /www
+                  while :; do :; done
+              readinessProbe:
+                httpGet: {path: /, port: 80}
+                periodSeconds: 2
+              resources:
+                requests: {cpu: 50m, memory: 16Mi}
+                limits: {cpu: 100m, memory: 32Mi}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/web, pod/client]
+  script: |
+    kubectl get deployment web -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.web-uid"
+    # Last night's config change: the key was renamed.
+    kubectl apply -n "$KC_NS" -f - <<'YAML' > /dev/null
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-config
+    data:
+      PAYMENTS_URL: http://payments.internal
+    YAML
+    kubectl apply -n "$KC_NS" -f - <<'YAML' > /dev/null
+    apiVersion: autoscaling/v2
+    kind: HorizontalPodAutoscaler
+    metadata:
+      name: web
+    spec:
+      scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: web}
+      minReplicas: 2
+      maxReplicas: 6
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target: {type: Utilization, averageUtilization: 50}
+    YAML
+    for _ in $(seq 1 90); do
+      d=$(kubectl get hpa web -n "$KC_NS" -o jsonpath='{.status.desiredReplicas}')
+      [ "${d:-0}" = 6 ] && break
+      sleep 3
+    done
+    [ "${d:-0}" = 6 ] || { echo "the HPA doesn't want 6 replicas (${d:-none})"; exit 1; }
+solution:
+  notes: |
+    A cascade: each fault hides the next.
+
+    1. **Quota**: `pods: 4` counts every Pod in the namespace (`client` included), so `web` can't go past 3. The
+       ReplicaSet's events say `exceeded quota`. Raise it to fit 6 replicas plus `client` and some room for rollouts.
+    2. **Config**: the new Pods now start, and every one exits with `PAYMENT_URL is not set`. Last night's change
+       renamed the key to `PAYMENTS_URL`. The old Pods still had the old environment from when they started, so
+       "all Pods are healthy" was true and meaningless: a ConfigMap change only shows up in Pods started after it.
+       Put the key back (or add both), and the crash-looping Pods start on their next restart.
+
+    Once both are fixed, the HPA's 6 replicas exist, pass readiness and take traffic.
+  script: |
+    kubectl patch resourcequota budget -n "$KC_NS" --type merge -p '{"spec":{"hard":{"pods":"10"}}}'
+    kubectl patch configmap web-config -n "$KC_NS" --type merge -p '{"data":{"PAYMENT_URL":"http://payments.internal"}}'
+    for p in $(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{range .items[?(@.status.containerStatuses[0].ready==false)]}{.metadata.name} {end}'); do
+      kubectl delete pod "$p" -n "$KC_NS" --wait=false
+    done
+    for _ in $(seq 1 60); do
+      [ "$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.status.readyReplicas}')" = 6 ] && break
+      sleep 3
+    done
+checks:
+  - name: web has 6 ready replicas
+    resource: deployments
+    objName: web
+    timeout: 180s
+    assert:
+      - path: .status.readyReplicas
+        equals: 6
+  - name: every replica serves client
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec -n "$KC_NS" client -- sh -c 'for i in $(seq 1 30); do wget -qO- -T 2 http://web || echo failed; done' 2>/dev/null | sort -u)
+      echo "$got" | grep failed > /dev/null && { echo "some requests failed"; exit 1; }
+      n=$(echo "$got" | grep -c '^web ' || true)
+      [ "$n" -ge 4 ] || { echo "only $n different replicas answered 30 requests"; exit 1; }
+  - name: the guardrails stay
+    type: script
+    run: |
+      p=$(kubectl get resourcequota budget -n "$KC_NS" -o jsonpath='{.spec.hard.pods}' 2>/dev/null || true)
+      [ -n "$p" ] || { echo "quota budget no longer caps Pods"; exit 1; }
+      h=$(kubectl get hpa web -n "$KC_NS" -o jsonpath='{.spec.minReplicas} {.spec.maxReplicas} {.spec.metrics[0].resource.target.averageUtilization}')
+      [ "$h" = "2 6 50" ] || { echo "HPA web changed: $h"; exit 1; }
+      r=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}')
+      [ "$r" = 50m ] || { echo "web's CPU request changed to $r"; exit 1; }
+      uid=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.metadata.uid}')
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.web-uid")" ] || { echo "web was deleted and recreated"; exit 1; }

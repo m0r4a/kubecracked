@@ -1,0 +1,207 @@
+id: capstone-019
+title: A backup is only real once you've restored it
+category: capstone
+resource: apps
+resources: [cronjobs, statefulsets, persistentvolumeclaims, jobs]
+type: build
+difficulty: 9
+tags: [cka, ckad]
+requires: [default-storage]
+prereqs: [cj-001, sts-002, pvc-001]
+description: |
+  StatefulSet `db` in `kc-capstone-019` is the orders database: its data is the file `/data/orders.txt` on its
+  volume, and it serves a dump of it at `http://db-0.db:80/dump`. It has never been backed up.
+
+  This has two tasks: set up backups, then survive a disaster with them.
+tasks:
+  - title: Back it up every 15 minutes
+    description: |
+      Create CronJob **`db-backup`** that runs **every 15 minutes** and saves the dump to its own PersistentVolumeClaim
+      **`backups`** (from the default StorageClass), as a new file per run under `/backups/` (for example
+      `/backups/orders-<timestamp>.txt`), so older backups are kept. Only one backup may run at a time.
+
+      The check runs a Job from your CronJob and expects a new, complete backup file within seconds.
+    solution:
+      notes: |
+        Backups that go through the app's own dump endpoint don't need to share the database's volume (a
+        `ReadWriteOnce` volume on another node couldn't be mounted anyway). The CronJob mounts its own claim and
+        writes one file per run; `concurrencyPolicy: Forbid` keeps two runs from overlapping.
+      script: |
+        kubectl apply -n "$KC_NS" -f - <<'YAML'
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata:
+          name: backups
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: {storage: 1Gi}
+        ---
+        apiVersion: batch/v1
+        kind: CronJob
+        metadata:
+          name: db-backup
+        spec:
+          schedule: "*/15 * * * *"
+          concurrencyPolicy: Forbid
+          jobTemplate:
+            spec:
+              backoffLimit: 2
+              template:
+                spec:
+                  restartPolicy: Never
+                  containers:
+                    - name: backup
+                      image: busybox:1.37
+                      command: [sh, -c, 'wget -qO /backups/orders-$(date +%Y%m%d%H%M%S).txt http://db-0.db/dump']
+                      volumeMounts: [{name: backups, mountPath: /backups}]
+                  volumes:
+                    - name: backups
+                      persistentVolumeClaim: {claimName: backups}
+        YAML
+    checks:
+      - name: db-backup runs every 15 minutes, one run at a time
+        resource: cronjobs
+        objName: db-backup
+        assert:
+          - path: .spec.schedule
+            matches: '^(\*/15|0,15,30,45|0-59/15) \* \* \* \*$'
+          - path: .spec.concurrencyPolicy
+            equals: Forbid
+      - name: a run of db-backup writes a new, complete backup to claim backups
+        type: script
+        timeout: 90s
+        run: |
+          j=kc-check-$(date +%s)
+          kubectl create job "$j" -n "$KC_NS" --from=cronjob/db-backup > /dev/null
+          kubectl wait job/"$j" -n "$KC_NS" --for=condition=Complete --timeout=12s > /dev/null 2>&1 || { echo "the backup Job didn't complete in 12s"; kubectl delete job "$j" -n "$KC_NS" --wait=false > /dev/null 2>&1; exit 1; }
+          claim=$(kubectl get job "$j" -n "$KC_NS" -o jsonpath='{.spec.template.spec.volumes[*].persistentVolumeClaim.claimName}')
+          case " $claim " in *" backups "*) ;; *) echo "the backup Job doesn't write to claim backups"; exit 1 ;; esac
+          kubectl delete job "$j" -n "$KC_NS" --wait=false > /dev/null 2>&1 || true
+          r=kc-read-backups-$RANDOM
+          kubectl run "$r" -n "$KC_NS" --image=busybox:1.37 --restart=Never -q --overrides='{"spec":{"terminationGracePeriodSeconds":0,"containers":[{"name":"r","image":"busybox:1.37","command":["sh","-c","ls -t /backups | head -1; f=$(ls -t /backups | head -1); wc -l < /backups/$f"],"volumeMounts":[{"name":"b","mountPath":"/backups"}]}],"volumes":[{"name":"b","persistentVolumeClaim":{"claimName":"backups"}}]}}' > /dev/null
+          kubectl wait pod/"$r" -n "$KC_NS" --for=jsonpath='{.status.phase}'=Succeeded --timeout=12s > /dev/null 2>&1 || true
+          out=$(kubectl logs "$r" -n "$KC_NS" 2>/dev/null || true)
+          kubectl delete pod "$r" -n "$KC_NS" --wait=false > /dev/null 2>&1 || true
+          lines=$(echo "$out" | tail -1 | tr -d ' ')
+          [ "$lines" = "$(cat "$KC_WORKSPACE/.records")" ] || { echo "the newest backup ($(echo "$out" | head -1)) has ${lines:-no} lines, the database has $(cat "$KC_WORKSPACE/.records")"; exit 1; }
+  - title: Restore after the bad migration
+    description: |
+      A migration just went wrong: `/data/orders.txt` in `db-0` was truncated, and the shop shows no orders.
+
+      Restore the data from your **latest backup**, so that `http://db-0.db/dump` serves every order again. The
+      database stays the same StatefulSet with the same volume: don't delete or recreate `db` or its claim
+      `data-db-0`.
+    setup:
+      script: |
+        kubectl exec -n "$KC_NS" db-0 -- sh -c ': > /data/orders.txt'
+    solution:
+      notes: |
+        Restoring means getting a file from one volume into another. The backups claim is mounted by no Pod, so
+        start one that mounts it (a one-off Pod or Job), then copy the newest file into the database: `kubectl
+        exec -i db-0 -- sh -c 'cat > /data/orders.txt' < <(kubectl exec backup-reader -- cat /backups/<newest>)`,
+        or `kubectl cp` through your machine. Only now do you know the backups are good: the first restore is
+        always where the surprises are (wrong file, wrong path, partial dumps), which is why you rehearse it.
+      script: |
+        kubectl run kc-restore -n "$KC_NS" --image=busybox:1.37 --restart=Never --overrides='{"spec":{"terminationGracePeriodSeconds":0,"containers":[{"name":"r","image":"busybox:1.37","command":["sleep","300"],"volumeMounts":[{"name":"b","mountPath":"/backups"}]}],"volumes":[{"name":"b","persistentVolumeClaim":{"claimName":"backups"}}]}}'
+        kubectl wait pod/kc-restore -n "$KC_NS" --for=condition=Ready --timeout=120s
+        f=$(kubectl exec -n "$KC_NS" kc-restore -- sh -c 'ls -t /backups | head -1')
+        [ -n "$f" ] || { echo "claim backups has no backup"; exit 1; }
+        # Through a local file, not a pipe between two kubectl execs: under pipefail
+        # that pipe failed once with no message at all (regression of 2026-11-29).
+        kubectl exec -n "$KC_NS" kc-restore -- cat "/backups/$f" > "$KC_WORKSPACE/.restore.txt" \
+          || { echo "reading /backups/$f failed"; exit 1; }
+        kubectl exec -i -n "$KC_NS" -c db db-0 -- sh -c 'cat > /data/orders.txt' < "$KC_WORKSPACE/.restore.txt" \
+          || { echo "writing /data/orders.txt in db-0 failed"; exit 1; }
+        want=$(wc -l < "$KC_WORKSPACE/.restore.txt" | tr -d ' ')
+        got=$(kubectl exec -n "$KC_NS" -c db db-0 -- sh -c 'wc -l < /data/orders.txt' | tr -d ' ')
+        [ "$got" = "$want" ] || { echo "db-0 has $got lines after the restore, the backup $want"; exit 1; }
+        rm -f "$KC_WORKSPACE/.restore.txt"
+        kubectl delete pod kc-restore -n "$KC_NS" --wait=false
+    checks:
+      - name: http://db-0.db/dump serves every order again
+        type: script
+        timeout: 60s
+        run: |
+          n=$(kubectl exec -n "$KC_NS" db-0 -- sh -c 'wget -qO- -T 3 http://127.0.0.1/dump | wc -l' 2>/dev/null | tr -d ' ')
+          [ "$n" = "$(cat "$KC_WORKSPACE/.records")" ] || { echo "the dump has ${n:-no} orders, expected $(cat "$KC_WORKSPACE/.records")"; exit 1; }
+          first=$(kubectl exec -n "$KC_NS" db-0 -- head -1 /data/orders.txt 2>/dev/null || true)
+          [ "$first" = "order-0001 paid" ] || { echo "the first order is '$first'"; exit 1; }
+      - name: db and its volume are the originals
+        type: script
+        run: |
+          now="$(kubectl get statefulset db -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null) $(kubectl get pvc data-db-0 -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null)"
+          [ "$now" = "$(cat "$KC_WORKSPACE/.db-uids")" ] || { echo "db or its claim data-db-0 was recreated"; exit 1; }
+hints:
+  - "The dump is plain HTTP inside the cluster: a CronJob's Pod can `wget` it into a file on its own claim. `kubectl create job --from=cronjob/db-backup test` runs it now."
+  - "A file name with `$(date +%Y%m%d%H%M%S)` keeps every run. `concurrencyPolicy` decides what happens when a run is still going."
+  - "To restore, you need a Pod that mounts `backups` (nothing does between runs), then copy the newest file into `db-0`'s `/data/orders.txt` (`kubectl exec -i ... -- sh -c 'cat > ...'`)."
+docs:
+  - title: CronJob
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+    summary: Schedules, concurrencyPolicy and history limits
+    explain: cronjobs.spec.concurrencyPolicy
+  - title: Persistent Volumes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+    summary: Claims, access modes, and why a ReadWriteOnce volume can't be shared across nodes
+  - title: "kubectl exec"
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_exec/
+    summary: Run commands in a container, with stdin, to move data in and out
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: db-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; location = /dump { alias /data/orders.txt; } }
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      clusterIP: None
+      selector: {app: db}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: db
+    spec:
+      serviceName: db
+      replicas: 1
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          terminationGracePeriodSeconds: 1
+          initContainers:
+            - name: seed
+              image: busybox:1.37
+              command: [sh, -c, '[ -f /data/orders.txt ] || for i in $(seq 1 250); do printf "order-%04d paid\n" $i; done > /data/orders.txt']
+              volumeMounts: [{name: data, mountPath: /data}]
+          containers:
+            - name: db
+              image: nginx:1.27-alpine
+              volumeMounts:
+                - {name: data, mountPath: /data}
+                - {name: conf, mountPath: /etc/nginx/conf.d}
+          volumes:
+            - name: conf
+              configMap: {name: db-conf}
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests: {storage: 1Gi}
+  waitFor: [statefulset/db]
+  script: |
+    echo 250 > "$KC_WORKSPACE/.records"
+    echo "$(kubectl get statefulset db -n "$KC_NS" -o jsonpath='{.metadata.uid}') $(kubectl get pvc data-db-0 -n "$KC_NS" -o jsonpath='{.metadata.uid}')" > "$KC_WORKSPACE/.db-uids"

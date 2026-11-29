@@ -16,8 +16,6 @@ prereqs:
 - pods-023
 - sa-001
 - netpol-002
-requires:
-- cilium
 description: |
   Deployment `legacy` in `kc-capstone-013` (behind Service `legacy`, port 80) was deployed years ago: it runs as root,
   privileged, with a ServiceAccount bound to `edit`. An audit wants it hardened in three steps, without breaking it:

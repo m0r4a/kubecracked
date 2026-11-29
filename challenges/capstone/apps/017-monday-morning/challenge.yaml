@@ -1,0 +1,201 @@
+id: capstone-017
+title: Monday morning, everything at once
+category: capstone
+resource: apps
+resources: [nodes, pods, services, deployments]
+type: troubleshoot
+difficulty: 10
+tags: [cka]
+requires: [node-access, multi-worker]
+prereqs: [ops-001, ops-005, svc-004]
+description: |
+  Monday, 9:00. Over the weekend someone "cleaned up" the cluster, and now the shop in `kc-capstone-017` is down.
+  What you know so far:
+
+  - one worker node is `NotReady`;
+  - Friday's rollout of Deployment `shop` never finished: its new Pods are Pending with **no events at all**;
+  - Pod `client` gets nothing from `http://shop`, not even from the old Pods that are still running.
+
+  Bring everything back: **every node `Ready`** and set to stay that way after a reboot, the **scheduler** working
+  (new Pods get scheduled again), `shop` **fully rolled out** with **3 available replicas**, and `client` getting the
+  shop's page from `http://shop`. Don't delete or recreate `shop` or its Service.
+
+  > This challenge breaks real nodes and the control plane on purpose. Get a root shell on a node with `n`
+  > (`alt+n` in the shell), or `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs
+  > everything, and so does `kc cluster repair`.
+hints:
+  - "Separate the layers: nodes (`kubectl get nodes`, then `systemctl status` of the kubelet and the container runtime on the NotReady one), the control plane (`kubectl get pods -n kube-system`), and the app (Service, endpoints)."
+  - "Pending with no events means no scheduler looked at the Pods. The scheduler is a static Pod: `crictl ps -a` and `crictl logs` on the control plane node show why it keeps dying."
+  - "Three faults: a container runtime stopped *and disabled* on one worker, a port in the scheduler's manifest that another component already uses, and a Service whose selector matches no Pod."
+docs:
+  - title: Troubleshooting Clusters
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/
+    summary: Work through nodes, control plane components and their logs
+  - title: Ports and Protocols
+    url: https://kubernetes.io/docs/reference/networking/ports-and-protocols/
+    summary: Which port each control plane component listens on
+  - title: Debug Services
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+    summary: A Service with no endpoints, step by step
+    explain: services.spec.selector
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: shop, image: nginx:1.27-alpine}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: shop
+    spec:
+      selector: {app: shop}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      tolerations:
+        - {operator: Exists}
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/shop, pod/client]
+  script: |
+    kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.uids"
+    echo " $(kubectl get service shop -n "$KC_NS" -o jsonpath='{.metadata.uid}')" >> "$KC_WORKSPACE/.uids"
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    client=$(kubectl get pod client -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+    w=""
+    for n in $(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}'); do
+      [ "$n" = "$client" ] || { w=$n; break; }
+    done
+    [ -n "$w" ] || { echo "no worker without the client Pod"; exit 1; }
+
+    # The app: the Service's selector, "tidied up".
+    kubectl patch service shop -n "$KC_NS" -p '{"spec":{"selector":{"app":"shop-web"}}}' > /dev/null
+    # The control plane: the scheduler on the controller manager's port.
+    kc_node "$cp" '
+      m=/etc/kubernetes/manifests/kube-scheduler.yaml
+      [ -f /etc/kubernetes/kube-scheduler.yaml.kc-orig ] || cp $m /etc/kubernetes/kube-scheduler.yaml.kc-orig
+      grep -q -- "--secure-port=10257" $m || sed -i "s#^\(\s*\)- --bind-address=\(.*\)\$#\1- --bind-address=\2\n\1- --secure-port=10257#" $m'
+    for _ in $(seq 1 60); do
+      r=$(kubectl get pods -n kube-system -l component=kube-scheduler -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' 2>/dev/null || true)
+      [ "${r:-0}" -ge 1 ] && break
+      sleep 3
+    done
+    [ "${r:-0}" -ge 1 ] || { echo "the scheduler didn't start failing"; exit 1; }
+    # The node: the container runtime stopped and disabled.
+    kc_node "$w" 'systemctl disable --now containerd'
+    for _ in $(seq 1 90); do
+      ready=$(kubectl get node "$w" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$ready" = True ] || break
+      sleep 2
+    done
+    [ "$ready" != True ] || { echo "$w is still Ready after 3 minutes"; exit 1; }
+    # Friday's rollout, which never got scheduled.
+    kubectl patch deployment shop -n "$KC_NS" --type merge -p '{"spec":{"template":{"metadata":{"annotations":{"release":"friday"}}}}}' > /dev/null
+    sleep 5
+solution:
+  notes: |
+    Three independent faults in three layers, each with its own symptom:
+
+    1. **Node**: on the NotReady worker, `systemctl status kubelet` complains about the runtime and
+       `systemctl status containerd` shows it stopped and **disabled**. `systemctl enable --now containerd`:
+       `start` alone would fix it until the next reboot.
+    2. **Control plane**: the scheduler's manifest got `--secure-port=10257`, the controller manager's port, so it
+       dies with `address already in use` and nothing schedules (no events: a Pending Pod gets events only from a
+       scheduler that tried). Remove the flag from `/etc/kubernetes/manifests/kube-scheduler.yaml`; the kubelet
+       restarts it.
+    3. **App**: Service `shop` selects `app: shop-web`; the Pods are `app: shop`. No endpoints, so even the old
+       Pods get no traffic. Fix the selector.
+
+    Once the scheduler is back, the Pending Pods of Friday's rollout get placed and the rollout completes.
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'systemctl enable --now containerd'
+    done
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    kc_node "$cp" 'sed -i "/- --secure-port=10257/d" /etc/kubernetes/manifests/kube-scheduler.yaml'
+    kubectl patch service shop -n "$KC_NS" -p '{"spec":{"selector":{"app":"shop"}}}'
+    for _ in $(seq 1 60); do
+      nr=$(kubectl get nodes --no-headers | grep -vc ' Ready ' || true)
+      [ "$nr" = 0 ] && break
+      sleep 3
+    done
+    kubectl wait pod -n kube-system -l component=kube-scheduler --for=condition=Ready --timeout=180s
+    kubectl rollout status deployment/shop -n "$KC_NS" --timeout=240s
+checks:
+  - name: every node is Ready, with its runtime enabled for the next boot
+    type: script
+    timeout: 120s
+    run: |
+      for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+        [ "$(kubectl get node "$n" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] || { echo "$n isn't Ready"; exit 1; }
+        kc_node "$n" 'systemctl is-enabled --quiet containerd' || { echo "containerd on $n won't start after a reboot"; exit 1; }
+      done
+  - name: the scheduler schedules new Pods
+    type: script
+    timeout: 120s
+    run: |
+      p=kc-sched-check-$RANDOM
+      kubectl run "$p" -n "$KC_NS" --image=busybox:1.37 --restart=Never --overrides='{"spec":{"terminationGracePeriodSeconds":0}}' -- sleep 30 > /dev/null
+      node=""
+      for _ in $(seq 1 15); do
+        node=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+        [ -n "$node" ] && break
+        sleep 1
+      done
+      kubectl delete pod "$p" -n "$KC_NS" --wait=false > /dev/null 2>&1 || true
+      [ -n "$node" ] || { echo "a new Pod stayed unscheduled for 15s"; exit 1; }
+  - name: shop is fully rolled out with 3 available replicas
+    resource: deployments
+    objName: shop
+    timeout: 180s
+    assert:
+      - path: .status.updatedReplicas
+        equals: 3
+      - path: .status.availableReplicas
+        equals: 3
+      - path: .status.replicas
+        equals: 3
+  - name: client gets the shop's page
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", http://shop]
+    output:
+      contains: nginx
+  - name: shop and its Service are the originals
+    type: script
+    run: |
+      now="$(kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null) $(kubectl get service shop -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null)"
+      [ "$now" = "$(tr -d '\n' < "$KC_WORKSPACE/.uids")" ] || { echo "shop or its Service was recreated"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'systemctl enable --now containerd' || true
+    done
+    for n in $(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'if [ -f /etc/kubernetes/kube-scheduler.yaml.kc-orig ]; then cat /etc/kubernetes/kube-scheduler.yaml.kc-orig > /etc/kubernetes/manifests/kube-scheduler.yaml && rm -f /etc/kubernetes/kube-scheduler.yaml.kc-orig; fi'
+    done
+    kubectl wait pod -n kube-system -l component=kube-scheduler --for=condition=Ready --timeout=180s
+    for _ in $(seq 1 60); do
+      nr=$(kubectl get nodes --no-headers 2>/dev/null | grep -vc ' Ready ' || true)
+      [ "$nr" = 0 ] && break
+      sleep 3
+    done

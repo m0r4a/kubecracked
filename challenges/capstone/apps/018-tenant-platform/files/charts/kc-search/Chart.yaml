@@ -1,0 +1,5 @@
+apiVersion: v2
+name: kc-search
+description: "A vendor's search engine chart (third-party, don't edit it)"
+version: 2.0.1
+appVersion: "1.27-alpine"

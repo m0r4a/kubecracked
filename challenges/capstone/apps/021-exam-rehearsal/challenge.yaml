@@ -1,0 +1,234 @@
+id: capstone-021
+title: Exam rehearsal, six tasks against the clock
+category: capstone
+resource: apps
+resources: [deployments, services, configmaps, roles, cronjobs, networkpolicies]
+type: imperative
+difficulty: 7
+tags: [cka, ckad]
+prereqs: [deploy-002, svc-002, cm-001, role-002, cj-002, netpol-002]
+description: |
+  A rehearsal of the hands-on exams: six short tasks in `kc-capstone-021`, one after the other. Each one is quick
+  with the right `kubectl` command, so work imperatively (`kubectl create`, `expose`, `set`, `scale`, `rollout`,
+  `--dry-run=client -o yaml` when you need to edit before creating) and keep an eye on the clock: the time you spend
+  is recorded. Pods `client` (label `role=client`) and `stranger` are there for testing.
+tasks:
+  - title: "1. A Deployment and its Service"
+    description: |
+      Deployment **`api`**, image `nginx:1.27-alpine`, **3** replicas, exposed by a ClusterIP Service **`api`** on
+      port **80**. `client` gets nginx's page from `http://api`.
+    solution:
+      notes: "`kubectl create deployment api --image=nginx:1.27-alpine --replicas=3` and `kubectl expose deployment api --port=80`."
+      script: |
+        kubectl create deployment api -n "$KC_NS" --image=nginx:1.27-alpine --replicas=3
+        kubectl expose deployment api -n "$KC_NS" --port=80
+        kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+    checks:
+      - name: api has 3 available replicas
+        resource: deployments
+        objName: api
+        timeout: 90s
+        assert:
+          - path: .status.availableReplicas
+            equals: 3
+          - path: .spec.template.spec.containers[0].image
+            equals: nginx:1.27-alpine
+      - name: client gets nginx from http://api
+        type: exec
+        pod: client
+        timeout: 60s
+        command: [wget, -qO-, -T, "3", http://api]
+        output:
+          contains: nginx
+  - title: "2. Configuration from a ConfigMap"
+    description: |
+      ConfigMap **`api-config`** with `MODE=fast`, injected into `api`'s container as the environment variable
+      **`MODE`**. Every running `api` Pod has it.
+    solution:
+      notes: "`kubectl create configmap api-config --from-literal=MODE=fast` and `kubectl set env deployment/api --from=configmap/api-config` (it rolls the Pods)."
+      script: |
+        kubectl create configmap api-config -n "$KC_NS" --from-literal=MODE=fast
+        kubectl set env deployment/api -n "$KC_NS" --from=configmap/api-config
+        kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+    checks:
+      - name: every api Pod has MODE=fast from api-config
+        type: script
+        timeout: 90s
+        run: |
+          kubectl rollout status deployment/api -n "$KC_NS" --timeout=20s > /dev/null 2>&1 || { echo "api's rollout isn't complete"; exit 1; }
+          for p in $(kubectl get pods -n "$KC_NS" -l app=api --field-selector=status.phase=Running -o name); do
+            v=$(kubectl exec -n "$KC_NS" "$p" -- printenv MODE 2>/dev/null || true)
+            [ "$v" = fast ] || { echo "$p has MODE=${v:-unset}"; exit 1; }
+          done
+          kubectl get configmap api-config -n "$KC_NS" -o jsonpath='{.data.MODE}' | grep -x fast > /dev/null || { echo "ConfigMap api-config doesn't have MODE=fast"; exit 1; }
+  - title: "3. A ServiceAccount that may deploy"
+    description: |
+      ServiceAccount **`deployer`** may `get`, `list` and `update` **deployments** in `kc-capstone-021`, and nothing
+      else (it can't `delete` them or read `secrets`).
+    solution:
+      notes: "`kubectl create serviceaccount deployer`, `kubectl create role deployer --verb=get,list,update --resource=deployments`, `kubectl create rolebinding deployer --role=deployer --serviceaccount=kc-capstone-021:deployer`."
+      script: |
+        kubectl create serviceaccount deployer -n "$KC_NS"
+        kubectl create role deployer -n "$KC_NS" --verb=get,list,update --resource=deployments
+        kubectl create rolebinding deployer -n "$KC_NS" --role=deployer --serviceaccount=kc-capstone-021:deployer
+    checks:
+      - name: deployer can get, list and update deployments
+        type: script
+        run: |
+          for v in get list update; do
+            r=$(kubectl auth can-i "$v" deployments.apps -n "$KC_NS" --as=system:serviceaccount:kc-capstone-021:deployer 2>/dev/null || true)
+            [ "$r" = yes ] || { echo "deployer can't $v deployments"; exit 1; }
+          done
+      - name: deployer can't delete deployments
+        type: can-i
+        as: system:serviceaccount:kc-capstone-021:deployer
+        verb: delete
+        resource: deployments
+        group: apps
+        expect: false
+      - name: deployer can't read secrets
+        type: can-i
+        as: system:serviceaccount:kc-capstone-021:deployer
+        verb: get
+        resource: secrets
+        expect: false
+  - title: "4. A CronJob that tidies up"
+    description: |
+      CronJob **`cleanup`** runs `busybox:1.37` with the command `echo cleaned` **every 5 minutes**, and keeps only
+      **1** successful Job in its history. A Job started from it by hand completes.
+    solution:
+      notes: "`kubectl create cronjob cleanup --image=busybox:1.37 --schedule='*/5 * * * *' -- echo cleaned`, then patch `successfulJobsHistoryLimit: 1` (or edit the `--dry-run=client -o yaml` output before creating it)."
+      script: |
+        kubectl create cronjob cleanup -n "$KC_NS" --image=busybox:1.37 --schedule='*/5 * * * *' -- echo cleaned
+        kubectl patch cronjob cleanup -n "$KC_NS" -p '{"spec":{"successfulJobsHistoryLimit":1}}'
+    checks:
+      - name: cleanup runs every 5 minutes and keeps 1 successful Job
+        resource: cronjobs
+        objName: cleanup
+        assert:
+          - path: .spec.schedule
+            matches: '^(\*/5|0/5|0-59/5|0,5,10,15,20,25,30,35,40,45,50,55) \* \* \* \*$'
+          - path: .spec.successfulJobsHistoryLimit
+            equals: 1
+          - path: '.spec.jobTemplate.spec.template.spec.containers[0].image'
+            equals: busybox:1.37
+      - name: a Job from cleanup completes and says cleaned
+        type: script
+        timeout: 60s
+        run: |
+          j=kc-check-$RANDOM
+          kubectl create job "$j" -n "$KC_NS" --from=cronjob/cleanup > /dev/null
+          ok=0
+          kubectl wait job/"$j" -n "$KC_NS" --for=condition=Complete --timeout=20s > /dev/null 2>&1 && ok=1
+          out=$(kubectl logs job/"$j" -n "$KC_NS" 2>/dev/null || true)
+          kubectl delete job "$j" -n "$KC_NS" --wait=false > /dev/null 2>&1 || true
+          [ "$ok" = 1 ] || { echo "the Job didn't complete in 20s"; exit 1; }
+          [ "$out" = cleaned ] || { echo "the Job printed: ${out:-nothing}"; exit 1; }
+  - title: "5. Only the client may call the API"
+    description: |
+      A NetworkPolicy so that `api`'s Pods accept traffic on port 80 **only from Pods labelled `role=client`**:
+      `client` still gets `http://api`, `stranger` doesn't.
+    solution:
+      notes: "A NetworkPolicy selecting `app: api` with one ingress rule: `from: [{podSelector: {matchLabels: {role: client}}}]`, `ports: [{port: 80}]`. There's no imperative command for it: write the YAML."
+      script: |
+        kubectl apply -n "$KC_NS" -f - <<'YAML'
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: api-from-client
+        spec:
+          podSelector:
+            matchLabels: {app: api}
+          policyTypes: [Ingress]
+          ingress:
+            - from:
+                - podSelector:
+                    matchLabels: {role: client}
+              ports:
+                - {protocol: TCP, port: 80}
+        YAML
+    checks:
+      - name: client still gets http://api
+        type: exec
+        pod: client
+        timeout: 60s
+        command: [wget, -qO-, -T, "3", http://api]
+        output:
+          contains: nginx
+      - name: stranger can't reach api
+        type: exec
+        pod: stranger
+        fail: true
+        command: [wget, -qO-, -T, "3", http://api]
+  - title: "6. A bad release, undone"
+    description: |
+      Release `nginx:1.28-alpine` to `api`, then roll it back: `api` ends up on **`nginx:1.27-alpine`** again, through a
+      rollback (its rollout history shows a new revision for it), with **3** available replicas and `MODE=fast` still set.
+    solution:
+      notes: "`kubectl set image deployment/api nginx=nginx:1.28-alpine`, then `kubectl rollout undo deployment/api`. Undo creates a new revision with the old template."
+      script: |
+        kubectl set image deployment/api -n "$KC_NS" nginx=nginx:1.28-alpine
+        kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+        kubectl rollout undo deployment/api -n "$KC_NS"
+        kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+    checks:
+      - name: api is back on nginx:1.27-alpine with 3 available replicas
+        resource: deployments
+        objName: api
+        timeout: 90s
+        assert:
+          - path: .spec.template.spec.containers[0].image
+            equals: nginx:1.27-alpine
+          - path: .status.availableReplicas
+            equals: 3
+          - path: .status.updatedReplicas
+            equals: 3
+      - name: nginx:1.28-alpine was released, then rolled back
+        type: script
+        run: |
+          imgs=$(kubectl get rs -n "$KC_NS" -l app=api -o jsonpath='{range .items[*]}{.spec.template.spec.containers[0].image}{"\n"}{end}' | sort -u | tr '\n' ' ')
+          case "$imgs" in *nginx:1.28-alpine*) ;; *) echo "api never ran nginx:1.28-alpine"; exit 1 ;; esac
+          # A rollback reuses the old ReplicaSet with a new revision, higher than the release's.
+          rel=$(kubectl get rs -n "$KC_NS" -l app=api -o jsonpath='{range .items[?(@.spec.template.spec.containers[0].image=="nginx:1.28-alpine")]}{.metadata.annotations.deployment\.kubernetes\.io/revision}{"\n"}{end}' | sort -n | tail -1)
+          rev=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}')
+          [ "${rev:-0}" -gt "${rel:-0}" ] || { echo "api is at revision $rev, the release was $rel: the rollback should be a new revision after it"; exit 1; }
+      - name: MODE=fast is still set
+        type: script
+        run: |
+          p=$(kubectl get pods -n "$KC_NS" -l app=api --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+          v=$(kubectl exec -n "$KC_NS" "$p" -- printenv MODE 2>/dev/null || true)
+          [ "$v" = fast ] || { echo "MODE is ${v:-unset}"; exit 1; }
+hints:
+  - "`kubectl create <kind> --help` lists the imperative generators and their flags; `--dry-run=client -o yaml > x.yaml` gives you a file to finish by hand."
+  - "`kubectl set env --from=configmap/...`, `kubectl create role --verb ... --resource ...`, `kubectl create cronjob --schedule ...`, `kubectl rollout undo` cover four of the six."
+  - "NetworkPolicies have no imperative command: copy one from the docs and edit it."
+docs:
+  - title: kubectl Quick Reference
+    url: https://kubernetes.io/docs/reference/kubectl/quick-reference/
+    summary: The commands you reach for under time pressure
+  - title: Managing Kubernetes Objects Using Imperative Commands
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/imperative-command/
+    summary: create, expose, set, scale and friends, and when to switch to a file
+    explain: deployments.spec.revisionHistoryLimit
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {role: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: stranger
+      labels: {role: stranger}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: stranger, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [pod/client, pod/stranger]

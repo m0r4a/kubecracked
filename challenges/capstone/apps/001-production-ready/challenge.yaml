@@ -207,14 +207,12 @@ checks:
       - path: '{.spec.template.spec.automountServiceAccountToken}'
         equals: false
         message: set automountServiceAccountToken false in the Pod template
-  - name: Service storefront maps 80 -> 8080
+  - name: Service storefront listens on port 80
     resource: services
     objName: storefront
     assert:
       - path: .spec.ports[0].port
         equals: 80
-      - path: .spec.ports[0].targetPort
-        equals: 8080
   - name: PDB keeps 2 available
     resource: poddisruptionbudgets
     objName: storefront

@@ -1,12 +1,12 @@
 id: capstone-004
-title: "Incident: orders is down"
+title: Orders is down at 3 a.m.
 category: capstone
 resource: apps
 resources: [nodes, deployments, services, networkpolicies]
 type: troubleshoot
 difficulty: 9
 tags: [cka, ckad]
-requires: [node-access, cilium]
+requires: [node-access]
 prereqs: [ops-001, svc-004, netpol-002]
 description: |
   It's 3 a.m. and the `orders` service in `kc-capstone-004` is down. The on-call notes so far: "one of the

@@ -5,7 +5,7 @@ resource: apps
 resources: [validatingwebhookconfigurations, validatingadmissionpolicies, limitranges, resourcequotas, deployments]
 type: troubleshoot
 difficulty: 9
-tags: [cka, ckad]
+tags: [cka, ckad, cks]
 prereqs: [vwh-001, vap-001, limits-002, quota-002]
 description: |
   Deployment `api` in `kc-capstone-008` should run **2 available replicas**, but it has none, and no Pod for it
@@ -25,8 +25,8 @@ description: |
   > The policy server is the Kubernetes e2e test webhook (`agnhost webhook`).
 hints:
   - "Pods that are never created leave no Pod events: look at the ReplicaSet. `kubectl describe rs -l app=api` shows the latest rejection; fix it and the next one appears."
-  - "The webhook can't be reached (check its Service's endpoints); the policy wants a label on the Pods; the LimitRange caps memory limits; the quota counts every Pod in the namespace, the policy server's too."
   - "The ReplicaSet retries with a back-off: after a fix, `kubectl rollout restart deployment/api` or a template change makes it try again at once."
+  - "The webhook can't be reached (check its Service's endpoints); the policy wants a label on the Pods; the LimitRange caps memory limits; the quota counts every Pod in the namespace, the policy server's too."
 docs:
   - title: Dynamic admission control
     url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
@@ -227,13 +227,15 @@ checks:
         equals: 2
       - path: '.spec.template.spec.containers[0].image'
         equals: nginx:1.27-alpine
-  - name: the webhook still fails closed on /pods
+  - name: the webhook still fails closed, calling Service admission on /pods
     resource: validatingwebhookconfigurations
     objName: kc-capstone-008
     namespace: ""
     assert:
       - path: .webhooks[0].failurePolicy
         equals: Fail
+      - path: .webhooks[0].clientConfig.service.name
+        equals: admission
       - path: .webhooks[0].clientConfig.service.path
         equals: /pods
   - name: the webhook still rejects a container named webhook-disallow

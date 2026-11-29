@@ -1,0 +1,212 @@
+id: capstone-016
+title: Saturday's maintenance window
+category: capstone
+resource: apps
+resources: [nodes, poddisruptionbudgets, deployments, pods]
+type: build
+difficulty: 9
+tags: [cka]
+requires: [node-access, multi-worker]
+prereqs: [ops-008, ops-007, pdb-003]
+description: |
+  You have the maintenance window tonight: the worker named in `node.txt` (in your workspace) needs a firmware
+  update, so it must be emptied, and nothing in `kc-capstone-016` may go down while you do it. The ops runbook asks
+  for a backup before anyone touches the cluster, and the post-mortem of the last window asks that the next one be
+  boring.
+
+  The window has three tasks: back up, empty the node without an outage, then close the window properly.
+
+  > This challenge works on real nodes. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) puts everything back, and so does
+  > `kc cluster repair`.
+tasks:
+  - title: Back up before touching anything
+    description: |
+      Save an **etcd snapshot** taken **tonight** (after this challenge started) to `/var/lib/etcd/kc-capstone-016.db`
+      on the control plane node.
+    solution:
+      notes: |
+        `etcdctl snapshot save` inside the etcd container, with etcd's own certificates; `/var/lib/etcd` is its data
+        directory, mounted from the node, so the file lands on the host.
+      script: |
+        cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+        kc_node "$cp" 'id=$(crictl ps --name etcd -q | head -1); crictl exec $id etcdctl --endpoints https://127.0.0.1:2379 --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key snapshot save /var/lib/etcd/kc-capstone-016.db'
+    checks:
+      - name: a fresh etcd snapshot is at /var/lib/etcd/kc-capstone-016.db
+        type: script
+        run: |
+          cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+          data=$(kubectl get pod "etcd-$cp" -n kube-system -o jsonpath='{.spec.volumes[?(@.name=="etcd-data")].hostPath.path}')
+          f="$data/kc-capstone-016.db"
+          kc_node "$cp" "test -s $f" || { echo "no snapshot at /var/lib/etcd/kc-capstone-016.db on $cp"; exit 1; }
+          magic=$(kc_node "$cp" "od -An -tx1 -j16 -N4 $f" | tr -d ' \n')
+          [ "$magic" = "edda0ced" ] || { echo "kc-capstone-016.db is not an etcd snapshot"; exit 1; }
+          m=$(kc_node "$cp" "stat -c %Y $f")
+          [ "$m" -ge "$(cat "$KC_WORKSPACE/.start")" ] || { echo "the snapshot is older than tonight's window"; exit 1; }
+  - title: Empty the node without an outage
+    description: |
+      Empty the node in `node.txt`: cordoned, and running **no Pods besides DaemonSet Pods**. During and after:
+
+      - `checkout` keeps at least 1 available replica, and its PodDisruptionBudget stays as it is;
+      - the work of Pod `reports` (a bare Pod, no controller) isn't lost: a Pod named `reports`, with the same
+        spec, runs on another node.
+    solution:
+      notes: |
+        `kubectl drain` evicts Pods through the Eviction API, which respects PodDisruptionBudgets. `checkout` has 1
+        replica and `minAvailable: 1`, so its eviction is refused forever: scale it to 2 first (the PDB then
+        allows one disruption), then drain. A bare Pod has no controller to recreate it, so drain refuses it without
+        `--force`, and with `--force` it's simply gone: save its manifest, let the drain delete it, and create it
+        again (it lands elsewhere, the node is cordoned).
+      script: |
+        n=$(cat "$KC_WORKSPACE/node.txt")
+        kubectl scale deployment checkout -n "$KC_NS" --replicas=2
+        kubectl rollout status deployment/checkout -n "$KC_NS" --timeout=120s
+        kubectl get pod reports -n "$KC_NS" -o yaml > "$KC_WORKSPACE/reports-pod.yaml"
+        kubectl drain "$n" --ignore-daemonsets --delete-emptydir-data --force --timeout=180s
+        kubectl create -n "$KC_NS" -f - <<YAML
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: reports
+          labels: {app: reports}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: reports, image: busybox:1.37, command: [sh, -c, 'echo generating; sleep 86400']}
+        YAML
+        kubectl wait pod/reports -n "$KC_NS" --for=condition=Ready --timeout=120s
+    checks:
+      - name: the node is cordoned and runs only DaemonSet Pods
+        type: script
+        timeout: 60s
+        run: |
+          n=$(cat "$KC_WORKSPACE/node.txt")
+          [ "$(kubectl get node "$n" -o jsonpath='{.spec.unschedulable}')" = true ] || { echo "$n isn't cordoned"; exit 1; }
+          left=$(kubectl get pods -A --field-selector spec.nodeName="$n",status.phase=Running -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.metadata.ownerReferences[0].kind}{"\n"}{end}' | awk '$2 != "DaemonSet" && $1 !~ /^kube-system\/(kube-proxy|etcd|kube-)/ {print $1}')
+          [ -z "$left" ] || { echo "still on $n: $(echo $left)"; exit 1; }
+      - name: checkout stays available, under its unchanged budget
+        type: script
+        run: |
+          a=$(kubectl get deployment checkout -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+          [ "${a:-0}" -ge 1 ] || { echo "checkout has no available replica"; exit 1; }
+          m=$(kubectl get pdb checkout -n "$KC_NS" -o jsonpath='{.spec.minAvailable}' 2>/dev/null || true)
+          [ "$m" = 1 ] || { echo "checkout's PodDisruptionBudget was changed or deleted"; exit 1; }
+      - name: reports runs on another node
+        type: script
+        run: |
+          n=$(cat "$KC_WORKSPACE/node.txt")
+          p=$(kubectl get pod reports -n "$KC_NS" -o jsonpath='{.status.phase} {.spec.nodeName}' 2>/dev/null || true)
+          case "$p" in "Running $n") echo "reports still runs on $n"; exit 1 ;; Running\ *) ;; *) echo "reports isn't running (${p:-missing})"; exit 1 ;; esac
+          c=$(kubectl get pod reports -n "$KC_NS" -o jsonpath='{.spec.containers[0].command[2]}')
+          [ "$c" = "echo generating; sleep 86400" ] || { echo "reports doesn't run the same command"; exit 1; }
+  - title: Close the window properly
+    description: |
+      The firmware is done. Bring the node back into service (schedulable and `Ready`), and make the next window
+      boring: `checkout` must survive a drain of **any one node** on its own, without anyone scaling it first. Its
+      PodDisruptionBudget stays `minAvailable: 1`.
+    solution:
+      notes: |
+        `kubectl uncordon` brings the node back. For the next window, `checkout` needs at least 2 replicas **on
+        different nodes**: with both on one node, draining it would still leave the budget at zero. A topology
+        spread constraint (or pod anti-affinity) on `kubernetes.io/hostname` does it; changing the template rolls
+        the replicas out again, spread. Give the constraint `matchLabelKeys: [pod-template-hash]`: without it, the
+        rollout also counts the old Pods it's about to remove, and the new ones can all end up on one node. The
+        budget then allows one disruption at any time.
+      script: |
+        n=$(cat "$KC_WORKSPACE/node.txt")
+        kubectl uncordon "$n"
+        kubectl patch deployment checkout -n "$KC_NS" --type merge -p '{"spec":{"replicas":2,"template":{"spec":{"topologySpreadConstraints":[{"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"DoNotSchedule","nodeTaintsPolicy":"Honor","labelSelector":{"matchLabels":{"app":"checkout"}},"matchLabelKeys":["pod-template-hash"]}]}}}}'
+        kubectl rollout status deployment/checkout -n "$KC_NS" --timeout=180s
+    checks:
+      - name: the node is back in service
+        type: script
+        run: |
+          n=$(cat "$KC_WORKSPACE/node.txt")
+          [ "$(kubectl get node "$n" -o jsonpath='{.spec.unschedulable}')" != true ] || { echo "$n is still cordoned"; exit 1; }
+          [ "$(kubectl get node "$n" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] || { echo "$n isn't Ready"; exit 1; }
+      - name: checkout survives a drain of any one node
+        type: script
+        timeout: 90s
+        run: |
+          nodes=$(kubectl get pods -n "$KC_NS" -l app=checkout --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u | grep -c . || true)
+          [ "$nodes" -ge 2 ] || { echo "checkout's replicas run on $nodes node(s): a drain of that node blocks or takes it down"; exit 1; }
+          d=$(kubectl get pdb checkout -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}')
+          [ "${d:-0}" -ge 1 ] || { echo "the budget allows ${d:-0} disruptions"; exit 1; }
+          m=$(kubectl get pdb checkout -n "$KC_NS" -o jsonpath='{.spec.minAvailable}')
+          [ "$m" = 1 ] || { echo "checkout's budget isn't minAvailable: 1 anymore"; exit 1; }
+hints:
+  - "etcd backup: `etcdctl snapshot save` with the certificates etcd uses itself (see its static Pod manifest). It runs inside the etcd container (`crictl exec`)."
+  - "A drain that never ends is usually a PodDisruptionBudget: `kubectl get pdb` shows `ALLOWED DISRUPTIONS`. And `kubectl drain` explains why it refuses a Pod without a controller."
+  - "One replica can't survive a drain of its own node. Two replicas on the same node can't either."
+docs:
+  - title: Safely Drain a Node
+    url: https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
+    summary: Drain, cordon, uncordon, and how PodDisruptionBudgets slow a drain down
+  - title: Operating etcd clusters for Kubernetes
+    url: https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
+    summary: Taking a snapshot with etcdctl and the certificates it needs
+  - title: Pod Topology Spread Constraints
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/
+    summary: Spread replicas across nodes so one node failing or draining doesn't take them all
+    explain: pods.spec.topologySpreadConstraints
+setup:
+  script: |
+    date +%s > "$KC_WORKSPACE/.start"
+    ws=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    set -- $ws
+    [ $# -ge 2 ] || { echo "this challenge needs 2 workers"; exit 1; }
+    n=$1
+    echo "$n" > "$KC_WORKSPACE/node.txt"
+    kubectl create configmap kc-capstone-016-node -n kube-system --from-literal=node="$n" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    # checkout starts on that node with no pin: keep the other workers cordoned while it's created.
+    for w in $ws; do [ "$w" = "$n" ] || kubectl cordon "$w" > /dev/null; done
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: checkout
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: checkout}
+      template:
+        metadata:
+          labels: {app: checkout}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: checkout, image: nginx:1.27-alpine}
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: checkout
+    spec:
+      minAvailable: 1
+      selector:
+        matchLabels: {app: checkout}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: reports
+      labels: {app: reports}
+    spec:
+      nodeName: $n
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: reports, image: busybox:1.37, command: [sh, -c, 'echo generating; sleep 86400']}
+    YAML
+    kubectl rollout status deployment/checkout -n "$KC_NS" --timeout=120s
+    for w in $ws; do [ "$w" = "$n" ] || kubectl uncordon "$w" > /dev/null; done
+    kubectl wait pod/reports -n "$KC_NS" --for=condition=Ready --timeout=120s
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      [ "$(kubectl get configmap kc-capstone-016-node -n kube-system -o jsonpath='{.data.node}' 2>/dev/null)" = "" ] && break
+      kubectl uncordon "$n" > /dev/null 2>&1 || true
+    done
+    kubectl delete configmap kc-capstone-016-node -n kube-system --ignore-not-found > /dev/null
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    data=$(kubectl get pod "etcd-$cp" -n kube-system -o jsonpath='{.spec.volumes[?(@.name=="etcd-data")].hostPath.path}' 2>/dev/null || true)
+    kc_node "$cp" "rm -f ${data:-/var/lib/etcd}/kc-capstone-016.db" || true
