@@ -156,8 +156,8 @@ so the recipe splits the catalog in two halves:
 
 Then the same two with `--negative`, and `--sabotage` for the cleanup challenges. While it runs, the recipe stops
 your own kind cluster (`kubecracked`, about 2 GB of RAM) and starts it again at the end, waiting until its nodes
-and system Pods are Ready. On a kind cluster it takes about an hour and a half (404 challenges, 2026-11-25, all
-green). An earlier full run (2026-11-24, 268 challenges) found two timing bugs that single runs had missed: a pipe ending in `awk '{...; exit}'`
+and system Pods are Ready. On a kind cluster it takes about two and a half hours (500 challenges, 2026-11-29: 142
+minutes, 497 passed, the 3 failures fixed afterwards). The 404 of 2026-11-25 took about an hour and a half. An earlier full run (2026-11-24, 268 challenges) found two timing bugs that single runs had missed: a pipe ending in `awk '{...; exit}'`
 under `pipefail` (SIGPIPE, exit 141) and a setup that didn't wait for the kubelet to restart a static Pod whose
 back-off grows with every stop.
 
