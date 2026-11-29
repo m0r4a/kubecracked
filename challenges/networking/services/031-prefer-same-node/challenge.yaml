@@ -1,0 +1,121 @@
+id: svc-031
+title: Local when possible, remote when needed
+category: networking
+resource: services
+resources: [endpointslices]
+type: build
+difficulty: 5
+tags: [cka, ckad]
+requires: [service-topology, multi-worker]
+prereqs: [svc-013]
+description: |
+  Deployment `cache` in `kc-svc-031` runs one replica on each worker node, behind Service `cache`. Deployment
+  `app`, also one Pod per worker, calls `http://cache` all the time, and half of those calls cross to the other node
+  for nothing. Each cache Pod answers with the name of its node.
+
+  Make every `app` Pod's requests go to the `cache` replica **on its own node** whenever there is one, but keep
+  them working through the other node's replica when the local one is down. Don't change the Pods; only Service
+  `cache` changes.
+hints:
+  - "`internalTrafficPolicy: Local` keeps traffic on the node, but drops it when there's no local endpoint: too strict here."
+  - "Services have a softer hint for routing preferences: `spec.trafficDistribution`. `kubectl explain service.spec.trafficDistribution` lists its values."
+  - "`PreferSameNode` sends traffic to endpoints on the client's node when there are any, and falls back to the others when there aren't. The EndpointSlice gets per-node hints (`kubectl get endpointslices -o yaml`)."
+docs:
+  - title: "Service: traffic distribution"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#traffic-distribution
+    summary: trafficDistribution values, and how they differ from traffic policies
+    explain: services.spec.trafficDistribution
+  - title: Service Internal Traffic Policy
+    url: https://kubernetes.io/docs/concepts/services-networking/service-traffic-policy/
+    summary: internalTrafficPolicy Local, which keeps traffic on the node without a fallback
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cache
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          terminationGracePeriodSeconds: 1
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector: {matchLabels: {app: cache}}
+          containers:
+            - name: cache
+              image: nginx:1.27-alpine
+              env:
+                - name: NODE
+                  valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+              command: [sh, -c, 'echo "$NODE" > /usr/share/nginx/html/index.html && exec nginx -g "daemon off;"']
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: cache
+    spec:
+      selector: {app: cache}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: app
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: app}
+      template:
+        metadata:
+          labels: {app: app}
+        spec:
+          terminationGracePeriodSeconds: 1
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector: {matchLabels: {app: app}}
+          containers:
+            - {name: app, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/cache, deployment/app]
+solution:
+  notes: |
+    `trafficDistribution: PreferSameNode` is a preference: the EndpointSlice controller adds per-node hints to each
+    endpoint, and the proxy (here Cilium's kube-proxy replacement, with service topology enabled) sends a client's
+    traffic to endpoints on its own node when there are any, and to the rest otherwise. `internalTrafficPolicy:
+    Local` is a rule: no local endpoint, no traffic. `PreferClose`/`PreferSameZone` do the same per zone, which a
+    cluster without zone labels doesn't have.
+  script: |
+    kubectl patch service cache -n "$KC_NS" -p '{"spec":{"trafficDistribution":"PreferSameNode"}}'
+    sleep 5
+checks:
+  - name: every app Pod is answered by the cache on its own node
+    type: script
+    timeout: 90s
+    run: |
+      for p in $(kubectl get pods -n "$KC_NS" -l app=app -o name); do
+        node=$(kubectl get "$p" -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+        got=$(kubectl exec -n "$KC_NS" "$p" -- sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do wget -qO- -T 2 http://cache || echo failed; done' 2>/dev/null | sort -u | tr '\n' ' ')
+        [ "$got" = "$node " ] || { echo "${p#pod/} on $node was answered by: $got"; exit 1; }
+      done
+  - name: traffic can still leave the node when the local cache is down
+    resource: services
+    objName: cache
+    assert:
+      - path: .spec.internalTrafficPolicy
+        notEquals: Local
+        message: internalTrafficPolicy Local drops requests when the node has no cache Pod
+  - name: the Pods are unchanged
+    type: script
+    run: |
+      for d in cache app; do
+        g=$(kubectl get deployment "$d" -n "$KC_NS" -o jsonpath='{.metadata.generation}')
+        [ "$g" = 1 ] || { echo "Deployment $d was changed"; exit 1; }
+      done

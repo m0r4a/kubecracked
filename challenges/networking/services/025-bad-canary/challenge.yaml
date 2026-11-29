@@ -5,7 +5,7 @@ resource: services
 resources: [deployments, endpointslices]
 type: incident
 difficulty: 5
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [svc-011]
 description: |
   Since this morning, about one request in five to Service `shop` in `kc-svc-025` fails with HTTP 500. Two

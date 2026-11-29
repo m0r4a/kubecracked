@@ -5,7 +5,7 @@ resource: services
 resources:
 - endpointslices
 type: troubleshoot
-difficulty: 5
+difficulty: 4
 tags:
 - cka
 - ckad

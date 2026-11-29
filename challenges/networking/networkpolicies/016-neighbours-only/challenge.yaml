@@ -8,8 +8,6 @@ tags:
 - cka
 - ckad
 - cks
-requires:
-- cilium
 description: |
   Deployment `web` (label `app: web`) in `kc-netpol-016` must accept traffic from any Pod in its **own** namespace and
   from nothing outside it.

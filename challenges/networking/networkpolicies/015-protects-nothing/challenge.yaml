@@ -8,8 +8,6 @@ tags:
 - cka
 - ckad
 - cks
-requires:
-- cilium
 description: |
   A security review found that Pod `intruder` in `kc-netpol-015` can reach the database at `http://db`, although
   policy `db-only-api` is supposed to let only Pod `api` (label `app: api`) in.

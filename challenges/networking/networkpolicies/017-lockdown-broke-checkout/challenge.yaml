@@ -8,8 +8,6 @@ tags:
 - cka
 - ckad
 - cks
-requires:
-- cilium
 description: |
   Security applied policy `lockdown` to `kc-netpol-017` an hour ago: it denies all ingress and egress for every Pod.
   Since then checkout is broken: the frontend (Pod `frontend`) can't reach `http://api`, and `api` can't reach the

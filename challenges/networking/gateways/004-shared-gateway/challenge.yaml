@@ -1,0 +1,216 @@
+id: gw-004
+title: One Gateway, three teams, no hijacking
+category: networking
+resource: gateways
+resources: [httproutes, referencegrants, namespaces]
+type: build
+difficulty: 8
+tags: [cka]
+requires: [gateway-api]
+prereqs: [hr-005, hr-008]
+description: |
+  The platform team runs one shared Gateway, `edge` in `kc-gw-004`, for every app under `*.apps.kubecracked.local`.
+  Today any namespace can attach routes to it, and it shows: a route in `kc-gw-004-sandbox` claims
+  `a.apps.kubecracked.local` and steals team A's traffic. Set the Gateway up for real multi-tenancy:
+
+  - `edge` accepts routes **only from namespaces labelled `gateway-access=edge`**: `kc-gw-004-team-a` and
+    `kc-gw-004-team-b` get the label, the sandbox doesn't.
+  - Team A (`kc-gw-004-team-a`): HTTPRoute `web` sends `a.apps.kubecracked.local` to Service `web` in its namespace,
+    and the path prefix `/api` to Service `api` in `kc-gw-004-shared`.
+  - Team B (`kc-gw-004-team-b`): HTTPRoute `web` sends `b.apps.kubecracked.local` to Service `web` in its namespace.
+  - `kc-gw-004-shared` lets **only team A's HTTPRoutes** reference its Services.
+
+  Every backend answers with its own name (`team-a`, `team-b`, `shared-api`, `sandbox`). Traffic is tested from
+  Pod `client` in `kc-gw-004` through the Gateway's address.
+hints:
+  - "A listener's `allowedRoutes.namespaces` decides who may attach: `from: All`, `Same`, or `Selector` with a label selector. `kubectl describe httproute -A` shows each route's `Accepted` condition and why."
+  - "A backendRef to a Service in another namespace needs a ReferenceGrant **in the Service's namespace**, naming the route's kind and namespace in `from`. Without it the route's `ResolvedRefs` is `False` (`RefNotPermitted`)."
+  - "Test like the checks do: `kubectl exec client -n kc-gw-004 -- curl -s --resolve a.apps.kubecracked.local:80:<gateway address> http://a.apps.kubecracked.local/api`. The address is in `kubectl get gateway edge -o jsonpath='{.status.addresses[0].value}'`."
+docs:
+  - title: "Gateway API: cross-namespace routing"
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/multiple-ns/
+    summary: Sharing one Gateway between teams, allowedRoutes and namespace selectors
+  - title: ReferenceGrant
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/referencegrant/
+    summary: How a namespace allows references to its objects from another namespace
+  - title: HTTPRoute
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/
+    summary: parentRefs, hostnames, matches and backendRefs
+setup:
+  manifests: |
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: edge
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+          hostname: "*.apps.kubecracked.local"
+          allowedRoutes:
+            namespaces: {from: All}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: curl, image: curlimages/curl:8.23.0, command: [sleep, "86400"]}
+  waitFor: [pod/client]
+  script: |
+    backend() {  # namespace, name, answer
+      kubectl apply -n "$1" -f - <<YAML
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: $2-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; location / { return 200 "$3\n"; } }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: $2
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: $2}
+      template:
+        metadata:
+          labels: {app: $2}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: $2-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: $2
+    spec:
+      selector: {app: $2}
+      ports: [{port: 80}]
+    YAML
+    }
+    for ns in team-a team-b shared sandbox; do
+      kubectl create namespace "kc-gw-004-$ns" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+      kubectl label namespace "kc-gw-004-$ns" kubecracked.dev/challenge=gw-004 --overwrite > /dev/null
+    done
+    backend kc-gw-004-team-a web team-a > /dev/null
+    backend kc-gw-004-team-b web team-b > /dev/null
+    backend kc-gw-004-shared api shared-api > /dev/null
+    backend kc-gw-004-sandbox web sandbox > /dev/null
+    kubectl apply -n kc-gw-004-sandbox -f - <<'YAML'
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: hijack
+    spec:
+      parentRefs:
+        - {name: edge, namespace: kc-gw-004}
+      hostnames: [a.apps.kubecracked.local]
+      rules:
+        - backendRefs: [{name: web, port: 80}]
+    YAML
+    for ns in team-a team-b shared sandbox; do
+      kubectl rollout status deployment -n "kc-gw-004-$ns" --timeout=120s > /dev/null
+    done
+solution:
+  notes: |
+    Multi-tenancy on a shared Gateway has two sides:
+
+    - **Who may attach**: the listener's `allowedRoutes.namespaces` with `from: Selector` and
+      `selector.matchLabels: {gateway-access: edge}`. Label the two team namespaces. The sandbox's route stays,
+      but its status turns `Accepted: False` (`NotAllowedByListeners`), so it can't steal `a.apps` anymore.
+    - **Who may be referenced**: team A's route points at `api` in `kc-gw-004-shared`, which needs a ReferenceGrant
+      in `kc-gw-004-shared` with `from: [{group: gateway.networking.k8s.io, kind: HTTPRoute, namespace:
+      kc-gw-004-team-a}]` and `to: [{group: "", kind: Service}]`. Granting it to every namespace would let any
+      team route traffic to the shared API.
+
+    The routes reference the Gateway with `parentRefs: [{name: edge, namespace: kc-gw-004}]`; team A's has two
+    rules (`/api` to the shared Service, everything else to its own `web`). The longest prefix wins, so `/api`
+    never falls through to `web`.
+  script: |
+    kubectl patch gateway edge -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/listeners/0/allowedRoutes","value":{"namespaces":{"from":"Selector","selector":{"matchLabels":{"gateway-access":"edge"}}}}}]'
+    kubectl label namespace kc-gw-004-team-a kc-gw-004-team-b gateway-access=edge --overwrite
+    kubectl apply -f - <<'YAML'
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: web
+      namespace: kc-gw-004-team-a
+    spec:
+      parentRefs:
+        - {name: edge, namespace: kc-gw-004}
+      hostnames: [a.apps.kubecracked.local]
+      rules:
+        - matches: [{path: {type: PathPrefix, value: /api}}]
+          backendRefs: [{name: api, namespace: kc-gw-004-shared, port: 80}]
+        - backendRefs: [{name: web, port: 80}]
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: web
+      namespace: kc-gw-004-team-b
+    spec:
+      parentRefs:
+        - {name: edge, namespace: kc-gw-004}
+      hostnames: [b.apps.kubecracked.local]
+      rules:
+        - backendRefs: [{name: web, port: 80}]
+    ---
+    apiVersion: gateway.networking.k8s.io/v1beta1
+    kind: ReferenceGrant
+    metadata:
+      name: team-a-routes
+      namespace: kc-gw-004-shared
+    spec:
+      from:
+        - {group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: kc-gw-004-team-a}
+      to:
+        - {group: "", kind: Service}
+    YAML
+checks:
+  - name: only the team namespaces are labelled gateway-access=edge
+    type: script
+    run: |
+      l=$(kubectl get namespaces -l gateway-access=edge -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | grep '^kc-gw-004' | sort | tr '\n' ' ')
+      [ "$l" = "kc-gw-004-team-a kc-gw-004-team-b " ] || { echo "labelled namespaces: ${l:-none}"; exit 1; }
+  - name: the sandbox's route isn't accepted by edge
+    resource: httproutes.gateway.networking.k8s.io
+    objName: hijack
+    namespace: kc-gw-004-sandbox
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        notEquals: "True"
+        message: edge still accepts routes from kc-gw-004-sandbox
+  - name: a, a/api and b reach the right backends through edge
+    type: script
+    timeout: 120s
+    run: |
+      ip=$(kubectl get gateway edge -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "edge has no address yet"; exit 1; }
+      for t in a.apps.kubecracked.local/=team-a a.apps.kubecracked.local/api/orders=shared-api b.apps.kubecracked.local/=team-b; do
+        url=${t%=*}; want=${t#*=}; host=${url%%/*}
+        got=$(kubectl exec -n "$KC_NS" client -- curl -s -m 3 --resolve "$host:80:$ip" "http://$url" 2>&1 || true)
+        [ "$got" = "$want" ] || { echo "http://$url answered: ${got:-nothing}, expected $want"; exit 1; }
+      done
+  - name: kc-gw-004-shared only lets team A's HTTPRoutes reference it
+    type: script
+    run: |
+      from=$(kubectl get referencegrants -n kc-gw-004-shared -o jsonpath='{range .items[*].spec.from[*]}{.kind}/{.namespace}{"\n"}{end}' | sort -u | tr '\n' ' ')
+      [ "$from" = "HTTPRoute/kc-gw-004-team-a " ] || { echo "ReferenceGrants in kc-gw-004-shared allow: ${from:-nothing}"; exit 1; }
+cleanup:
+  namespaces: [kc-gw-004-team-a, kc-gw-004-team-b, kc-gw-004-shared, kc-gw-004-sandbox]

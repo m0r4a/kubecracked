@@ -1,0 +1,146 @@
+id: netpol-021
+title: Small names resolve, big ones don't
+category: networking
+resource: networkpolicies
+resources: [services, endpointslices]
+type: troubleshoot
+difficulty: 6
+tags: [cka, ckad]
+prereqs: [netpol-004]
+description: |
+  Namespace `kc-netpol-021` locks egress down: Pods may only talk to the cluster DNS. Pod `client` resolves
+  most names fine, but not `peers.kc-netpol-021.svc.cluster.local`, a headless Service with 100 addresses that the
+  app uses to find its cluster members: the lookup hangs and fails. From a namespace without policies, the same
+  name resolves to all 100 addresses.
+
+  Make `client` resolve `peers.kc-netpol-021.svc.cluster.local` to **all 100 addresses**, without opening egress
+  to anything besides the cluster DNS: `client` must still be unable to reach Service `web` in the namespace.
+hints:
+  - "Look at the lookup itself: `kubectl exec client -- dig peers.kc-netpol-021.svc.cluster.local`. What does dig say before it fails? (`;; Truncated, retrying in TCP mode.`)"
+  - "A DNS answer over UDP is limited in size. When it doesn't fit, the server sets the truncated flag and the client asks again over **TCP**, same port 53."
+  - "Read the egress rule that allows DNS in the NetworkPolicy: which protocols does it list?"
+docs:
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+    summary: Egress rules, ports and protocols, and the usual rule that allows DNS
+    explain: networkpolicies.spec.egress.ports.protocol
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+    summary: Headless Services answer with one A record per endpoint
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: peers
+    spec:
+      clusterIP: None
+      ports: [{name: gossip, port: 7946}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: web, image: nginx:1.27-alpine}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+      labels: {app: client}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: nicolaka/netshoot:v0.14, command: [sleep, "86400"]}
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-dns-only
+    spec:
+      podSelector: {}
+      policyTypes: [Egress]
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kube-system}
+              podSelector:
+                matchLabels: {k8s-app: kube-dns}
+          ports:
+            - {protocol: UDP, port: 53}
+  waitFor: [deployment/web, pod/client]
+  script: |
+    # 100 cluster members, published by hand (they run outside the cluster).
+    eps=""
+    for i in $(seq 1 100); do eps="$eps
+      - addresses: [\"10.123.0.$i\"]
+        conditions: {ready: true}"; done
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: discovery.k8s.io/v1
+    kind: EndpointSlice
+    metadata:
+      name: peers-members
+      labels:
+        kubernetes.io/service-name: peers
+        endpointslice.kubernetes.io/managed-by: kubecracked
+    addressType: IPv4
+    ports:
+      - {name: gossip, port: 7946, protocol: TCP}
+    endpoints:$eps
+    YAML
+    for _ in $(seq 1 15); do
+      n=$(kubectl run kc-dns-check -n default --rm -i --restart=Never --image=nicolaka/netshoot:v0.14 -q -- dig +short +tcp peers.kc-netpol-021.svc.cluster.local 2>/dev/null | grep -c '^10\.123\.' || true)
+      [ "$n" = 100 ] && break
+      sleep 2
+    done
+    [ "$n" = 100 ] || { echo "the cluster DNS doesn't serve 100 addresses for peers (got $n)"; exit 1; }
+    n=$(kubectl exec -n "$KC_NS" client -- dig +short +time=2 +tries=1 peers.kc-netpol-021.svc.cluster.local 2>/dev/null | grep -c '^10\.123\.' || true)
+    [ "$n" != 100 ] || { echo "client already resolves peers"; exit 1; }
+solution:
+  notes: |
+    A DNS response over UDP has to fit in the size the client advertises: 512 bytes without EDNS0, usually 1232
+    with it (what `dig` asks for). 100 A records don't fit either way, so CoreDNS answers with the **truncated** flag set and the client retries the
+    same query over **TCP port 53**. The policy only allows UDP 53, so the TCP retry is dropped and the lookup
+    times out, while small answers keep working. That's why this failure looks random from the application's side.
+
+    Allow both protocols to the cluster DNS:
+
+    ```yaml
+    ports:
+      - {protocol: UDP, port: 53}
+      - {protocol: TCP, port: 53}
+    ```
+
+    Every egress policy that allows DNS should list both.
+  script: |
+    kubectl patch networkpolicy egress-dns-only -n "$KC_NS" --type json -p '[{"op":"add","path":"/spec/egress/0/ports/-","value":{"protocol":"TCP","port":53}}]'
+checks:
+  - name: client resolves peers to all 100 addresses
+    type: script
+    timeout: 60s
+    run: |
+      n=$(kubectl exec -n "$KC_NS" client -- dig +short +time=3 +tries=1 peers.kc-netpol-021.svc.cluster.local 2>/dev/null | grep -c '^10\.123\.' || true)
+      [ "$n" = 100 ] || { echo "client got $n of 100 addresses"; exit 1; }
+  - name: client still can't reach web
+    type: exec
+    pod: client
+    fail: true
+    command: [curl, -s, -m, "3", http://web]

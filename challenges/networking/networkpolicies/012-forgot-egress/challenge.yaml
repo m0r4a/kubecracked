@@ -8,8 +8,6 @@ tags:
 - cka
 - ckad
 - cks
-requires:
-- cilium
 description: |
   Namespace `kc-netpol-012` denies all traffic by default (policy `deny-all`, ingress and egress), with exceptions for
   DNS and for `client` to reach `web`. Still, Pod `client` can't reach `http://web`.

@@ -5,6 +5,7 @@ resource: ingresses
 type: fix
 difficulty: 3
 tags: [cka, ckad]
+requires: [ingress, cilium]
 prereqs: [ing-001]
 description: |
   The shop team copied **`ingress.yaml`** (in your workspace) from an old wiki page to publish Service `shop`

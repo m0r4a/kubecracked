@@ -1,0 +1,154 @@
+id: svc-019
+title: An endpoint nobody manages
+category: networking
+resource: services
+resources: [endpointslices]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+prereqs: [svc-004]
+description: |
+  Until last month, Service `web` in `kc-svc-019` had no selector: it pointed at the old web server, a VM, through
+  endpoints the team wrote by hand. Then `web` moved into the cluster as Deployment `web`, and the Service got the
+  selector `app: web`. Since then about **one request in three** from Pod `client` to `http://web` fails with
+  **connection refused**. Both `web` Pods are healthy, and the selector matches only them.
+
+  Make every request to `http://web` succeed, with the two `web` Pods as the Service's only endpoints. Keep
+  Service `web` (and its selector) and Deployment `web` as they are.
+hints:
+  - "`kubectl get endpointslices -l kubernetes.io/service-name=web -o wide`: how many slices, how many addresses, and whose IPs are they (`kubectl get pods -o wide`)?"
+  - "Compare the labels of the slices (`--show-labels`). The EndpointSlice controller only manages slices labelled `endpointslice.kubernetes.io/managed-by: endpointslice-controller.k8s.io`, and the data plane uses every slice labelled with the Service's name."
+  - "Delete the hand-written slice that's left over from the VM days."
+docs:
+  - title: EndpointSlices
+    url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+    summary: How Services map to EndpointSlices, and who manages each slice
+    explain: endpointslices.endpoints
+  - title: "Services without selectors"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#services-without-selectors
+    summary: Services whose endpoints are written by hand, and how they link to the Service
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; return 200 "web ok\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - {name: http, containerPort: 80}
+              readinessProbe:
+                tcpSocket: {port: 80}
+                periodSeconds: 2
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: web-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports:
+        - port: 80
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: report
+      labels: {app: report}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: report, image: busybox:1.37, command: [sleep, "86400"]}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/web, pod/report, pod/client]
+  script: |
+    # The VM's old address now belongs to another Pod (Pod IPs get reused).
+    ip=$(kubectl get pod report -n "$KC_NS" -o jsonpath='{.status.podIP}')
+    kubectl apply -n "$KC_NS" -f - > /dev/null <<YAML
+    apiVersion: discovery.k8s.io/v1
+    kind: EndpointSlice
+    metadata:
+      name: web-vm
+      labels:
+        kubernetes.io/service-name: web
+    addressType: IPv4
+    ports:
+      - {name: "", port: 80, protocol: TCP}
+    endpoints:
+      - addresses: ["$ip"]
+        conditions: {ready: true}
+    YAML
+    kubectl get service web -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.keep"
+    for _ in $(seq 1 20); do
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 12); do wget -qO- -T 2 http://web || echo failed; done' 2>/dev/null | sort -u | tr '\n' ' ')
+      case "$got" in *failed*) break ;; esac
+      sleep 1
+    done
+    case "$got" in *failed*) ;; *) echo "every request still succeeds with the stale slice"; exit 1 ;; esac
+solution:
+  notes: |
+    A Service doesn't list its endpoints itself: the data plane (kube-proxy, or Cilium here) collects every
+    EndpointSlice labelled `kubernetes.io/service-name: web`. When the Service got a selector, the EndpointSlice
+    controller started writing its own slice, but it only manages slices labelled
+    `endpointslice.kubernetes.io/managed-by: endpointslice-controller.k8s.io`. The hand-written slice from the VM
+    days stayed, and its address now belongs to Pod `report`, which listens on nothing: one endpoint in three
+    refuses every connection.
+
+    `kubectl get endpointslices -l kubernetes.io/service-name=web --show-labels` shows the two slices and who owns
+    each. Deleting the leftover one fixes it. When moving a selectorless Service to a selector, delete the old
+    slices (or Endpoints) in the same change.
+  script: |
+    kubectl delete endpointslice web-vm -n "$KC_NS"
+checks:
+  - name: every request to http://web succeeds
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in $(seq 1 15); do wget -qO- -T 2 http://web || echo failed; done' | sort -u | tr '\n' ' ')
+      [ "$got" = "web ok " ] || { echo "answers: $got"; exit 1; }
+  - name: web's endpoints are exactly the 2 web Pods
+    type: script
+    timeout: 30s
+    run: |
+      eps=$(kubectl get endpointslices -n "$KC_NS" -l kubernetes.io/service-name=web -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{"\n"}{end}' | sort | tr '\n' ' ')
+      pods=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}' | sort | tr '\n' ' ')
+      [ "$eps" = "$pods" ] || { echo "web's endpoints are ${eps:-none}, the web Pods are $pods"; exit 1; }
+  - name: Service web and Deployment web are unchanged
+    type: script
+    run: |
+      uid=$(kubectl get service web -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null)
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "Service web was deleted or recreated"; exit 1; }
+      sel=$(kubectl get service web -n "$KC_NS" -o jsonpath='{.spec.selector}')
+      [ "$sel" = '{"app":"web"}' ] || { echo "Service web's selector was changed: $sel"; exit 1; }
+      gen=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.metadata.generation}')
+      [ "$gen" = 1 ] || { echo "Deployment web was changed"; exit 1; }

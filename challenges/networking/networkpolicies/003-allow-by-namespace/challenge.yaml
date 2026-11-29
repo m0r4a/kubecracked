@@ -3,7 +3,7 @@ title: Trust a whole namespace
 category: networking
 resource: networkpolicies
 type: network
-difficulty: 5
+difficulty: 4
 tags: [cka, ckad, cks]
 prereqs: [netpol-002]
 description: |

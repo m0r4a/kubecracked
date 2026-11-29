@@ -9,8 +9,6 @@ difficulty: 8
 tags:
 - cka
 - cks
-requires:
-- cilium
 description: |
   `kc-netpol-018` runs a three-tier app: Deployments `web`, `api` and `db` (labels `tier: web`, `tier: api`, `tier: db`),
   each behind a Service of the same name on port 80. Pod `client` (label `app: client`) plays the users. The monitoring

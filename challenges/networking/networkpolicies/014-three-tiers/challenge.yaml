@@ -8,8 +8,6 @@ tags:
 - cka
 - ckad
 - cks
-requires:
-- cilium
 description: |
   `kc-netpol-014` runs a three-tier app: Deployments `web`, `api` and `db` (labels `tier: web`, `tier: api`,
   `tier: db`), each behind a Service of the same name on port 80.

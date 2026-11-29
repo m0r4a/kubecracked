@@ -3,7 +3,7 @@ title: An alias for another namespace
 category: networking
 resource: services
 type: build
-difficulty: 4
+difficulty: 3
 tags:
 - cka
 - ckad

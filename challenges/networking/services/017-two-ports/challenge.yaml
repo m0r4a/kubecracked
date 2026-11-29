@@ -1,0 +1,112 @@
+id: svc-017
+title: One Service, two ports
+category: networking
+resource: services
+type: build
+difficulty: 3
+tags: [cka, ckad]
+prereqs: [svc-002]
+description: |
+  Deployment `api` in `kc-svc-017` serves its pages on container port **8080** and Prometheus metrics on
+  container port **9090** (`/metrics`).
+
+  Create Service **`api`** with two ports, so that from Pod `client`:
+
+  - `http://api` (port **80**) returns the API's page
+  - `http://api:9090/metrics` (port **9090**) returns the metrics (they contain `api_requests_total`)
+
+  Don't change the Deployment.
+hints:
+  - "One Service can expose several ports, each with its own `port` and `targetPort`. The API server is strict about one thing once there's more than one."
+  - "With two or more ports, every port needs a unique `name`: `ports: [{name: http, port: 80, targetPort: 8080}, {name: metrics, port: 9090, targetPort: 9090}]`."
+docs:
+  - title: "Service: multi-port Services"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#multi-port-services
+    summary: Services with several ports, which must all be named
+    explain: services.spec.ports.name
+  - title: "Services: defining a Service"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#defining-a-service
+    summary: How port and targetPort map Service traffic to the Pods
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: api-conf
+    data:
+      default.conf: |
+        server { listen 8080; default_type text/plain; location / { return 200 "api $hostname\n"; } }
+        server { listen 9090; default_type text/plain; location /metrics { return 200 "api_requests_total 7\n"; } }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              ports:
+                - {name: http, containerPort: 8080}
+                - {name: metrics, containerPort: 9090}
+              readinessProbe:
+                tcpSocket: {port: 8080}
+                periodSeconds: 2
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: api-conf}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/api, pod/client]
+solution:
+  notes: |
+    A Service can expose any number of ports. Each one maps its own `port` to its own `targetPort`, and the
+    EndpointSlice lists every port. With more than one port, each needs a unique `name`: the API server rejects
+    the Service otherwise, and the names are what EndpointSlices, Ingresses and Prometheus scrape configs refer
+    to. `targetPort` can be the container port's name (`http`, `metrics`) as well as its number.
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports:
+        - {name: http, port: 80, targetPort: http}
+        - {name: metrics, port: 9090, targetPort: metrics}
+checks:
+  - name: client gets the page from http://api
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in 1 2 3 4; do wget -qO- -T 2 http://api | cut -d" " -f1 || echo failed; done' 2>/dev/null | sort -u | tr '\n' ' ')
+      [ "$got" = "api " ] || { echo "http://api answered: ${got:-nothing}"; exit 1; }
+  - name: client gets the metrics from http://api:9090/metrics
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec client -n "$KC_NS" -- sh -c 'for i in 1 2 3 4; do wget -qO- -T 2 http://api:9090/metrics | cut -d" " -f1 || echo failed; done' 2>/dev/null | sort -u | tr '\n' ' ')
+      [ "$got" = "api_requests_total " ] || { echo "http://api:9090/metrics answered: ${got:-nothing}"; exit 1; }
+  - name: Deployment api is unchanged
+    resource: deployments
+    objName: api
+    assert:
+      - path: .metadata.generation
+        equals: 1
+        message: Deployment api was changed

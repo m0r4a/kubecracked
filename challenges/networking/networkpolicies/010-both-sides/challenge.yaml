@@ -10,8 +10,6 @@ tags:
 - cka
 - ckad
 - cks
-requires:
-- cilium
 description: |
   Two teams lock their namespaces down:
 

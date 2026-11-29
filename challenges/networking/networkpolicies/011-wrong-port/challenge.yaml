@@ -10,8 +10,6 @@ tags:
 - cka
 - ckad
 - cks
-requires:
-- cilium
 description: |
   In `kc-netpol-011`, Service `api` listens on port 80, and policy `api-ingress` allows Pods labelled `app: client`
   to reach it on port 80. Yet Pod `client` can't reach `http://api`.

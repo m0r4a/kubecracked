@@ -6,18 +6,20 @@ resources: [endpointslices]
 type: troubleshoot
 difficulty: 4
 tags: [cka, ckad]
-prereqs: [svc-004]
+prereqs: [svc-017]
 description: |
   Deployment `orders` in `kc-svc-029` serves its pages on one port and Prometheus metrics on another. Service
   `orders` exposes both: port **80** for the app and port **9090** for metrics. The app works through the
-  Service, but monitoring has been empty since the last deploy: nothing answers on `orders:9090`.
+  Service, but the dashboards have been empty since someone tidied up the Service: Prometheus scrapes
+  `orders:9090/metrics` and gets the shop's page back instead of metrics.
 
   Make Pod `client` get both `http://orders` (the page) and `http://orders:9090/metrics` (it contains
   `orders_requests_total`) through the Service, every time. The `orders` Pods already serve both ports
   correctly.
 hints:
   - "Ask the Pods directly: `kubectl exec client -- wget -qO- http://<pod-ip>:9090/metrics`. Then compare with what the Service has as endpoints for each port (`kubectl get endpointslices -l kubernetes.io/service-name=orders -o yaml`)."
-  - "Each Service port has its own `targetPort`. A name there must match a `ports[].name` in the container, letter by letter."
+  - "Each Service port has its own `targetPort`. Which container port does each Service port send its traffic to?"
+  - "Port `metrics` of the Service targets the container port named `http`, the app's: point it at `metrics` (or `9090`)."
 docs:
   - title: "Service: multi-port Services"
     url: https://kubernetes.io/docs/concepts/services-networking/service/#multi-port-services
@@ -55,7 +57,7 @@ setup:
               image: nginx:1.27-alpine
               ports:
                 - {name: http, containerPort: 8080}
-                - {name: metric, containerPort: 9090}
+                - {name: metrics, containerPort: 9090}
               volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
           volumes:
             - name: conf
@@ -69,7 +71,7 @@ setup:
       selector: {app: orders}
       ports:
         - {name: http, port: 80, targetPort: http}
-        - {name: metrics, port: 9090, targetPort: metrics}
+        - {name: metrics, port: 9090, targetPort: http}
     ---
     apiVersion: v1
     kind: Pod
@@ -82,16 +84,16 @@ setup:
   waitFor: [deployment/orders, pod/client]
 solution:
   notes: |
-    Every port of a Service resolves its `targetPort` on its own. Port `http` targets the container port named
-    `http`, which exists, so the app works. Port `metrics` targets the name `metrics`, but the container calls it
-    `metric`: no Pod has a port with that name, so the Service has no endpoints **for that port** while the other
-    port is fine. `kubectl get endpointslices` shows one port with addresses and nothing for the other.
+    Every port of a Service resolves its `targetPort` on its own. Both Service ports targeted the container port
+    named `http` (a copy-paste when the Service was tidied up), so requests to `orders:9090` reached nginx's app
+    server on 8080, which answers every path, `/metrics` included, with the shop's page. Nothing is refused and
+    nothing times out: the request just lands on the wrong port. The EndpointSlice shows it, both Service ports
+    resolve to 8080.
 
-    Fix either side: `targetPort: metric` (or `9090`) in the Service, or rename the container port to `metrics`
-    (which rolls the Pods). Named target ports are worth it: they let you change the container's port number
-    without touching the Service.
+    `targetPort: metrics` (or `9090`) on the Service's `metrics` port fixes it. Checking the *content* of an
+    answer, not only that one came back, is what catches this kind of mistake.
   script: |
-    kubectl patch service orders -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/ports/1/targetPort","value":"metric"}]'
+    kubectl patch service orders -n "$KC_NS" --type json -p '[{"op":"replace","path":"/spec/ports/1/targetPort","value":"metrics"}]'
 checks:
   - name: client gets the page from http://orders
     type: script

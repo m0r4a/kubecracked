@@ -1,0 +1,170 @@
+id: svc-030
+title: The right name, the wrong database
+category: networking
+resource: services
+resources: [pods, deployments]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+prereqs: [svc-014]
+description: |
+  Deployment `app` in `kc-svc-030` talks to its database through `http://db`, and there **is** a Service `db`
+  in `kc-svc-030`. Yet `app` gets the legacy team's data: its requests answer `db in kc-svc-030-legacy`. The
+  `app` image can't change, so the name stays `db`.
+
+  Make `app`'s requests to `http://db` reach the `db` of its own namespace (they answer `db in kc-svc-030`).
+  Leave both `db` Services and namespace `kc-svc-030-legacy` alone: the legacy team still uses theirs.
+hints:
+  - "A short name like `db` is tried with each search domain of the Pod's `/etc/resolv.conf`, in order, until one answers. `kubectl exec deploy/app -- cat /etc/resolv.conf`."
+  - "`kubectl debug -it <app pod> --image=nicolaka/netshoot:v0.14 -- dig +search +short db` follows the same search list and shows which name answered (`dig +search db` prints the full name in the answer section)."
+  - "Where does that search list come from? Look at `dnsPolicy` and `dnsConfig` in the Deployment, and at what the default `ClusterFirst` would put there."
+docs:
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+    summary: How short names are resolved with the search list, and what dnsPolicy and dnsConfig change
+    explain: pods.spec.dnsConfig.searches
+  - title: Debugging DNS resolution
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+    summary: Check a Pod's resolv.conf and its lookups step by step
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: db-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; location / { return 200 "db in kc-svc-030\n"; } }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: db
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: db
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: db-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      selector: {app: db}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: app
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: app}
+      template:
+        metadata:
+          labels: {app: app}
+        spec:
+          terminationGracePeriodSeconds: 1
+          # Copied from the legacy team's manifests during the migration.
+          dnsPolicy: "None"
+          dnsConfig:
+            nameservers: [10.96.0.10]
+            searches:
+              - kc-svc-030-legacy.svc.cluster.local
+              - kc-svc-030.svc.cluster.local
+              - svc.cluster.local
+              - cluster.local
+            options:
+              - {name: ndots, value: "5"}
+          containers:
+            - {name: app, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/db]
+  script: |
+    dns=$(kubectl get svc kube-dns -n kube-system -o jsonpath='{.spec.clusterIP}')
+    kubectl create namespace kc-svc-030-legacy --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl label namespace kc-svc-030-legacy kubecracked.dev/challenge=svc-030 --overwrite > /dev/null
+    kubectl apply -n kc-svc-030-legacy -f - <<'YAML'
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: db-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; location / { return 200 "db in kc-svc-030-legacy\n"; } }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: db
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: db}
+      template:
+        metadata:
+          labels: {app: db}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: db
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: db-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: db
+    spec:
+      selector: {app: db}
+      ports: [{port: 80}]
+    YAML
+    kubectl rollout status deployment/db -n kc-svc-030-legacy --timeout=120s
+    # The cluster DNS address isn't 10.96.0.10 everywhere.
+    kubectl patch deployment app -n "$KC_NS" --type json -p "[{\"op\":\"replace\",\"path\":\"/spec/template/spec/dnsConfig/nameservers/0\",\"value\":\"$dns\"}]" > /dev/null
+    kubectl rollout status deployment/app -n "$KC_NS" --timeout=120s
+    echo "$(kubectl get service db -n "$KC_NS" -o jsonpath='{.metadata.uid}') $(kubectl get service db -n kc-svc-030-legacy -o jsonpath='{.metadata.uid}')" > "$KC_WORKSPACE/.keep"
+    got=$(kubectl exec -n "$KC_NS" deploy/app -- wget -qO- -T 3 http://db 2>&1 || true)
+    [ "$got" = "db in kc-svc-030-legacy" ] || { echo "app reached: $got"; exit 1; }
+solution:
+  notes: |
+    With `ndots: 5`, a short name like `db` is tried with every search domain, in order, and the first answer
+    wins. The Deployment uses `dnsPolicy: None` with a `dnsConfig` copied from the legacy team, whose first search
+    domain is `kc-svc-030-legacy.svc.cluster.local`, so `db` resolves to `db.kc-svc-030-legacy.svc.cluster.local`.
+    `dig +search db` makes that visible: the answer section names the FQDN that matched.
+
+    Remove the custom DNS settings (back to `dnsPolicy: ClusterFirst`): the kubelet then writes the Pod's own
+    namespace first (`kc-svc-030.svc.cluster.local svc.cluster.local cluster.local`). If a Pod really needs extra
+    search domains, add them with `dnsConfig.searches` under `ClusterFirst`: they're appended after the defaults.
+  script: |
+    kubectl patch deployment app -n "$KC_NS" --type json -p '[{"op":"remove","path":"/spec/template/spec/dnsConfig"},{"op":"replace","path":"/spec/template/spec/dnsPolicy","value":"ClusterFirst"}]'
+    kubectl rollout status deployment/app -n "$KC_NS" --timeout=120s
+checks:
+  - name: app's requests to http://db reach its own namespace's db
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec -n "$KC_NS" deploy/app -- wget -qO- -T 3 http://db 2>&1 || true)
+      [ "$got" = "db in kc-svc-030" ] || { echo "http://db answered: ${got:-nothing}"; exit 1; }
+  - name: both db Services are untouched
+    type: script
+    run: |
+      now="$(kubectl get service db -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null) $(kubectl get service db -n kc-svc-030-legacy -o jsonpath='{.metadata.uid}' 2>/dev/null)"
+      [ "$now" = "$(cat "$KC_WORKSPACE/.keep")" ] || { echo "a db Service was deleted or recreated"; exit 1; }
+cleanup:
+  namespaces: [kc-svc-030-legacy]

@@ -5,12 +5,13 @@ resource: ingresses
 resources:
 - services
 type: troubleshoot
-difficulty: 7
+difficulty: 5
 tags:
 - cka
 - ckad
 requires:
 - ingress
+- cilium
 description: |
   Ingress `shop` in `kc-ing-009` should send every request for `shop.kubecracked.local` to Service `shop` (port 80),
   but nothing gets through Cilium's Ingress controller: not `/`, not `/cart/42`. There is more than one fault.

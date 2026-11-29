@@ -8,8 +8,6 @@ tags:
 - cka
 - ckad
 - cks
-requires:
-- cilium
 description: |
   In `kc-netpol-013`, Deployment `web` (label `app: web`) must accept traffic from **every Pod in its namespace except**
   the vulnerability scanner (label `app: scanner`), and from nothing outside the namespace.

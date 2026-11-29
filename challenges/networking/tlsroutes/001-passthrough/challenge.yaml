@@ -1,0 +1,175 @@
+id: tlsroute-001
+title: The Gateway must not see the traffic
+category: networking
+resource: tlsroutes
+resources: [gateways]
+type: build
+difficulty: 6
+tags: [cka]
+requires: [gateway-api]
+prereqs: [gw-002]
+description: |
+  Service `vault` in `kc-tlsroute-001` serves HTTPS itself, with its own certificate (Secret `vault-tls`). Compliance
+  says its traffic must stay encrypted end to end: the Gateway may route it by name, but must **never** decrypt it.
+
+  Expose it through a new Gateway, `secure-gw` (class `cilium`), on port **443** for the hostname
+  **`vault.kubecracked.local`**, so that Pod `client` reaches `https://vault.kubecracked.local` through the Gateway's
+  address and gets **`vault`'s own certificate** (the TLS session ends in the `vault` Pod, not in the Gateway).
+  Name the route `vault`.
+hints:
+  - "An HTTPS listener terminates TLS at the Gateway, so it would need its own certificate and could read the traffic. Gateway API has another kind of listener and route for TLS that is only routed by SNI."
+  - "A listener with `protocol: TLS` and `tls.mode: Passthrough` forwards the encrypted stream untouched. It takes `TLSRoute`s (`gateway.networking.k8s.io/v1`), which match on `hostnames` (the SNI) and send to `backendRefs`."
+  - "Test it: copy `vault-tls`'s certificate into `client` and `curl --cacert vault.crt --resolve vault.kubecracked.local:443:<gateway address> https://vault.kubecracked.local`. If curl trusts it, the certificate came from `vault`."
+docs:
+  - title: TLSRoute
+    url: https://gateway-api.sigs.k8s.io/reference/api-types/tlsroute/
+    summary: Routing TLS connections by SNI, with passthrough or termination at the Gateway
+  - title: TLS Configuration
+    url: https://gateway-api.sigs.k8s.io/guides/user-guides/tls/
+    summary: Listener TLS modes, Terminate and Passthrough, and which routes each accepts
+  - title: Gateway API Support (Cilium)
+    url: https://docs.cilium.io/en/stable/network/servicemesh/gateway-api/gateway-api/
+    summary: What Cilium's Gateway implements, including TLSRoute passthrough
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: vault-conf
+    data:
+      default.conf: |
+        server {
+          listen 8443 ssl;
+          ssl_certificate /tls/tls.crt;
+          ssl_certificate_key /tls/tls.key;
+          default_type text/plain;
+          location / { return 200 "vault ok\n"; }
+        }
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: curl, image: curlimages/curl:8.23.0, command: [sleep, "86400"]}
+  waitFor: [pod/client]
+  script: |
+    if ! kubectl get secret vault-tls -n "$KC_NS" > /dev/null 2>&1; then
+      t=$(mktemp -d)
+      openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout "$t/tls.key" -out "$t/tls.crt" \
+        -subj "/CN=vault.kubecracked.local" -addext "subjectAltName=DNS:vault.kubecracked.local" 2> /dev/null
+      kubectl create secret tls vault-tls -n "$KC_NS" --cert="$t/tls.crt" --key="$t/tls.key" > /dev/null
+      rm -rf "$t"
+    fi
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: vault
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: vault}
+      template:
+        metadata:
+          labels: {app: vault}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: vault
+              image: nginx:1.27-alpine
+              ports: [{containerPort: 8443}]
+              volumeMounts:
+                - {name: conf, mountPath: /etc/nginx/conf.d}
+                - {name: tls, mountPath: /tls, readOnly: true}
+          volumes:
+            - name: conf
+              configMap: {name: vault-conf}
+            - name: tls
+              secret: {secretName: vault-tls}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: vault
+    spec:
+      selector: {app: vault}
+      ports: [{port: 443, targetPort: 8443}]
+    YAML
+    kubectl rollout status deployment/vault -n "$KC_NS" --timeout=120s
+solution:
+  notes: |
+    An `HTTPS` listener **terminates** TLS: the Gateway needs a certificate for the name and sees the plaintext.
+    For end-to-end encryption, use a `TLS` listener in `Passthrough` mode: the Gateway reads only the SNI from the
+    ClientHello to pick a route and forwards the encrypted bytes to the backend, which presents its own certificate.
+
+    ```yaml
+    listeners:
+      - name: tls
+        protocol: TLS
+        port: 443
+        hostname: vault.kubecracked.local
+        tls: {mode: Passthrough}
+    ```
+
+    plus a `TLSRoute` (`gateway.networking.k8s.io/v1`) with `hostnames: [vault.kubecracked.local]` and a backendRef
+    to `vault:443`. The trade-off: the Gateway can't do anything HTTP-aware (paths, headers, redirects) for it.
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: secure-gw
+    spec:
+      gatewayClassName: cilium
+      listeners:
+        - name: tls
+          protocol: TLS
+          port: 443
+          hostname: vault.kubecracked.local
+          tls: {mode: Passthrough}
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: TLSRoute
+    metadata:
+      name: vault
+    spec:
+      parentRefs: [{name: secure-gw}]
+      hostnames: [vault.kubecracked.local]
+      rules:
+        - backendRefs: [{name: vault, port: 443}]
+    YAML
+    kubectl wait gateway/secure-gw -n "$KC_NS" --for=condition=Programmed --timeout=120s
+checks:
+  - name: secure-gw has a TLS passthrough listener on 443
+    resource: gateways.gateway.networking.k8s.io
+    objName: secure-gw
+    timeout: 90s
+    assert:
+      - path: '.spec.listeners[?(@.port==443)].protocol'
+        equals: TLS
+      - path: '.spec.listeners[?(@.port==443)].tls.mode'
+        equals: Passthrough
+      - path: '.status.conditions[?(@.type=="Programmed")].status'
+        equals: "True"
+  - name: TLSRoute vault is accepted
+    resource: tlsroutes.gateway.networking.k8s.io
+    objName: vault
+    timeout: 60s
+    assert:
+      - path: '.status.parents[*].conditions[?(@.type=="Accepted")].status'
+        equals: "True"
+        message: vault is not accepted by its Gateway (kubectl describe tlsroute vault)
+  - name: https://vault.kubecracked.local through the Gateway presents vault's own certificate
+    type: script
+    timeout: 90s
+    run: |
+      ip=$(kubectl get gateway secure-gw -n "$KC_NS" -o jsonpath='{.status.addresses[0].value}')
+      [ -n "$ip" ] || { echo "secure-gw has no address yet"; exit 1; }
+      kubectl get secret vault-tls -n "$KC_NS" -o jsonpath='{.data.tls\.crt}' | base64 -d |
+        kubectl exec -i client -n "$KC_NS" -- sh -c 'cat > /tmp/vault.crt'
+      out=$(kubectl exec client -n "$KC_NS" -- curl -s -m 3 --cacert /tmp/vault.crt \
+        --resolve vault.kubecracked.local:443:"$ip" https://vault.kubecracked.local/ 2>&1 || true)
+      [ "$out" = "vault ok" ] || { echo "https://vault.kubecracked.local answered: ${out:-nothing (TLS failed: is it the certificate in vault-tls?)}"; exit 1; }

@@ -3,7 +3,7 @@ title: Wire a Service by hand
 category: networking
 resource: endpointslices
 type: build
-difficulty: 6
+difficulty: 4
 tags: [cka]
 prereqs: [svc-001]
 description: |
