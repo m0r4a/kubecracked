@@ -3,7 +3,7 @@ title: Admission rules in CEL
 category: policy
 resource: validatingadmissionpolicies
 type: build
-difficulty: 7
+difficulty: 5
 tags: [cka, cks]
 description: |
   **ValidatingAdmissionPolicies** let you reject API requests with CEL expressions, no webhook needed.

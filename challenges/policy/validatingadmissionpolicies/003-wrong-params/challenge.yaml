@@ -1,0 +1,142 @@
+id: vap-003
+title: The limit that stopped working
+category: policy
+resource: validatingadmissionpolicies
+resources: [configmaps]
+type: troubleshoot
+difficulty: 6
+tags: [cka, cks]
+prereqs: [vap-001]
+description: |
+  The platform team limits how many replicas a Deployment may ask for in `kc-vap-003`, with
+  ValidatingAdmissionPolicy `kc-vap-003-replicas` and its binding of the same name. The limit itself lives in a
+  parameters object, ConfigMap `replica-limits` (`maxReplicas: "5"`), so teams can see it. Since the policy files were
+  "tidied up" yesterday the limit isn't enforced at all: a team deployed 20 replicas this morning and nothing stopped
+  it, although the policy, the binding and the ConfigMap are all there.
+
+  Make the limit work again (5 replicas, as the ConfigMap says).
+
+  - A Deployment asking for more than 5 replicas is rejected in `kc-vap-003`, with the policy's message, and one
+    with 5 is accepted.
+  - Deploy `web.yaml` from your workspace (Deployment `web`, 3 replicas, all available).
+  - Don't change the policy or ConfigMap `replica-limits`.
+hints:
+  - "The policy reads its limit from a parameters object. `kubectl get validatingadmissionpolicybinding kc-vap-003-replicas -o yaml`: which object does `paramRef` name? Compare it with the ConfigMaps in the namespace, letter by letter."
+  - "`parameterNotFoundAction` decides what happens when the parameters are missing: `Allow` treats it as a pass, so the guardrail silently switches itself off."
+  - "Point `paramRef.name` at `replica-limits` (the binding can be edited). Setting `parameterNotFoundAction: Deny` too makes a missing parameters object stop being a silent pass."
+docs:
+  - title: Validating Admission Policy
+    url: https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
+    summary: Policies, bindings, parameter resources and what happens when parameters are missing
+    explain: validatingadmissionpolicybindings.spec.paramRef
+  - title: Admission Control in Kubernetes
+    url: https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/
+    summary: Where admission policies run in a request and why a rejection blocks the write
+files:
+  web.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 3
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: web, image: nginx:1.27-alpine}
+setup:
+  script: |
+    kubectl label namespace "$KC_NS" kc-vap-003/replica-limit=enforced --overwrite > /dev/null
+    kubectl apply -f - <<'YAML'
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: kc-vap-003-replicas
+    spec:
+      failurePolicy: Fail
+      paramKind:
+        apiVersion: v1
+        kind: ConfigMap
+      matchConstraints:
+        resourceRules:
+          - apiGroups: [apps]
+            apiVersions: [v1]
+            operations: [CREATE, UPDATE]
+            resources: [deployments]
+      validations:
+        - expression: "object.spec.replicas <= int(params.data.maxReplicas)"
+          messageExpression: "'replicas must be <= ' + params.data.maxReplicas"
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: kc-vap-003-replicas
+    spec:
+      policyName: kc-vap-003-replicas
+      validationActions: [Deny]
+      paramRef:
+        name: replica-limit
+        namespace: kc-vap-003
+        parameterNotFoundAction: Allow
+      matchResources:
+        namespaceSelector:
+          matchLabels: {kc-vap-003/replica-limit: enforced}
+    YAML
+    kubectl create configmap replica-limits -n "$KC_NS" --from-literal=maxReplicas=5 --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl get configmap replica-limits -n "$KC_NS" -o jsonpath='{.metadata.resourceVersion}' > "$KC_WORKSPACE/.cm-rv"
+    sleep 3
+    out=$(kubectl create deployment big -n "$KC_NS" --image=nginx:1.27-alpine --replicas=20 --dry-run=server 2>&1 || true)
+    case "$out" in *created*) ;; *) echo "20 replicas are rejected already: $out"; exit 1 ;; esac
+    kubectl get validatingadmissionpolicy kc-vap-003-replicas -o jsonpath='{.metadata.generation}' > "$KC_WORKSPACE/.gen"
+solution:
+  notes: |
+    The binding's `paramRef` names `replica-limit`; the ConfigMap is `replica-limits`. With
+    `parameterNotFoundAction: Allow`, a missing parameters object counts as a pass: the policy and binding look
+    fine, nothing errors, and nothing is enforced. Guardrails that switch themselves off quietly are the worst kind.
+
+    Fix the name in the binding (`kubectl patch validatingadmissionpolicybinding ... paramRef.name`). Then 6
+    replicas are rejected with `replicas must be <= 5` and `web` deploys. Consider `Deny` on the binding so a
+    missing parameters object goes through the policy's `failurePolicy` instead of passing.
+  script: |
+    kubectl patch validatingadmissionpolicybinding kc-vap-003-replicas --type merge -p '{"spec":{"paramRef":{"name":"replica-limits"}}}'
+    sleep 3
+    kubectl apply -n "$KC_NS" -f "$KC_WORKSPACE/web.yaml"
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+checks:
+  - name: web runs 3 available replicas
+    resource: deployments
+    objName: web
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 3
+  - name: 6 replicas are rejected with the policy's message
+    type: script
+    timeout: 20s
+    run: |
+      if out=$(kubectl create deployment big -n "$KC_NS" --image=nginx:1.27-alpine --replicas=6 --dry-run=server 2>&1); then
+        echo "6 replicas were accepted"; exit 1
+      fi
+      echo "$out" | grep "replicas must be <= 5" > /dev/null || { echo "rejected, but with: $(echo "$out" | tail -1)"; exit 1; }
+  - name: 5 replicas are accepted
+    type: script
+    run: |
+      kubectl create deployment edge -n "$KC_NS" --image=nginx:1.27-alpine --replicas=5 --dry-run=server > /dev/null
+  - name: the policy is unchanged, and the binding still denies
+    type: script
+    run: |
+      a=$(kubectl get validatingadmissionpolicy kc-vap-003-replicas -o jsonpath='{.metadata.generation}' 2>/dev/null || true)
+      [ "$a" = "$(cat "$KC_WORKSPACE/.gen")" ] || { echo "the policy was changed or recreated"; exit 1; }
+      v=$(kubectl get validatingadmissionpolicybinding kc-vap-003-replicas -o jsonpath='{.spec.validationActions}' 2>/dev/null || true)
+      case "$v" in *Deny*) ;; *) echo "the binding no longer denies (validationActions: ${v:-none})"; exit 1 ;; esac
+      rv=$(kubectl get configmap replica-limits -n "$KC_NS" -o jsonpath='{.metadata.resourceVersion}' 2>/dev/null || true)
+      [ "$rv" = "$(cat "$KC_WORKSPACE/.cm-rv")" ] || { echo "ConfigMap replica-limits was changed"; exit 1; }
+cleanup:
+  resources:
+    - {resource: validatingadmissionpolicybindings, name: kc-vap-003-replicas}
+    - {resource: validatingadmissionpolicies, name: kc-vap-003-replicas}

@@ -3,7 +3,7 @@ title: Put a budget on a namespace
 category: policy
 resource: resourcequotas
 type: build
-difficulty: 3
+difficulty: 2
 tags: [cka, ckad]
 description: |
   Create ResourceQuota `compute` in `kc-quota-001` limiting the namespace to:
@@ -30,8 +30,6 @@ docs:
     summary: A worked example of CPU and memory quotas
 solution:
   notes: |
-    With a compute quota in place, Pods without requests/limits are rejected. Pair quotas with a LimitRange that
-    sets defaults.
 
     Once a quota tracks `requests.cpu` or `limits.memory`, the API server must know those values for every new Pod,
     so a Pod without them is rejected (`must specify limits.cpu...`). A LimitRange in the same namespace fills in

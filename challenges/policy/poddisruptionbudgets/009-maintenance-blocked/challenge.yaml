@@ -159,7 +159,7 @@ checks:
     }
     p=$(kubectl get pods -n "$KC_NS" -l app=worker --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
     [ -n "$p" ] || { echo "no worker Pod is running"; exit 1; }
-    out=$(evict "$p") || { echo "evicting an worker Pod is refused: ${out##*: }"; exit 1; }
+    out=$(evict "$p") || { echo "evicting a worker Pod is refused: ${out##*: }"; exit 1; }
 - name: the cache Pod can be evicted
   type: script
   timeout: 60s
@@ -170,7 +170,7 @@ checks:
     }
     p=$(kubectl get pods -n "$KC_NS" -l app=cache --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
     [ -n "$p" ] || { echo "no cache Pod is running"; exit 1; }
-    out=$(evict "$p") || { echo "evicting an cache Pod is refused: ${out##*: }"; exit 1; }
+    out=$(evict "$p") || { echo "evicting the cache Pod is refused: ${out##*: }"; exit 1; }
 - name: one budget per app keeps the rules
   type: script
   timeout: 30s

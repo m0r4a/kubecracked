@@ -3,7 +3,7 @@ title: Survive node drains
 category: policy
 resource: poddisruptionbudgets
 type: build
-difficulty: 3
+difficulty: 2
 tags: [cka]
 description: |
   Deployment `web` in `kc-pdb-001` runs 3 replicas (`app=web`). During node maintenance at least **2** must

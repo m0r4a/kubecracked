@@ -1,0 +1,107 @@
+id: limits-003
+title: Every container fits, the Pod doesn't
+category: policy
+resource: limitranges
+resources: [deployments]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+prereqs: [limits-002]
+description: |
+  Deployment `api` in `kc-limits-003` got a log-shipping sidecar yesterday, and since then it has 0 of 2 Pods: its
+  ReplicaSet can't create any. Each container is well within the per-container maximum of the namespace's
+  LimitRange `container-limits`, which belongs to the platform team.
+
+  Make `api` available with **2 replicas**, keeping LimitRange `container-limits` as it is, both containers (`web`
+  and `log-shipper`), and CPU and memory limits on each of them. `web` needs its CPU limit of **400m**; the sidecar
+  needs far less than it has.
+hints:
+  - "`kubectl describe rs -l app=api` shows the admission error. Read it word by word: is it about a Container or about the Pod?"
+  - "`kubectl describe limitrange container-limits`: a LimitRange can have several entries, and an entry of `type: Pod` caps the **sum** of all the containers in the Pod."
+  - "Lower the sidecar's limits until the Pod's total CPU fits the Pod maximum, keeping `web` at 400m."
+docs:
+  - title: Limit Ranges
+    url: https://kubernetes.io/docs/concepts/policy/limit-range/
+    summary: Limits per Container and per Pod, defaults, and what the API server rejects
+    explain: limitranges.spec.limits.type
+  - title: Resource Management for Pods and Containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: How a Pod's resources are the sum of its containers'
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: container-limits
+    spec:
+      limits:
+        - type: Container
+          max: {cpu: 500m, memory: 256Mi}
+        - type: Pod
+          max: {cpu: 600m, memory: 384Mi}
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              resources:
+                requests: {cpu: 100m, memory: 64Mi}
+                limits: {cpu: 400m, memory: 256Mi}
+            - name: log-shipper
+              image: busybox:1.37
+              command: [sh, -c, 'while true; do sleep 30; done']
+              resources:
+                requests: {cpu: 50m, memory: 32Mi}
+                limits: {cpu: 300m, memory: 128Mi}
+solution:
+  notes: |
+    A LimitRange holds a list of rules. `type: Container` checks each container on its own: both pass (400m and
+    300m are under 500m). `type: Pod` checks the **sum** of the Pod's containers: 700m of CPU limits against a
+    600m maximum, so admission rejects every Pod (`maximum cpu usage per Pod is 600m, but limit is 700m`), and the
+    error only shows up in the ReplicaSet's events. Adding a sidecar is exactly how a Pod outgrows a Pod-level
+    rule without any single container changing.
+
+    Bring the sidecar's CPU limit down (it needs little anyway), for example to 100m: 500m in total fits.
+  script: |
+    kubectl set resources deployment/api -n "$KC_NS" -c log-shipper --limits=cpu=100m,memory=64Mi --requests=cpu=20m,memory=32Mi
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+checks:
+  - name: api has 2 available replicas
+    resource: deployments
+    objName: api
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.replicas
+        equals: 2
+  - name: both containers keep CPU and memory limits, web at 400m
+    type: script
+    run: |
+      for c in web log-shipper; do
+        l=$(kubectl get deployment api -n "$KC_NS" -o jsonpath="{.spec.template.spec.containers[?(@.name==\"$c\")].resources.limits.cpu} {.spec.template.spec.containers[?(@.name==\"$c\")].resources.limits.memory}")
+        set -- $l
+        [ -n "${1:-}" ] && [ -n "${2:-}" ] || { echo "container $c must keep CPU and memory limits"; exit 1; }
+      done
+      w=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[?(@.name=="web")].resources.limits.cpu}')
+      [ "$w" = 400m ] || { echo "web's CPU limit is $w, it needs 400m"; exit 1; }
+  - name: the LimitRange is unchanged
+    resource: limitranges
+    objName: container-limits
+    assert:
+      - path: '.spec.limits[?(@.type=="Pod")].max.cpu'
+        equals: 600m
+      - path: '.spec.limits[?(@.type=="Container")].max.cpu'
+        equals: 500m

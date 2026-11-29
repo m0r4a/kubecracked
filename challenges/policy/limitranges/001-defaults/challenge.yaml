@@ -3,7 +3,7 @@ title: Sensible defaults for every container
 category: policy
 resource: limitranges
 type: build
-difficulty: 4
+difficulty: 3
 tags: [cka, ckad]
 prereqs: [quota-001]
 description: |

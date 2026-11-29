@@ -1,0 +1,127 @@
+id: map-001
+title: Defaults without a webhook
+category: policy
+resource: mutatingadmissionpolicies
+resources: [pods]
+type: build
+difficulty: 6
+tags: [cka, cks]
+prereqs: [vap-001]
+description: |
+  Most Pods in `kc-map-001` never talk to the Kubernetes API, yet every one of them gets a ServiceAccount token
+  mounted. The platform team wants a safer default, **without running a webhook server**: when a Pod is created in
+  `kc-map-001` and doesn't say whether it wants the token, the cluster itself must set
+  `automountServiceAccountToken: false` and label the Pod `platform.kubecracked.dev/defaults=applied`.
+
+  Create a MutatingAdmissionPolicy named `kc-map-001-defaults` and its binding, also named
+  `kc-map-001-defaults`, so that:
+
+  - a Pod created in `kc-map-001` without `automountServiceAccountToken` gets `false` and the label;
+  - a Pod that sets `automountServiceAccountToken: true` explicitly keeps it, and isn't labelled;
+  - Pods in other namespaces are not changed.
+hints:
+  - "A MutatingAdmissionPolicy (`admissionregistration.k8s.io/v1`) describes a change in CEL, and a MutatingAdmissionPolicyBinding decides where it applies (`matchResources.namespaceSelector`)."
+  - "`matchConditions` decide whether the policy applies to one request: `!has(object.spec.automountServiceAccountToken)` is true only when the field wasn't set."
+  - "A mutation with `patchType: ApplyConfiguration` returns the fields to merge: `Object{metadata: Object.metadata{labels: {...}}, spec: Object.spec{automountServiceAccountToken: false}}`. Test with `kubectl run x --image=busybox:1.37 --dry-run=server -o yaml`."
+docs:
+  - title: Mutating Admission Policy
+    url: https://kubernetes.io/docs/reference/access-authn-authz/mutating-admission-policy/
+    summary: Policies, bindings, ApplyConfiguration and JSONPatch mutations in CEL
+    explain: mutatingadmissionpolicies.spec.mutations
+  - title: Configure Service Accounts for Pods
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#opt-out-of-api-credential-automounting
+    summary: automountServiceAccountToken on the ServiceAccount and on the Pod
+solution:
+  notes: |
+    MutatingAdmissionPolicy brings mutation into the API server itself, written in CEL, so a simple default no
+    longer needs a webhook server with its own certificates, availability and latency.
+
+    ```yaml
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: MutatingAdmissionPolicy
+    metadata: {name: kc-map-001-defaults}
+    spec:
+      failurePolicy: Fail
+      reinvocationPolicy: IfNeeded   # required: run again if a later mutation changes the Pod
+      matchConstraints:
+        resourceRules:
+          - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+      matchConditions:
+        - name: automount-unset
+          expression: "!has(object.spec.automountServiceAccountToken)"
+      mutations:
+        - patchType: ApplyConfiguration
+          applyConfiguration:
+            expression: >
+              Object{
+                metadata: Object.metadata{labels: {"platform.kubecracked.dev/defaults": "applied"}},
+                spec: Object.spec{automountServiceAccountToken: false}
+              }
+    ```
+
+    The binding limits it to the namespace with `matchResources.namespaceSelector` on
+    `kubernetes.io/metadata.name: kc-map-001`. The match condition is what leaves explicit choices alone.
+  script: |
+    kubectl apply -f - <<'YAML'
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: MutatingAdmissionPolicy
+    metadata:
+      name: kc-map-001-defaults
+    spec:
+      failurePolicy: Fail
+      reinvocationPolicy: IfNeeded
+      matchConstraints:
+        resourceRules:
+          - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+      matchConditions:
+        - name: automount-unset
+          expression: "!has(object.spec.automountServiceAccountToken)"
+      mutations:
+        - patchType: ApplyConfiguration
+          applyConfiguration:
+            expression: >
+              Object{
+                metadata: Object.metadata{labels: {"platform.kubecracked.dev/defaults": "applied"}},
+                spec: Object.spec{automountServiceAccountToken: false}
+              }
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: MutatingAdmissionPolicyBinding
+    metadata:
+      name: kc-map-001-defaults
+    spec:
+      policyName: kc-map-001-defaults
+      matchResources:
+        namespaceSelector:
+          matchLabels: {kubernetes.io/metadata.name: kc-map-001}
+    YAML
+    sleep 3
+checks:
+  - name: the policy and its binding exist
+    type: script
+    run: |
+      kubectl get mutatingadmissionpolicy kc-map-001-defaults > /dev/null 2>&1 || { echo "MutatingAdmissionPolicy kc-map-001-defaults doesn't exist"; exit 1; }
+      p=$(kubectl get mutatingadmissionpolicybinding kc-map-001-defaults -o jsonpath='{.spec.policyName}' 2>/dev/null || true)
+      [ "$p" = kc-map-001-defaults ] || { echo "binding kc-map-001-defaults doesn't bind the policy"; exit 1; }
+  - name: a Pod that doesn't choose gets automountServiceAccountToken false and the label
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server -o jsonpath='{.spec.automountServiceAccountToken} {.metadata.labels.platform\.kubecracked\.dev/defaults}' 2>&1) || { echo "creating a Pod fails: $out"; exit 1; }
+      [ "$out" = "false applied" ] || { echo "the Pod came out with automount and label: '$out'"; exit 1; }
+  - name: an explicit choice is kept
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server --overrides='{"spec":{"automountServiceAccountToken":true}}' -o jsonpath='{.spec.automountServiceAccountToken} {.metadata.labels.platform\.kubecracked\.dev/defaults}' 2>&1) || { echo "creating a Pod fails: $out"; exit 1; }
+      [ "$out" = "true " ] || { echo "a Pod asking for the token came out with: '$out'"; exit 1; }
+  - name: Pods in other namespaces are untouched
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl run kc-probe -n default --image=busybox:1.37 --dry-run=server -o jsonpath='{.spec.automountServiceAccountToken} {.metadata.labels.platform\.kubecracked\.dev/defaults}' 2>&1) || { echo "creating a Pod in default fails: $out"; exit 1; }
+      [ "$out" = " " ] || { echo "a Pod in default was changed: '$out'"; exit 1; }
+cleanup:
+  resources:
+    - {resource: mutatingadmissionpolicybindings, name: kc-map-001-defaults}
+    - {resource: mutatingadmissionpolicies, name: kc-map-001-defaults}

@@ -1,5 +1,5 @@
 id: pdb-002
-title: Evictions and unhealthy Pods
+title: A budget in percent
 category: policy
 resource: poddisruptionbudgets
 type: build
@@ -7,26 +7,23 @@ difficulty: 4
 tags: [cka]
 prereqs: [pdb-001]
 description: |
-  For StatefulSet-like workloads you often reason in "how many can be down" instead of "how many must be up".
+  Deployment `queue` in `kc-pdb-002` runs 4 replicas today and will grow. The rule: during voluntary disruptions
+  (drains), at most **a quarter** of the `queue` Pods may be down at a time, however many there are.
 
-  In `kc-pdb-002` create PDB `queue-pdb` for Pods `app=queue` that:
-
-  - allows at most **1** Pod to be unavailable at a time
-  - always lets crash-looping (not Ready) Pods be evicted, so they don't block drains
-
+  Create PodDisruptionBudget **`queue-pdb`** for the Pods labelled `app=queue` that expresses this rule **as a
+  percentage**, so it keeps working when `queue` is scaled. With today's 4 replicas it allows exactly one disruption.
   To check it, `kc verify` evicts one `queue` Pod for real and then asks whether a second one could go too.
 hints:
-  - "`maxUnavailable` instead of `minAvailable` (you can't set both)."
-  - "`unhealthyPodEvictionPolicy: AlwaysAllow`"
+  - "`minAvailable` and `maxUnavailable` both accept an integer or a percentage string like `\"25%\"`."
+  - "\"At most a quarter down\" is `maxUnavailable: 25%`. `kubectl create pdb --max-unavailable=25%` works too."
 docs:
   - title: Specifying a Disruption Budget
     url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
-    summary: maxUnavailable, and how unhealthy Pods are handled
-    explain: poddisruptionbudgets.spec.unhealthyPodEvictionPolicy
+    summary: Integers and percentages for minAvailable and maxUnavailable, and how they're rounded
+    explain: poddisruptionbudgets.spec.maxUnavailable
   - title: Disruptions
     url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
     summary: Voluntary disruptions and how PodDisruptionBudgets limit them
-    explain: poddisruptionbudgets.spec
 setup:
   manifests: |
     apiVersion: apps/v1
@@ -34,52 +31,42 @@ setup:
     metadata:
       name: queue
     spec:
-      replicas: 3
+      replicas: 4
       selector:
         matchLabels: {app: queue}
       template:
         metadata:
           labels: {app: queue}
         spec:
+          terminationGracePeriodSeconds: 1
           containers:
             - name: q
               image: busybox:1.37
               command: [sleep, "86400"]
+  waitFor: [deployment/queue]
 solution:
   notes: |
-    `maxUnavailable: 1` adapts when you scale, unlike `minAvailable`, which is fixed. `unhealthyPodEvictionPolicy:
-    AlwaysAllow` lets Pods that aren't Ready be evicted even when the budget is used up, so a crash-looping Pod
-    can't block a node drain forever. The default, `IfHealthyBudget`, only allows that while the budget isn't
-    exhausted.
+    A percentage is computed against the number of Pods the controller expects (the Deployment's replicas), so the
+    budget follows scaling: `maxUnavailable: 25%` allows 1 disruption at 4 replicas, 2 at 8. An integer (`1`) would
+    stay 1 at any size. Percentages need the Pods to belong to a controller with a scale subresource (Deployment,
+    StatefulSet, ReplicaSet), because that's where the expected count comes from.
   manifests: |
     apiVersion: policy/v1
     kind: PodDisruptionBudget
     metadata:
       name: queue-pdb
     spec:
-      maxUnavailable: 1
-      unhealthyPodEvictionPolicy: AlwaysAllow
+      maxUnavailable: 25%
       selector:
         matchLabels: {app: queue}
 checks:
-  - name: maxUnavailable 1
+  - name: queue-pdb allows at most 25% of app=queue down
     resource: poddisruptionbudgets
     objName: queue-pdb
     assert:
       - path: .spec.maxUnavailable
-        equals: 1
-      - path: .spec.minAvailable
-        exists: false
-  - name: Unhealthy Pods can always be evicted
-    resource: poddisruptionbudgets
-    objName: queue-pdb
-    assert:
-      - path: .spec.unhealthyPodEvictionPolicy
-        equals: AlwaysAllow
-  - name: Selects app=queue
-    resource: poddisruptionbudgets
-    objName: queue-pdb
-    assert:
+        equals: 25%
+        message: the budget must be maxUnavailable as a percentage (a quarter)
       - path: .spec.selector.matchLabels.app
         equals: queue
   - name: one queue Pod can be evicted right now
@@ -109,4 +96,4 @@ checks:
       second=$(kubectl get pods -n "$KC_NS" -l app=queue -o jsonpath='{.items[1].metadata.name}')
       out=$(evict "$first") || { echo "evicting $first fails: $out"; exit 1; }
       out=$(evict "$second" dry) && { echo "right after evicting $first, $second could be evicted too"; exit 1; }
-      echo "$out" | grep -q 'disruption budget' || { echo "evicting $second fails, but not because of the budget: $out"; exit 1; }
+      echo "$out" | grep 'disruption budget' > /dev/null || { echo "evicting $second fails, but not because of the budget: $out"; exit 1; }

@@ -1,0 +1,95 @@
+id: pdb-008
+title: A budget for Pods nobody owns
+category: policy
+resource: poddisruptionbudgets
+resources: [pods]
+type: troubleshoot
+difficulty: 5
+tags: [cka]
+prereqs: [pdb-002]
+description: |
+  `kc-pdb-008` runs three `ingest` Pods created directly by an old deploy script, with no controller. Budget
+  `ingest-pdb` is meant to let one of them go at a time during node maintenance, but drains hang on them: every
+  eviction is refused, although all three are healthy.
+
+  Make it possible to evict **one** `ingest` Pod at a time while **at least 2** stay guaranteed, still with a budget
+  named `ingest-pdb`. Leave the three Pods as they are. `kc verify` asks the Eviction API with dry runs, so nothing is
+  really evicted.
+hints:
+  - "`kubectl get pdb ingest-pdb -o yaml`: read `status`, especially its conditions and `expectedPods`."
+  - "A percentage or `maxUnavailable` is computed against how many Pods the owning controller wants. These Pods have no owner, so the budget can't compute anything."
+  - "For Pods without a controller, only an integer `minAvailable` works. Change the budget (its selector stays)."
+docs:
+  - title: "Specifying a Disruption Budget: arbitrary workloads"
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/#arbitrary-controllers-and-selectors
+    summary: Which budgets work for Pods without a controller, and why
+    explain: poddisruptionbudgets.status.conditions
+  - title: Disruptions
+    url: https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+    summary: Voluntary disruptions, evictions and budgets
+setup:
+  manifests: |
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: ingest-pdb
+    spec:
+      maxUnavailable: 1
+      selector:
+        matchLabels: {app: ingest}
+  script: |
+    for i in 1 2 3; do
+      kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: ingest-$i
+      labels: {app: ingest}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: ingest, image: busybox:1.37, command: [sleep, "86400"]}
+    YAML
+    done
+    kubectl wait pod -n "$KC_NS" -l app=ingest --for=condition=Ready --timeout=120s
+    echo "$(kubectl get pods -n "$KC_NS" -l app=ingest -o jsonpath='{.items[*].metadata.uid}')" > "$KC_WORKSPACE/.uids"
+    sleep 5
+    d=$(kubectl get pdb ingest-pdb -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}')
+    [ "${d:-0}" = 0 ] || { echo "ingest-pdb allows $d disruptions already"; exit 1; }
+solution:
+  notes: |
+    `maxUnavailable` (and any percentage) is relative to the number of Pods the owner wants, which the disruption
+    controller reads from the controller's scale subresource. Pods created directly have no owner, so the budget
+    can't be computed: its `DisruptionAllowed` condition says it found no controller, and it allows nothing.
+    For arbitrary Pods only an integer `minAvailable` works: `minAvailable: 2` over 3 healthy Pods allows one
+    disruption. The better long-term fix is to run them under a Deployment, which also recreates evicted Pods:
+    nothing brings back a bare Pod after a drain.
+  script: |
+    kubectl patch pdb ingest-pdb -n "$KC_NS" --type json -p '[{"op":"remove","path":"/spec/maxUnavailable"},{"op":"add","path":"/spec/minAvailable","value":2}]'
+    for _ in $(seq 1 20); do
+      [ "$(kubectl get pdb ingest-pdb -n "$KC_NS" -o jsonpath='{.status.disruptionsAllowed}')" = 1 ] && break
+      sleep 1
+    done
+checks:
+  - name: ingest-pdb guarantees at least 2 ingest Pods
+    resource: poddisruptionbudgets
+    objName: ingest-pdb
+    timeout: 60s
+    assert:
+      - path: .spec.selector.matchLabels.app
+        equals: ingest
+      - path: .status.desiredHealthy
+        gte: 2
+      - path: .status.disruptionsAllowed
+        equals: 1
+  - name: an ingest Pod can be evicted
+    type: script
+    timeout: 60s
+    run: |
+      out=$(printf '{"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"ingest-1"},"deleteOptions":{"dryRun":["All"]}}' \
+        | kubectl create --raw "/api/v1/namespaces/$KC_NS/pods/ingest-1/eviction" -f - 2>&1) || { echo "evicting ingest-1 is refused: ${out##*: }"; exit 1; }
+  - name: the three ingest Pods are untouched
+    type: script
+    run: |
+      now=$(kubectl get pods -n "$KC_NS" -l app=ingest -o jsonpath='{.items[*].metadata.uid}')
+      [ "$now" = "$(cat "$KC_WORKSPACE/.uids")" ] || { echo "the ingest Pods were changed, deleted or recreated"; exit 1; }

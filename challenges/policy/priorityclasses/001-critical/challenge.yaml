@@ -3,7 +3,7 @@ title: Some Pods matter more
 category: policy
 resource: priorityclasses
 type: build
-difficulty: 3
+difficulty: 2
 tags: [cka]
 description: |
   1. Create PriorityClass `kc-critical` (cluster-scoped) with value `100000` and the description

@@ -1,0 +1,203 @@
+id: map-002
+title: The default that should have saved it
+category: policy
+resource: mutatingadmissionpolicies
+resources: [validatingadmissionpolicies, deployments]
+type: troubleshoot
+difficulty: 7
+tags: [cka, cks]
+prereqs: [map-001]
+description: |
+  In `kc-map-002` two admission policies work together. ValidatingAdmissionPolicy `kc-map-002-limits` rejects any
+  Pod with a container that has no memory limit. MutatingAdmissionPolicy `kc-map-002-default-limits` is supposed
+  to give every container without one a default limit of **256Mi** first, so teams don't have to. Yet Deployment
+  `shop` (an app container plus a log sidecar, neither with limits) can't create a single Pod.
+
+  Fix the platform's defaulting so that `shop` runs **2 available replicas** and **both** of its containers end up
+  with a 256Mi memory limit, given by the policy (don't add limits to `shop` itself). A container that sets its
+  own limit keeps it. The validating policy and its binding stay exactly as they are.
+hints:
+  - "`kubectl describe rs -l app=shop` shows the rejection. Mutating admission runs **before** validating admission, so if validation complains, the mutation didn't happen for that container: find out why."
+  - "Check the MutatingAdmissionPolicyBinding's `matchResources` against the namespace's labels (`kubectl get ns kc-map-002 --show-labels`). Once it applies, read the error again: which container is still missing a limit?"
+  - "The mutation only builds an entry for `object.spec.containers[0]`. Use `object.spec.containers.filter(...).map(c, Object.spec.containers{name: c.name, resources: ...})` to cover every container without a memory limit."
+docs:
+  - title: Mutating Admission Policy
+    url: https://kubernetes.io/docs/reference/access-authn-authz/mutating-admission-policy/
+    summary: ApplyConfiguration mutations over lists, bindings and match resources
+    explain: mutatingadmissionpolicybindings.spec.matchResources
+  - title: Admission Control in Kubernetes
+    url: https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/
+    summary: The order of admission phases, mutating before validating
+setup:
+  script: |
+    kubectl label namespace "$KC_NS" kc-map-002/defaults=on --overwrite > /dev/null
+    kubectl apply -f - <<'YAML'
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicy
+    metadata:
+      name: kc-map-002-limits
+    spec:
+      failurePolicy: Fail
+      matchConstraints:
+        resourceRules:
+          - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+      validations:
+        - expression: >
+            object.spec.containers.all(c, has(c.resources) && has(c.resources.limits) && "memory" in c.resources.limits)
+          messageExpression: >
+            "every container needs a memory limit: " + object.spec.containers.filter(c,
+            !has(c.resources) || !has(c.resources.limits) || !("memory" in c.resources.limits)).map(c, c.name).join(", ")
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingAdmissionPolicyBinding
+    metadata:
+      name: kc-map-002-limits
+    spec:
+      policyName: kc-map-002-limits
+      validationActions: [Deny]
+      matchResources:
+        namespaceSelector:
+          matchLabels: {kubernetes.io/metadata.name: kc-map-002}
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: MutatingAdmissionPolicy
+    metadata:
+      name: kc-map-002-default-limits
+    spec:
+      failurePolicy: Fail
+      reinvocationPolicy: Never
+      matchConstraints:
+        resourceRules:
+          - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+      mutations:
+        - patchType: ApplyConfiguration
+          applyConfiguration:
+            expression: >
+              Object{
+                spec: Object.spec{
+                  containers: [Object.spec.containers{
+                    name: object.spec.containers[0].name,
+                    resources: Object.spec.containers.resources{limits: {"memory": "256Mi"}}
+                  }]
+                }
+              }
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: MutatingAdmissionPolicyBinding
+    metadata:
+      name: kc-map-002-default-limits
+    spec:
+      policyName: kc-map-002-default-limits
+      matchResources:
+        namespaceSelector:
+          matchLabels: {kc-map-002/defaults: enabled}
+    YAML
+    sleep 3
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: web, image: nginx:1.27-alpine}
+            - {name: log-shipper, image: busybox:1.37, command: [sleep, "86400"]}
+    YAML
+    sleep 5
+    a=$(kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+    [ "${a:-0}" = 0 ] || { echo "shop got Pods already"; exit 1; }
+    echo "$(kubectl get validatingadmissionpolicy kc-map-002-limits -o jsonpath='{.metadata.generation}') $(kubectl get validatingadmissionpolicybinding kc-map-002-limits -o jsonpath='{.metadata.generation}')" > "$KC_WORKSPACE/.vap"
+solution:
+  notes: |
+    Admission runs mutating policies and webhooks first, then validating ones. So when the validating policy says
+    a container has no limit, the mutation didn't cover it. Two reasons, one after the other:
+
+    1. The mutating binding selects namespaces labelled `kc-map-002/defaults=enabled`; the namespace says `on`.
+       The policy never ran, and both containers were rejected. Fix the binding (or the label).
+    2. The mutation builds a single entry for `object.spec.containers[0]`: the app container gets its default,
+       the `log-shipper` sidecar doesn't, and validation still rejects the Pod (`every container needs a memory
+       limit: log-shipper`). Map over every container that lacks a memory limit instead:
+
+    ```
+    Object{spec: Object.spec{containers: object.spec.containers
+      .filter(c, !has(c.resources) || !has(c.resources.limits) || !("memory" in c.resources.limits))
+      .map(c, Object.spec.containers{name: c.name,
+        resources: Object.spec.containers.resources{limits: {"memory": "256Mi"}}})}}
+    ```
+
+    Containers are merged by name, so the filter also leaves explicit limits alone. The ReplicaSet retries on its
+    own and `shop` starts.
+  script: |
+    kubectl patch mutatingadmissionpolicybinding kc-map-002-default-limits --type merge -p '{"spec":{"matchResources":{"namespaceSelector":{"matchLabels":{"kc-map-002/defaults":"on"}}}}}'
+    kubectl apply -f - <<'YAML'
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: MutatingAdmissionPolicy
+    metadata:
+      name: kc-map-002-default-limits
+    spec:
+      failurePolicy: Fail
+      reinvocationPolicy: Never
+      matchConstraints:
+        resourceRules:
+          - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+      mutations:
+        - patchType: ApplyConfiguration
+          applyConfiguration:
+            expression: >
+              Object{
+                spec: Object.spec{
+                  containers: object.spec.containers
+                    .filter(c, !has(c.resources) || !has(c.resources.limits) || !("memory" in c.resources.limits))
+                    .map(c, Object.spec.containers{
+                      name: c.name,
+                      resources: Object.spec.containers.resources{limits: {"memory": "256Mi"}}
+                    })
+                }
+              }
+    YAML
+    for _ in $(seq 1 40); do
+      [ "$(kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')" = 2 ] && break
+      sleep 3
+    done
+checks:
+  - name: shop has 2 available replicas
+    resource: deployments
+    objName: shop
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+  - name: both containers got the 256Mi default from the policy
+    type: script
+    run: |
+      t=$(kubectl get deployment shop -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[*].resources.limits.memory}')
+      [ -z "$t" ] || { echo "shop's template sets limits itself ($t): the default must come from the policy"; exit 1; }
+      for p in $(kubectl get pods -n "$KC_NS" -l app=shop -o name); do
+        m=$(kubectl get "$p" -n "$KC_NS" -o jsonpath='{range .spec.containers[*]}{.name}={.resources.limits.memory} {end}')
+        [ "$m" = "web=256Mi log-shipper=256Mi " ] || { echo "$p has: $m"; exit 1; }
+      done
+  - name: a container's own limit is kept
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl run kc-probe -n "$KC_NS" --image=busybox:1.37 --dry-run=server --overrides='{"spec":{"containers":[{"name":"a","image":"busybox:1.37","resources":{"limits":{"memory":"64Mi"}}},{"name":"b","image":"busybox:1.37"}]}}' -o jsonpath='{range .spec.containers[*]}{.name}={.resources.limits.memory} {end}' 2>&1) || { echo "the test Pod was rejected: $(echo "$out" | tail -1)"; exit 1; }
+      [ "$out" = "a=64Mi b=256Mi " ] || { echo "the test Pod came out with: $out"; exit 1; }
+  - name: the validating policy and its binding are unchanged
+    type: script
+    run: |
+      now="$(kubectl get validatingadmissionpolicy kc-map-002-limits -o jsonpath='{.metadata.generation}' 2>/dev/null) $(kubectl get validatingadmissionpolicybinding kc-map-002-limits -o jsonpath='{.metadata.generation}' 2>/dev/null)"
+      [ "$now" = "$(cat "$KC_WORKSPACE/.vap")" ] || { echo "the validating policy or its binding was changed"; exit 1; }
+cleanup:
+  resources:
+    - {resource: mutatingadmissionpolicybindings, name: kc-map-002-default-limits}
+    - {resource: mutatingadmissionpolicies, name: kc-map-002-default-limits}
+    - {resource: validatingadmissionpolicybindings, name: kc-map-002-limits}
+    - {resource: validatingadmissionpolicies, name: kc-map-002-limits}

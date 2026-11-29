@@ -101,7 +101,7 @@ checks:
       - path: '.spec.template.spec.containers[*].name'
         equals: app shipper
         message: api must keep the containers app and shipper
-  - name: the containers' memory limits match their real usage
+  - name: both containers set their own memory limit
     type: script
     run: |
       l=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[?(@.name=="app")].resources.limits.memory} {.spec.template.spec.containers[?(@.name=="shipper")].resources.limits.memory}')
