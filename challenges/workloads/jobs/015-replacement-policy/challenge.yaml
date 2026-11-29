@@ -1,0 +1,114 @@
+id: job-015
+title: Two workers on the same shard
+category: workloads
+resource: jobs
+type: troubleshoot
+difficulty: 5
+tags: [ckad]
+prereqs: [job-005]
+description: |
+  Indexed Job `shards` in `kc-job-015` processes 3 shards, one Pod per index. When a Pod is evicted or deleted
+  (node maintenance, a drain), it takes about 20 seconds to stop: it flushes its half-done work first. Each time,
+  the Job starts a replacement for that index **immediately**, so for those 20 seconds two Pods process the same
+  shard and the output gets duplicated.
+
+  Make the Job start a replacement Pod only once the old one is **completely gone**. Keep it an Indexed Job with
+  3 completions and parallelism 3, with the same Pod template. The Job may be recreated (its work restarts).
+  The file `shards.yaml` in your workspace is the Job as deployed.
+hints:
+  - "Delete one of its Pods and watch: `kubectl get pods -l job-name=shards -w`. The old Pod is `Terminating` while the new one already runs."
+  - "By default a Job counts a terminating Pod as gone and replaces it right away. A Job field decides when replacements are created; `kubectl explain job.spec` lists it."
+  - "`podReplacementPolicy: Failed` waits until the old Pod is fully terminated. Most Job spec fields can't be changed in place: delete the Job and create it again from `shards.yaml` with that field."
+docs:
+  - title: "Jobs: delayed creation of replacement Pods"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#pod-replacement-policy
+    summary: podReplacementPolicy and why replacing terminating Pods at once can run work twice
+    explain: jobs.spec.podReplacementPolicy
+  - title: "Jobs: completion mode"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/#completion-mode
+    summary: Indexed Jobs, where each index must be done by exactly one successful Pod
+files:
+  shards.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: shards
+    spec:
+      completionMode: Indexed
+      completions: 3
+      parallelism: 3
+      backoffLimit: 10
+      template:
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 30
+          containers:
+            - name: worker
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - |
+                  echo "shard $JOB_COMPLETION_INDEX: working"
+                  trap 'echo "shard $JOB_COMPLETION_INDEX: flushing"; sleep 20; exit 1' TERM
+                  while true; do sleep 1; done
+setup:
+  script: |
+    kubectl apply -n "$KC_NS" -f "$KC_WORKSPACE/shards.yaml"
+    for _ in $(seq 1 40); do
+      n=$(kubectl get pods -n "$KC_NS" -l job-name=shards --field-selector=status.phase=Running -o name | grep -c . || true)
+      [ "$n" = 3 ] && break
+      sleep 2
+    done
+    [ "$n" = 3 ] || { echo "shards doesn't run 3 Pods"; exit 1; }
+solution:
+  notes: |
+    A Job counts a Pod as finished as soon as it starts terminating (`podReplacementPolicy:
+    TerminatingOrFailed`, the default unless a `podFailurePolicy` is set) and creates its replacement at once.
+    For work that must never run twice in parallel (an index of an Indexed Job, a lock you can't take twice), that
+    overlap is a bug.
+
+    `podReplacementPolicy: Failed` makes the controller wait until the old Pod has fully terminated (phase
+    `Failed`) before creating the next one; `status.terminating` counts the Pods it's waiting for. The field
+    can't be changed on an existing Job, so recreate it.
+  script: |
+    kubectl delete job shards -n "$KC_NS" --wait=true
+    sed 's/^  completionMode: Indexed/  completionMode: Indexed\n  podReplacementPolicy: Failed/' "$KC_WORKSPACE/shards.yaml" | kubectl apply -n "$KC_NS" -f -
+    for _ in $(seq 1 40); do
+      n=$(kubectl get pods -n "$KC_NS" -l job-name=shards --field-selector=status.phase=Running -o name | grep -c . || true)
+      [ "$n" = 3 ] && break
+      sleep 2
+    done
+checks:
+  - name: shards is still an Indexed Job with 3 completions and parallelism 3
+    resource: jobs
+    objName: shards
+    assert:
+      - path: .spec.completionMode
+        equals: Indexed
+      - path: .spec.completions
+        equals: 3
+      - path: .spec.parallelism
+        equals: 3
+  - name: a deleted Pod isn't replaced while it's still terminating
+    type: script
+    timeout: 90s
+    run: |
+      p=$(kubectl get pods -n "$KC_NS" -l job-name=shards --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+      [ -n "$p" ] || { echo "shards has no running Pod"; exit 1; }
+      idx=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.metadata.labels.batch\.kubernetes\.io/job-completion-index}')
+      kubectl delete pod "$p" -n "$KC_NS" --wait=false > /dev/null
+      # The default policy replaces it after the Job's failure back-off (about 10s), while it still flushes (~20s).
+      sleep 14
+      still=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.metadata.deletionTimestamp}' 2>/dev/null || true)
+      [ -n "$still" ] || { echo "the deleted Pod stopped too fast to tell (it should take ~20s): verify again"; exit 1; }
+      others=$(kubectl get pods -n "$KC_NS" -l "job-name=shards,batch.kubernetes.io/job-completion-index=$idx" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}' | awk -v p="$p" '$1 != p && NF == 1 {print $1}')
+      [ -z "$others" ] || { echo "index $idx got a new Pod ($others) while $p was still terminating"; exit 1; }
+  - name: the Pod template is unchanged
+    resource: jobs
+    objName: shards
+    assert:
+      - path: .spec.template.spec.terminationGracePeriodSeconds
+        equals: 30
+      - path: '.spec.template.spec.containers[0].command[2]'
+        contains: flushing

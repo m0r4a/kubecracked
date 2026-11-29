@@ -1,0 +1,121 @@
+id: pods-057
+title: Not root, but it can't prove it
+category: workloads
+resource: pods
+resources: [deployments]
+type: troubleshoot
+difficulty: 4
+tags: [cka, ckad, cks]
+prereqs: [pods-011]
+description: |
+  The security baseline now requires `runAsNonRoot: true` on every workload, and Deployment `exporter` in
+  `kc-pods-057` got it this morning. Its image doesn't run as root (its Dockerfile says `USER nobody`), yet the new
+  Pods never start.
+
+  Get `exporter` running again **with `runAsNonRoot: true` kept**: 1 available replica, its container running as
+  a non-root user, and Pod `client` getting its metrics from `http://exporter:9100/metrics` (they contain
+  `node_exporter_build_info`).
+hints:
+  - "`kubectl get pods` shows `CreateContainerConfigError`; `kubectl describe pod` gives the exact reason."
+  - "The kubelet checks `runAsNonRoot` before starting the container, by looking at the user ID. A user *name* from the image can't be checked without reading the image's `/etc/passwd`, so the kubelet refuses."
+  - "Give the container a numeric user explicitly: `securityContext.runAsUser`. `nobody` is UID 65534 in most images."
+docs:
+  - title: Configure a Security Context for a Pod or Container
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+    summary: runAsUser, runAsNonRoot and the other user and group settings
+    explain: pods.spec.containers.securityContext.runAsNonRoot
+  - title: Pod Security Standards
+    url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+    summary: The restricted profile, which requires runAsNonRoot
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: exporter
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: exporter}
+      template:
+        metadata:
+          labels: {app: exporter}
+        spec:
+          terminationGracePeriodSeconds: 1
+          securityContext:
+            runAsNonRoot: true
+          containers:
+            - name: exporter
+              image: prom/node-exporter:v1.8.2
+              ports: [{containerPort: 9100}]
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: exporter
+    spec:
+      selector: {app: exporter}
+      ports: [{port: 9100}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [pod/client]
+  script: |
+    for _ in $(seq 1 40); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=exporter -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null || true)
+      [ "$r" = CreateContainerConfigError ] && break
+      sleep 3
+    done
+    [ "$r" = CreateContainerConfigError ] || { echo "exporter isn't blocked by runAsNonRoot (state: ${r:-none})"; exit 1; }
+solution:
+  notes: |
+    `runAsNonRoot: true` makes the kubelet verify the container's user **before** starting it. It can only
+    verify a number: the image says `USER nobody`, and resolving that name would mean reading the image's
+    `/etc/passwd`, which the kubelet doesn't do. So it refuses with
+    `container has runAsNonRoot and image has non-numeric user (nobody), cannot verify user is non-root`.
+
+    Set the user explicitly, as a number: `runAsUser: 65534` (nobody) on the Pod or the container. Images meant
+    for hardened clusters use a numeric `USER` in their Dockerfile for exactly this reason.
+  script: |
+    kubectl patch deployment exporter -n "$KC_NS" --type merge -p '{"spec":{"template":{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65534}}}}}'
+    kubectl rollout status deployment/exporter -n "$KC_NS" --timeout=120s
+checks:
+  - name: exporter has 1 available replica
+    resource: deployments
+    objName: exporter
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+  - name: runAsNonRoot is still required
+    type: script
+    run: |
+      p=$(kubectl get deployment exporter -n "$KC_NS" -o jsonpath='{.spec.template.spec.securityContext.runAsNonRoot}')
+      c=$(kubectl get deployment exporter -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].securityContext.runAsNonRoot}')
+      [ "$c" = false ] && { echo "the container turns runAsNonRoot off"; exit 1; }
+      [ "$p" = true ] || [ "$c" = true ] || { echo "runAsNonRoot is no longer set"; exit 1; }
+  - name: the container runs as a non-root user
+    type: script
+    timeout: 30s
+    run: |
+      p=$(kubectl get pods -n "$KC_NS" -l app=exporter --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+      [ -n "$p" ] || { echo "no exporter Pod is running"; exit 1; }
+      # The image is busybox-based, so it has id.
+      u=$(kubectl exec -n "$KC_NS" "$p" -- id -u 2>/dev/null || true)
+      [ -n "$u" ] && [ "$u" != 0 ] || { echo "the container runs as uid ${u:-unknown}"; exit 1; }
+  - name: client gets the metrics
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", http://exporter:9100/metrics]
+    output:
+      contains: node_exporter_build_info

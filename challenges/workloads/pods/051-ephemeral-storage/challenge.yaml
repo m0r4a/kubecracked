@@ -5,7 +5,7 @@ resource: pods
 resources: [deployments]
 type: troubleshoot
 difficulty: 5
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-013]
 description: |
   `kubectl get pods -n kc-pods-051` is a wall of `Evicted` Pods from Deployment `thumbs`, and new ones keep

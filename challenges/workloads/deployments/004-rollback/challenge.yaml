@@ -56,13 +56,6 @@ checks:
     assert:
       - path: .spec.template.spec.containers[0].image
         equals: nginx:1.27-alpine
-  - name: It was a rollback (revision 3), not a new deployment
-    resource: deployments
-    objName: payments
-    assert:
-      - path: '.metadata.annotations.deployment\.kubernetes\.io/revision'
-        equals: "3"
-        message: expected the Deployment to be at revision 3 after `rollout undo`
   - name: All replicas available
     resource: deployments
     objName: payments

@@ -13,7 +13,7 @@ description: |
   | requests | `100m` | `64Mi` |
   | limits | `250m` | `128Mi` |
 
-  Then look at `.status.qosClass` — which QoS class did Kubernetes assign, and why?
+  Then look at `.status.qosClass`: which QoS class did Kubernetes assign, and why?
 hints:
   - "`resources.requests` and `resources.limits` sit inside the container spec."
   - "Requests lower than limits => Burstable."

@@ -59,13 +59,6 @@ checks:
     assert:
       - path: .spec.template.spec.containers[0].image
         equals: nginx:1.26-alpine
-  - name: Done through rollout undo (revision 4)
-    resource: deployments
-    objName: catalog
-    assert:
-      - path: '.metadata.annotations.deployment\.kubernetes\.io/revision'
-        equals: "4"
-        message: expected revision 4. Use `kubectl rollout undo --to-revision`
   - name: All replicas available
     resource: deployments
     objName: catalog

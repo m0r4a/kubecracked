@@ -4,7 +4,7 @@ category: workloads
 resource: deployments
 resources: [resourcequotas, replicasets]
 type: troubleshoot
-difficulty: 6
+difficulty: 5
 tags: [cka, ckad]
 prereqs: [deploy-003, quota-001]
 description: |

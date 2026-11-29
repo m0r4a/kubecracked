@@ -5,7 +5,7 @@ resource: pods
 resources: [deployments]
 type: troubleshoot
 difficulty: 4
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-014]
 description: |
   Deployment `search` in `kc-pods-041` loads its index for about **15 seconds** before it serves HTTP on port 80.

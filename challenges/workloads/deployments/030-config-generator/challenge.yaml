@@ -4,7 +4,7 @@ category: workloads
 resource: deployments
 resources: [configmaps]
 type: build
-difficulty: 6
+difficulty: 5
 tags: [ckad]
 prereqs: [deploy-015, cm-001]
 description: |

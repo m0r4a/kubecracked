@@ -1,0 +1,128 @@
+id: pods-060
+title: The proxy leaves before the app is done
+category: workloads
+resource: pods
+resources: [deployments]
+type: troubleshoot
+difficulty: 6
+tags: [ckad]
+prereqs: [pods-018]
+description: |
+  Deployment `app` in `kc-pods-060` runs two containers: `app`, and `proxy`, which forwards its local port 9000 to
+  the `collector` Service. When an `app` Pod is stopped (a rollout, a scale-down, a drain), the app flushes its
+  last batch through `localhost:9000` before exiting. Those final flushes never reach the collector: every stopped
+  Pod loses its last batch.
+
+  Make every stopped `app` Pod deliver its final flush to the collector (`/data/flushes` in Pod `collector` gets a
+  line `flush from <pod name>`). Keep the proxy as its own container and the app's shutdown as it is.
+hints:
+  - "Stop one Pod and watch both containers: `kubectl delete pod <app pod>` and `kubectl logs <pod> -c app -f` in another terminal. When does `proxy` stop, compared with `app`?"
+  - "Both containers get SIGTERM at the same moment. The proxy exits at once; the app needs it for two more seconds. Kubernetes has a kind of container that starts before the app and is stopped only after the app has exited."
+  - "Move `proxy` to `initContainers` with `restartPolicy: Always` (a native sidecar). It keeps running alongside the app, and on shutdown it's terminated after the main containers."
+docs:
+  - title: Sidecar Containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+    summary: Native sidecars, their startup order and why they're stopped after the main containers
+    explain: pods.spec.initContainers.restartPolicy
+  - title: "Pod Lifecycle: termination of Pods"
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination
+    summary: SIGTERM, the grace period and the order in which containers are stopped
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: collector
+      labels: {app: collector}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: collector
+          image: alpine/socat:1.8.0.3
+          args: ["-u", "TCP-LISTEN:9000,fork,reuseaddr", "OPEN:/data/flushes,creat,append"]
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - {name: data, emptyDir: {}}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: collector
+    spec:
+      selector: {app: collector}
+      ports: [{port: 9000}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: app
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: app}
+      template:
+        metadata:
+          labels: {app: app}
+        spec:
+          terminationGracePeriodSeconds: 30
+          containers:
+            - name: app
+              image: busybox:1.37
+              env:
+                - name: POD
+                  valueFrom: {fieldRef: {fieldPath: metadata.name}}
+              command:
+                - sh
+                - -c
+                - |
+                  flush() { echo "finishing the last batch"; sleep 2; echo "flush from $POD" | nc -w 2 127.0.0.1 9000 && echo "flushed" || echo "flush failed"; exit 0; }
+                  trap flush TERM
+                  echo "working"
+                  while true; do sleep 1; done
+            - name: proxy
+              image: alpine/socat:1.8.0.3
+              args: ["TCP-LISTEN:9000,fork,reuseaddr", "TCP:collector:9000"]
+  waitFor: [pod/collector, deployment/app]
+solution:
+  notes: |
+    When a Pod stops, every regular container gets SIGTERM at the same time. `socat` exits immediately, while the
+    app spends two seconds finishing its batch and then finds nothing listening on `localhost:9000`: the flush is
+    lost on every rollout or drain.
+
+    A **native sidecar** (an init container with `restartPolicy: Always`) fixes the ordering on both ends: it starts
+    before the main containers (and must be running for them to start), and at shutdown it's only stopped after all
+    main containers have exited. Move `proxy` there, unchanged. Before native sidecars, the workaround was a
+    `preStop` sleep on the proxy, guessing how long the app needs.
+  script: |
+    kubectl patch deployment app -n "$KC_NS" --type json -p '[
+      {"op":"remove","path":"/spec/template/spec/containers/1"},
+      {"op":"add","path":"/spec/template/spec/initContainers","value":[{"name":"proxy","image":"alpine/socat:1.8.0.3","restartPolicy":"Always","args":["TCP-LISTEN:9000,fork,reuseaddr","TCP:collector:9000"]}]}]'
+    kubectl rollout status deployment/app -n "$KC_NS" --timeout=180s
+checks:
+  - name: a stopped app Pod delivers its final flush
+    type: script
+    timeout: 90s
+    run: |
+      p=$(kubectl get pods -n "$KC_NS" -l app=app --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+      [ -n "$p" ] || { echo "no app Pod is running"; exit 1; }
+      kubectl delete pod "$p" -n "$KC_NS" --wait=false > /dev/null
+      for _ in $(seq 1 10); do
+        kubectl exec -n "$KC_NS" collector -- grep -x "flush from $p" /data/flushes > /dev/null 2>&1 && exit 0
+        sleep 1
+      done
+      echo "the collector never got the final flush of $p"; exit 1
+  - name: the proxy is still its own container, and the app's shutdown is unchanged
+    type: script
+    run: |
+      n=$(kubectl get deployment app -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[*].name} {.spec.template.spec.initContainers[*].name}')
+      case " $n " in *" app "*) ;; *) echo "container app is gone"; exit 1 ;; esac
+      case " $n " in *" proxy "*) ;; *) echo "container proxy is gone"; exit 1 ;; esac
+      c=$(kubectl get deployment app -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[?(@.name=="app")].command[2]}')
+      echo "$c" | grep 'sleep 2; echo "flush from' > /dev/null || { echo "the app's shutdown was changed"; exit 1; }
+  - name: app has 2 available replicas
+    resource: deployments
+    objName: app
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2

@@ -1,0 +1,137 @@
+id: deploy-037
+title: CI said deployed. It wasn't.
+category: workloads
+resource: deployments
+type: troubleshoot
+difficulty: 4
+tags: [ckad]
+prereqs: [deploy-009]
+description: |
+  The CI pipeline deploys `app` in `kc-deploy-037` by running `deploy.sh` (in your workspace) with the image in
+  `$IMAGE`. Yesterday's release of `nginx:1.28-alpine` went green, the release notes went out, and production is
+  still serving the old version: the pipeline reports success as soon as `kubectl apply` returns, whatever happens
+  to the rollout. (Yesterday someone typed the tag wrong.)
+
+  1. Ship the release for real: `app` fully rolled out on **`nginx:1.28-alpine`**, 2 available replicas.
+  2. Fix `deploy.sh` so the pipeline tells the truth: it exits **non-zero within 25 seconds** when the rollout
+     doesn't complete, and exits **0** once it does. Make the Deployment itself report a stuck rollout too: it
+     marks it as failed after at most **20 seconds** without progress.
+hints:
+  - "`kubectl rollout status deployment/app` and `kubectl get rs`: what is the new ReplicaSet doing, and which image does it want?"
+  - "`kubectl apply` only says the API server accepted the object. `kubectl rollout status --timeout=...` waits for the rollout and exits non-zero if it fails or times out."
+  - "`spec.progressDeadlineSeconds` makes the controller set `Progressing=False` (`ProgressDeadlineExceeded`) when a rollout stalls, which also ends `rollout status` with an error."
+docs:
+  - title: "Deployments: failed deployment"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
+    summary: progressDeadlineSeconds and how a stalled rollout is reported
+    explain: deployments.spec.progressDeadlineSeconds
+  - title: kubectl rollout status
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_status/
+    summary: Wait for a rollout and fail when it doesn't complete
+files:
+  deploy.sh: |
+    #!/bin/sh
+    # CI: deploy app with the image in $IMAGE.
+    set -e
+    sed "s|IMAGE|$IMAGE|" "$(dirname "$0")/app.yaml" | kubectl apply -n kc-deploy-037 -f -
+    echo "deployed $IMAGE"
+  app.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: app
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: app}
+      template:
+        metadata:
+          labels: {app: app}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: app
+              image: IMAGE
+setup:
+  script: |
+    chmod +x "$KC_WORKSPACE/deploy.sh"
+    sed "s|IMAGE|nginx:1.27-alpine|" "$KC_WORKSPACE/app.yaml" | kubectl apply -n "$KC_NS" -f - > /dev/null
+    kubectl rollout status deployment/app -n "$KC_NS" --timeout=120s > /dev/null
+    # Yesterday's release, as CI ran it.
+    sed "s|IMAGE|nginx:1.28-alpnie|" "$KC_WORKSPACE/app.yaml" | kubectl apply -n "$KC_NS" -f - > /dev/null
+    sleep 5
+solution:
+  notes: |
+    `kubectl apply` returns as soon as the API server stores the new spec; the rollout happens afterwards. With a
+    bad tag the new ReplicaSet's Pods sit in `ImagePullBackOff`, the old ones keep serving (that's what a rolling
+    update is for), and nothing failed from CI's point of view.
+
+    Ship it with the right tag (`IMAGE=nginx:1.28-alpine ./deploy.sh` after fixing the script), and make the
+    pipeline wait for the result: `kubectl rollout status deployment/app -n kc-deploy-037 --timeout=25s` after the
+    apply, with `set -e` so a failure fails the job. Add `progressDeadlineSeconds: 20` to the Deployment (in
+    `app.yaml`, so every deploy keeps it): a stalled rollout then gets `Progressing=False`
+    (`ProgressDeadlineExceeded`), visible in dashboards and alerts, and `rollout status` stops waiting at once.
+  script: |
+    cat > "$KC_WORKSPACE/deploy.sh" <<'SH'
+    #!/bin/sh
+    # CI: deploy app with the image in $IMAGE, and wait for the rollout.
+    set -e
+    sed "s|IMAGE|$IMAGE|" "$(dirname "$0")/app.yaml" | kubectl apply -n kc-deploy-037 -f -
+    kubectl rollout status deployment/app -n kc-deploy-037 --timeout=25s
+    echo "deployed $IMAGE"
+    SH
+    chmod +x "$KC_WORKSPACE/deploy.sh"
+    sed -i 's/^  replicas: 2$/  replicas: 2\n  progressDeadlineSeconds: 20/' "$KC_WORKSPACE/app.yaml"
+    shim=$(mktemp -d)
+    if [ -n "${KC_CONTEXT:-}" ]; then
+      printf '#!/bin/sh\nexec %s --context "%s" "$@"\n' "$(type -P kubectl)" "$KC_CONTEXT" > "$shim/kubectl"
+      chmod +x "$shim/kubectl"
+    fi
+    PATH="$shim:$PATH" IMAGE=nginx:1.28-alpine sh "$KC_WORKSPACE/deploy.sh"
+checks:
+  - name: app is fully rolled out on nginx:1.28-alpine
+    resource: deployments
+    objName: app
+    timeout: 120s
+    assert:
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.28-alpine
+      - path: .status.updatedReplicas
+        equals: 2
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.replicas
+        equals: 2
+  - name: the Deployment reports a stall after at most 20 seconds
+    resource: deployments
+    objName: app
+    assert:
+      - path: .spec.progressDeadlineSeconds
+        lte: 20
+  - name: deploy.sh fails within 25 seconds on a broken release
+    type: script
+    run: |
+      # deploy.sh runs as a child process: give it kubectl with the configured context.
+      shim=$(mktemp -d)
+      if [ -n "${KC_CONTEXT:-}" ]; then
+        printf '#!/bin/sh\nexec %s --context "%s" "$@"\n' "$(type -P kubectl)" "$KC_CONTEXT" > "$shim/kubectl"
+        chmod +x "$shim/kubectl"
+      fi
+      export PATH="$shim:$PATH"
+      start=$(date +%s)
+      if IMAGE=nginx:kc-tag-that-does-not-exist timeout 28 sh "$KC_WORKSPACE/deploy.sh" > /dev/null 2>&1; then
+        echo "deploy.sh reported success for an image that doesn't exist"; exit 1
+      fi
+      took=$(( $(date +%s) - start ))
+      [ "$took" -le 26 ] || { echo "deploy.sh took ${took}s to fail"; exit 1; }
+  - name: deploy.sh succeeds on a good release (and puts nginx:1.28-alpine back)
+    type: script
+    run: |
+      # deploy.sh runs as a child process: give it kubectl with the configured context.
+      shim=$(mktemp -d)
+      if [ -n "${KC_CONTEXT:-}" ]; then
+        printf '#!/bin/sh\nexec %s --context "%s" "$@"\n' "$(type -P kubectl)" "$KC_CONTEXT" > "$shim/kubectl"
+        chmod +x "$shim/kubectl"
+      fi
+      export PATH="$shim:$PATH"
+      IMAGE=nginx:1.28-alpine timeout 28 sh "$KC_WORKSPACE/deploy.sh" > /dev/null 2>&1 || { echo "deploy.sh failed for nginx:1.28-alpine"; exit 1; }

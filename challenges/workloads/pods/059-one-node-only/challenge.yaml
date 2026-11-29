@@ -1,0 +1,148 @@
+id: pods-059
+title: It only crashes on one node
+category: workloads
+resource: pods
+resources: [daemonsets, nodes]
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+requires: [node-changes, multi-worker]
+prereqs: [ds-003]
+description: |
+  Deployment `app` in `kc-pods-059` runs one replica on each worker node. The replica on one node works; the one on
+  the other node crash-loops with `node agent not ready`. Same image, same spec, same Deployment. The app talks to
+  a per-node agent, DaemonSet `agent`, through a directory on the node.
+
+  Make **both** replicas run, still one per worker node. One of the workers is a dedicated storage node with a
+  taint for it: that taint stays, and `app` itself doesn't need to tolerate it.
+hints:
+  - "Compare the two nodes, not the two Pods: `kubectl get pods -o wide` for `app` and for `agent`. How many agent Pods are there, and on which nodes?"
+  - "`kubectl describe daemonset agent` and `kubectl describe node <node>` (Taints). A DaemonSet only places Pods on nodes whose taints it tolerates."
+  - "Give the agent a toleration for the storage node's taint. The app replica there starts working once the agent writes its file (after its crash back-off, or right away if you delete that Pod; `rollout restart` hangs here, because the required anti-affinity leaves no node for the extra Pod)."
+docs:
+  - title: DaemonSet
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+    summary: How DaemonSet Pods are scheduled, including taints and the tolerations added by default
+    explain: daemonsets.spec.template.spec.tolerations
+  - title: Taints and Tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    summary: How taints keep Pods off a node unless they tolerate them
+setup:
+  script: |
+    ws=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}')
+    set -- $ws
+    [ $# -ge 2 ] || { echo "this challenge needs 2 workers"; exit 1; }
+    storage=$2
+    kubectl create configmap kc-pods-059-node -n kube-system --from-literal=node="$storage" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl taint node "$storage" kc-pods-059/storage=dedicated:NoSchedule --overwrite > /dev/null
+    # A token per setup, so a file left on a node by an earlier run never counts as a live agent.
+    kubectl create configmap agent-token -n "$KC_NS" --from-literal=token="$(date +%s)-$RANDOM" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: agent
+    spec:
+      selector:
+        matchLabels: {app: agent}
+      template:
+        metadata:
+          labels: {app: agent}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: agent
+              image: busybox:1.37
+              command: [sh, -c, 'echo "$NODE $TOKEN" > /run/kc-pods-059/agent.ready; trap "rm -f /run/kc-pods-059/agent.ready; exit 0" TERM; while true; do sleep 1; done']
+              env:
+                - name: NODE
+                  valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+                - name: TOKEN
+                  valueFrom: {configMapKeyRef: {name: agent-token, key: token}}
+              volumeMounts: [{name: run, mountPath: /run/kc-pods-059}]
+          volumes:
+            - name: run
+              hostPath: {path: /run/kc-pods-059, type: DirectoryOrCreate}
+    YAML
+    kubectl rollout status daemonset/agent -n "$KC_NS" --timeout=120s > /dev/null
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: app
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: app}
+      template:
+        metadata:
+          labels: {app: app}
+        spec:
+          terminationGracePeriodSeconds: 1
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - {key: node-role.kubernetes.io/control-plane, operator: DoesNotExist}
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector: {matchLabels: {app: app}}
+          tolerations:
+            - {key: kc-pods-059/storage, operator: Exists, effect: NoSchedule}
+          containers:
+            - name: app
+              image: busybox:1.37
+              command: [sh, -c, 'f=/run/kc-pods-059/agent.ready; [ "\$(cat \$f 2>/dev/null)" = "\$NODE \$TOKEN" ] || { echo "node agent not ready"; exit 1; }; echo "agent found on \$NODE"; while true; do sleep 5; [ -f \$f ] || exit 1; done']
+              env:
+                - name: NODE
+                  valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+                - name: TOKEN
+                  valueFrom: {configMapKeyRef: {name: agent-token, key: token}}
+              volumeMounts: [{name: run, mountPath: /run/kc-pods-059, readOnly: true}]
+          volumes:
+            - name: run
+              hostPath: {path: /run/kc-pods-059, type: DirectoryOrCreate}
+    YAML
+    for _ in $(seq 1 40); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=app --field-selector=spec.nodeName="$storage" -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' 2>/dev/null || true)
+      [ "${r:-0}" -ge 1 ] && break
+      sleep 3
+    done
+    [ "${r:-0}" -ge 1 ] || { echo "the app replica on $storage doesn't crash"; exit 1; }
+solution:
+  notes: |
+    The app replica on the storage node waits for a file the node agent writes into a host directory, and there's
+    no agent there: the node carries the taint `kc-pods-059/storage=dedicated:NoSchedule` and DaemonSet `agent`
+    doesn't tolerate it (`kubectl get pods -o wide` shows one agent for two workers). DaemonSets only get default
+    tolerations for node conditions (not-ready, disk pressure...), never for your own taints.
+
+    The app tolerates the taint, so it lands there and crashes. Add the toleration to the agent: node agents usually
+    tolerate everything they must run under (`operator: Exists`), since their job is to be on every node.
+  script: |
+    kubectl patch daemonset agent -n "$KC_NS" --type merge -p '{"spec":{"template":{"spec":{"tolerations":[{"key":"kc-pods-059/storage","operator":"Exists","effect":"NoSchedule"}]}}}}'
+    kubectl rollout status daemonset/agent -n "$KC_NS" --timeout=120s
+    # A rollout restart would hang: required anti-affinity leaves no node for the surge Pod.
+    kubectl delete pods -n "$KC_NS" -l app=app --wait=false
+    kubectl rollout status deployment/app -n "$KC_NS" --timeout=120s
+checks:
+  - name: both app replicas run, one per worker node
+    type: script
+    timeout: 120s
+    run: |
+      nodes=$(kubectl get pods -n "$KC_NS" -l app=app -o jsonpath='{range .items[*]}{.spec.nodeName} {.status.containerStatuses[0].ready}{"\n"}{end}')
+      ready=$(echo "$nodes" | awk '$2 == "true" {print $1}' | sort -u | grep -c . || true)
+      [ "$ready" = 2 ] || { echo "app is ready on $ready node(s): $(echo $nodes)"; exit 1; }
+  - name: the storage node keeps its taint
+    type: script
+    run: |
+      n=$(kubectl get configmap kc-pods-059-node -n kube-system -o jsonpath='{.data.node}')
+      t=$(kubectl get node "$n" -o jsonpath='{range .spec.taints[*]}{.key}={.value}:{.effect}{" "}{end}')
+      case "$t" in *kc-pods-059/storage=dedicated:NoSchedule*) ;; *) echo "node $n lost its storage taint"; exit 1 ;; esac
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl taint node "$n" kc-pods-059/storage- > /dev/null 2>&1 || true
+    done
+    kubectl delete configmap kc-pods-059-node -n kube-system --ignore-not-found > /dev/null

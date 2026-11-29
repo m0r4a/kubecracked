@@ -5,7 +5,7 @@ resource: deployments
 resources:
 - limitranges
 type: troubleshoot
-difficulty: 7
+difficulty: 6
 tags:
 - cka
 - ckad

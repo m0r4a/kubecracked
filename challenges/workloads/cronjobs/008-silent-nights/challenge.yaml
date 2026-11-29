@@ -5,7 +5,7 @@ resource: cronjobs
 resources: [jobs, configmaps]
 type: troubleshoot
 difficulty: 6
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [cj-002, cj-003]
 description: |
   CronJob `nightly-report` in `kc-cj-008` should send a report every night at 02:30. Nobody has received one for

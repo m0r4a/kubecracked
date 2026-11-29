@@ -5,7 +5,7 @@ resource: pods
 resources: [deployments]
 type: troubleshoot
 difficulty: 5
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-027]
 description: |
   Every rollout of Deployment `worker` in `kc-pods-037` takes minutes, and `kubectl delete pod` on one of its Pods

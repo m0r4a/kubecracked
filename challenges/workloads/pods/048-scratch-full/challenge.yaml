@@ -5,7 +5,7 @@ resource: pods
 resources: [deployments, endpointslices]
 type: incident
 difficulty: 5
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-026]
 description: |
   Deployment `uploader` in `kc-pods-048` (2 replicas) stages uploads in a memory-backed scratch volume at

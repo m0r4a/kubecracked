@@ -1,0 +1,114 @@
+id: pods-058
+title: Hardened overnight, down by morning
+category: workloads
+resource: pods
+resources: [namespaces, deployments]
+type: incident
+difficulty: 5
+tags: [cka, ckad, cks]
+prereqs: [pods-023]
+description: |
+  Last night the security team raised Pod Security enforcement on namespace `kc-pods-058` from `baseline` to
+  `restricted`. Nothing broke at first. This morning a node was recycled, Deployment `api` lost its Pods, and
+  none came back: `api` has 0 available replicas and Pod `client` gets nothing from `http://api`.
+
+  Restore service now: `api` has **2 available replicas** and `client` gets its page from `http://api`. You choose
+  the mitigation, but the namespace must keep enforcing **at least `baseline`**: switching Pod Security off is
+  not acceptable. Don't delete or recreate the Deployment.
+hints:
+  - "The Deployment can't make Pods, so the reason is on its ReplicaSet: `kubectl describe rs -l app=api`."
+  - "Admission rejects the new Pods with `violates PodSecurity \"restricted:latest\"` and lists every missing setting. Running Pods are never evicted by a label change, which is why nothing broke until they were replaced."
+  - "Two ways out: add what `restricted` asks for to the Pod template (the image already runs as a non-root user), or lower `pod-security.kubernetes.io/enforce` back to `baseline` for now and keep `restricted` as `warn`/`audit` while the team fixes the manifest."
+docs:
+  - title: Pod Security Admission
+    url: https://kubernetes.io/docs/concepts/security/pod-security-admission/
+    summary: The namespace labels for enforce, audit and warn, and when they are evaluated
+    explain: namespaces.metadata.labels
+  - title: Pod Security Standards
+    url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+    summary: What baseline and restricted require, field by field
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: api
+              image: nginxinc/nginx-unprivileged:1.27-alpine
+              ports: [{containerPort: 8080}]
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: api
+    spec:
+      selector: {app: api}
+      ports: [{port: 80, targetPort: 8080}]
+  waitFor: [deployment/api]
+  script: |
+    kubectl get deployment api -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.api-uid"
+    kubectl run client -n "$KC_NS" --image=busybox:1.37 --overrides='{"spec":{"terminationGracePeriodSeconds":1,"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"client","image":"busybox:1.37","command":["sleep","86400"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' > /dev/null
+    kubectl wait pod/client -n "$KC_NS" --for=condition=Ready --timeout=120s
+    kubectl label namespace "$KC_NS" pod-security.kubernetes.io/enforce=restricted --overwrite > /dev/null 2>&1
+    # The node recycling: api loses its Pods.
+    kubectl delete pods -n "$KC_NS" -l app=api --wait=true > /dev/null
+    sleep 5
+    a=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+    [ "${a:-0}" = 0 ] || { echo "api Pods came back despite restricted"; exit 1; }
+solution:
+  notes: |
+    Pod Security Admission checks Pods when they're **created**. Raising `enforce` to `restricted` didn't touch
+    the running Pods (the label change only warns about them), so the problem stayed hidden until the Pods were
+    replaced; then the ReplicaSet's creations were rejected (`kubectl describe rs`).
+
+    Both mitigations are valid during an incident:
+
+    - **Comply**: add `runAsNonRoot: true`, `seccompProfile: RuntimeDefault`, `allowPrivilegeEscalation: false`
+      and `capabilities.drop: [ALL]`. This image already runs as UID 101, so it works with no other change, and
+      the namespace stays `restricted`.
+    - **Step back**: `enforce=baseline` with `warn=restricted` and `audit=restricted` restores service at once and
+      keeps the violations visible until the manifest is fixed.
+
+    A safer way to raise the level next time: set `warn`/`audit` to the new level first, fix what they report,
+    then raise `enforce` (or test it with `kubectl label --dry-run=server`).
+  script: |
+    kubectl patch deployment api -n "$KC_NS" --type strategic -p '{"spec":{"template":{"spec":{"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"api","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}}}'
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+checks:
+  - name: api has 2 available replicas
+    resource: deployments
+    objName: api
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+  - name: client gets api's page
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", http://api]
+    output:
+      contains: nginx
+  - name: the namespace still enforces at least baseline
+    resource: namespaces
+    objName: kc-pods-058
+    namespace: ""
+    assert:
+      - path: '.metadata.labels.pod-security\.kubernetes\.io/enforce'
+        in: [baseline, restricted]
+        message: Pod Security must keep enforcing baseline or restricted
+  - name: api is the original Deployment
+    type: script
+    run: |
+      uid=$(kubectl get deployment api -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment api is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.api-uid")" ] || { echo "api was deleted and recreated"; exit 1; }

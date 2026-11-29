@@ -4,7 +4,7 @@ category: workloads
 resource: deployments
 type: fix
 difficulty: 4
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [deploy-002]
 description: |
   You're about to ship a small change to Deployment `web` in `kc-deploy-032`: `web.yaml` in your workspace now

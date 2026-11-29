@@ -4,7 +4,7 @@ category: workloads
 resource: pods
 type: imperative
 difficulty: 3
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-002]
 description: |
   Pod `cache` in `kc-pods-046` has an admin page on port **8081** that only listens on the Pod's **localhost**:

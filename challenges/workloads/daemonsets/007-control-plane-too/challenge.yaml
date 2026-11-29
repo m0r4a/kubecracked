@@ -1,5 +1,5 @@
 id: ds-007
-title: No agent on the control plane
+title: It tolerates the control plane, the old one
 category: workloads
 resource: daemonsets
 resources:
@@ -11,13 +11,15 @@ tags:
 prereqs:
 - ds-001
 description: |
-  DaemonSet `node-agent` in `kc-ds-007` collects logs from every node, but there's no agent on the control plane
-  node, so its logs are missing.
+  DaemonSet `node-agent` in `kc-ds-007` collects logs from every node. Its manifest comes from the cluster the team
+  ran before upgrading, and it already tolerates the control plane's taint, as every node agent should. Yet there's
+  no agent on the control plane node, so its logs are missing.
 
   Make `node-agent` run, Ready, on **every** node of the cluster, control plane included. Don't change the nodes.
 hints:
-- '`kubectl describe node` on the control plane: what keeps ordinary Pods off it?'
-- A taint. The DaemonSet's Pods need a toleration for it.
+- '`kubectl describe node` on the control plane shows its taint. Compare it, letter by letter, with the toleration in the DaemonSet.'
+- Kubernetes 1.24 and older tainted control plane nodes with `node-role.kubernetes.io/master`; current versions use `node-role.kubernetes.io/control-plane`. A toleration only matches its own key.
+- Add a toleration for `node-role.kubernetes.io/control-plane` (keeping the old one is harmless).
 docs:
 - title: Taints and tolerations
   url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
@@ -40,6 +42,10 @@ setup:
           labels: {app: node-agent}
         spec:
           terminationGracePeriodSeconds: 1
+          tolerations:
+            - key: node-role.kubernetes.io/master
+              operator: Exists
+              effect: NoSchedule
           containers:
             - name: agent
               image: busybox:1.37
@@ -48,11 +54,13 @@ setup:
   - daemonset/node-agent
 solution:
   notes: |
-    Control plane nodes carry the taint `node-role.kubernetes.io/control-plane:NoSchedule`, and DaemonSets only tolerate
-    a few taints by themselves (not-ready, unreachable, disk pressure...), not that one. Node agents (log shippers, CNI,
-    monitoring) add a toleration for it, or tolerate everything with `operator: Exists`.
+    The DaemonSet tolerates `node-role.kubernetes.io/master`, the taint control plane nodes carried until Kubernetes
+    1.24. Since 1.25 they're tainted `node-role.kubernetes.io/control-plane:NoSchedule`, and a toleration only matches
+    its own key, so the agent is still kept off. DaemonSets tolerate a few taints by themselves (not-ready,
+    unreachable, disk pressure...), never this one. Add the current key, or tolerate everything with a bare
+    `operator: Exists`, as many node agents do. Old manifests and Helm charts still carry the `master` key.
   script: |
-    kubectl patch daemonset node-agent -n "$KC_NS" --type json -p '[{"op":"add","path":"/spec/template/spec/tolerations","value":[{"key":"node-role.kubernetes.io/control-plane","operator":"Exists","effect":"NoSchedule"}]}]'
+    kubectl patch daemonset node-agent -n "$KC_NS" --type json -p '[{"op":"add","path":"/spec/template/spec/tolerations/-","value":{"key":"node-role.kubernetes.io/control-plane","operator":"Exists","effect":"NoSchedule"}}]'
     kubectl rollout status daemonset/node-agent -n "$KC_NS" --timeout=120s
 checks:
 - name: node-agent is Ready on every node

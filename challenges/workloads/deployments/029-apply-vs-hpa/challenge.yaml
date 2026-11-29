@@ -5,7 +5,7 @@ resource: deployments
 resources: [horizontalpodautoscalers]
 type: troubleshoot
 difficulty: 6
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [hpa-001]
 description: |
   Deployment `web` in `kc-deploy-029` is scaled by HorizontalPodAutoscaler `web` (never fewer than **4** replicas).

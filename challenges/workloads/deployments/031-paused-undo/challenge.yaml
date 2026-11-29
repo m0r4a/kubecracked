@@ -4,7 +4,7 @@ category: workloads
 resource: deployments
 type: rollback
 difficulty: 4
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [deploy-004]
 description: |
   Release `v2` of Deployment `shop` in `kc-deploy-031` was rolled out with a canary step: the rollout was paused

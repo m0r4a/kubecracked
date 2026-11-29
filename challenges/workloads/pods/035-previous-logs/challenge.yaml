@@ -4,7 +4,7 @@ category: workloads
 resource: pods
 type: troubleshoot
 difficulty: 3
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-010]
 description: |
   Pod `billing` in `kc-pods-035` crashed once a few minutes ago and has been running fine since. The on-call

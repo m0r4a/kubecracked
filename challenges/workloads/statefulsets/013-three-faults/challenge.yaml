@@ -1,0 +1,141 @@
+id: sts-013
+title: A StatefulSet that was never stateful
+category: workloads
+resource: statefulsets
+resources: [services, persistentvolumeclaims]
+type: troubleshoot
+difficulty: 6
+tags: [cka, ckad]
+requires: [default-storage]
+prereqs: [sts-007]
+description: |
+  StatefulSet `kv` in `kc-sts-013` was written from scratch for a new key-value store, and nothing about it works
+  yet: no replica has started, and the clients can't find its members. Its manifest is `kv.yaml` in your
+  workspace. Each member must be reachable at its own stable name, `kv-<N>.kv.kc-sts-013.svc.cluster.local`, and
+  keep its data on its own volume from the cluster's default StorageClass.
+
+  Make it work: **3 ready replicas**, each answering its own name from Pod `client`
+  (`wget -qO- http://kv-0.kv.kc-sts-013.svc.cluster.local` answers `kv-0`, and so on), each with its own bound
+  `data` volume mounted at `/data`. Keep the headless Service called `kv`. Nothing is stored yet, so anything can
+  be recreated.
+hints:
+  - "Start with why no Pod exists or why the first one is stuck: `kubectl describe statefulset kv`, `kubectl get pvc`, `kubectl describe pvc`."
+  - "Three separate problems: the claims ask for a StorageClass that doesn't exist, the StatefulSet's `serviceName` doesn't name the Service that exists, and that Service selects no Pods (`kubectl get endpointslices -l kubernetes.io/service-name=kv`)."
+  - "`serviceName` and `volumeClaimTemplates` can't be changed on a StatefulSet: fix `kv.yaml`, delete the StatefulSet and its Pending claims, and create it again. The Service's selector can be fixed in place."
+docs:
+  - title: StatefulSets
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+    summary: Stable network identities through a headless Service, and volumeClaimTemplates
+    explain: statefulsets.spec.serviceName
+  - title: "DNS for Services and Pods: Pods"
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#pods
+    summary: How a Pod gets a DNS name from its hostname, subdomain and a matching headless Service
+files:
+  kv.yaml: |
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: kv
+    spec:
+      serviceName: kv-headless
+      replicas: 3
+      selector:
+        matchLabels: {app: kv}
+      template:
+        metadata:
+          labels: {app: kv}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: kv
+              image: nginx:1.27-alpine
+              command: [sh, -c, 'hostname > /data/member; cp /data/member /usr/share/nginx/html/index.html; exec nginx -g "daemon off;"']
+              readinessProbe:
+                httpGet: {path: /, port: 80}
+                periodSeconds: 2
+              volumeMounts: [{name: data, mountPath: /data}]
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            storageClassName: fast-ssd
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests: {storage: 1Gi}
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: kv
+    spec:
+      clusterIP: None
+      selector: {app: key-value}
+      ports: [{name: http, port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [pod/client]
+  script: |
+    kubectl apply -n "$KC_NS" -f "$KC_WORKSPACE/kv.yaml" > /dev/null
+    sleep 5
+    p=$(kubectl get pvc data-kv-0 -n "$KC_NS" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+    [ "$p" = Pending ] || { echo "data-kv-0 is ${p:-missing}"; exit 1; }
+solution:
+  notes: |
+    Three faults, each hiding the next:
+
+    1. **Storage**: the claims ask for StorageClass `fast-ssd`, which doesn't exist, so `data-kv-0` stays Pending
+       and `kv-0` never starts (and with `OrderedReady`, neither do the others).
+    2. **Identity**: `serviceName: kv-headless` sets every Pod's DNS subdomain. The Service is called `kv`, so the
+       names `kv-N.kv...` are never created.
+    3. **Discovery**: Service `kv` selects `app: key-value`; the Pods are `app: kv`. A headless Service only
+       publishes records for the Pods it selects.
+
+    `serviceName` and `volumeClaimTemplates` are immutable: fix `kv.yaml` (`serviceName: kv`, drop
+    `storageClassName` or use the default class), delete the StatefulSet and the Pending claims, and apply it again.
+    Fix the Service's selector in place. The members then start in order and resolve at their stable names.
+  script: |
+    sed -i 's/serviceName: kv-headless/serviceName: kv/; /storageClassName: fast-ssd/d' "$KC_WORKSPACE/kv.yaml"
+    kubectl delete statefulset kv -n "$KC_NS" --wait=true
+    kubectl delete pvc data-kv-0 data-kv-1 data-kv-2 -n "$KC_NS" --ignore-not-found --wait=true
+    kubectl patch service kv -n "$KC_NS" -p '{"spec":{"selector":{"app":"kv"}}}'
+    kubectl apply -n "$KC_NS" -f "$KC_WORKSPACE/kv.yaml"
+    kubectl rollout status statefulset/kv -n "$KC_NS" --timeout=240s
+checks:
+  - name: kv has 3 ready replicas
+    resource: statefulsets
+    objName: kv
+    timeout: 180s
+    assert:
+      - path: .status.readyReplicas
+        equals: 3
+  - name: each member answers at its own stable name
+    type: script
+    timeout: 90s
+    run: |
+      for i in 0 1 2; do
+        got=$(kubectl exec -n "$KC_NS" client -- wget -qO- -T 3 "http://kv-$i.kv.kc-sts-013.svc.cluster.local" 2>&1 || true)
+        [ "$got" = "kv-$i" ] || { echo "kv-$i.kv.kc-sts-013.svc.cluster.local answered: ${got:-nothing}"; exit 1; }
+      done
+  - name: each member has its own bound data volume at /data
+    type: script
+    run: |
+      for i in 0 1 2; do
+        p=$(kubectl get pvc "data-kv-$i" -n "$KC_NS" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+        [ "$p" = Bound ] || { echo "claim data-kv-$i is ${p:-missing}"; exit 1; }
+        m=$(kubectl exec -n "$KC_NS" "kv-$i" -- cat /data/member 2>/dev/null || true)
+        [ "$m" = "kv-$i" ] || { echo "kv-$i has no data volume of its own at /data"; exit 1; }
+      done
+  - name: the headless Service is still called kv
+    resource: services
+    objName: kv
+    assert:
+      - path: .spec.clusterIP
+        equals: None

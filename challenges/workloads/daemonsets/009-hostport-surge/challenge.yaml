@@ -3,7 +3,7 @@ title: The new agent can't find a free port
 category: workloads
 resource: daemonsets
 type: troubleshoot
-difficulty: 6
+difficulty: 5
 tags: [cka]
 prereqs: [ds-006]
 description: |

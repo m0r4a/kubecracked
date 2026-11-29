@@ -1,0 +1,132 @@
+id: pods-055
+title: Sent, every time, received never
+category: workloads
+resource: pods
+resources: [deployments, services]
+type: troubleshoot
+difficulty: 6
+tags: [cka, ckad]
+prereqs: [pods-021]
+description: |
+  Deployment `reporter` in `kc-pods-055` sends a report over UDP every two seconds to
+  `collector.kc-pods-055.svc.cluster.local`, port 5140. Its logs say `sent report N` every time, but the
+  `collector` Pod hasn't received anything since the collector was redeployed last week. From inside
+  `reporter`, `nslookup` returns the collector's current address, and the collector listens fine: a UDP
+  datagram sent to it by hand arrives.
+
+  Make the collector receive `reporter`'s reports again (they're appended to `/data/reports` in the
+  `collector` Pod). Don't change the collector or its Service.
+hints:
+  - "UDP never says it failed: the sender's logs are useless here. Look at the packets themselves. `kubectl debug -it <reporter pod> --image=nicolaka/netshoot:v0.14 --target=reporter -- tcpdump -ni any udp port 5140` shows where they really go."
+  - "Compare the destination address in tcpdump with the collector Service's ClusterIP. DNS isn't the only thing that turns a name into an address inside a Pod."
+  - "Look at `/etc/hosts` in the reporter container, and at where its content comes from in the Pod spec (`hostAliases`)."
+docs:
+  - title: Debug Running Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+    summary: Add an ephemeral debug container with your own tools to a running Pod
+  - title: Adding entries to Pod /etc/hosts with HostAliases
+    url: https://kubernetes.io/docs/tasks/network/customize-hosts-file-for-pods/
+    summary: How hostAliases write fixed name-to-address entries into a Pod's /etc/hosts
+    explain: pods.spec.hostAliases
+  - title: Debug Services
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+    summary: Step by step checks for traffic that doesn't reach a Service's Pods
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: collector
+      labels: {app: collector}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: collector
+          image: alpine/socat:1.8.0.3
+          args: ["-u", "UDP-RECV:5140,reuseaddr", "OPEN:/data/reports,creat,append"]
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - {name: data, emptyDir: {}}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: collector
+    spec:
+      selector: {app: collector}
+      ports: [{port: 5140, protocol: UDP}]
+  waitFor: [pod/collector]
+  script: |
+    # The address the collector Service had before it was redeployed: create a Service, keep its IP, delete it.
+    kubectl create service clusterip collector-old -n "$KC_NS" --tcp=5140:5140 > /dev/null
+    old=$(kubectl get svc collector-old -n "$KC_NS" -o jsonpath='{.spec.clusterIP}')
+    kubectl delete svc collector-old -n "$KC_NS" > /dev/null
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: reporter
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: reporter}
+      template:
+        metadata:
+          labels: {app: reporter}
+        spec:
+          terminationGracePeriodSeconds: 1
+          # Pinned during a DNS outage, "temporarily".
+          hostAliases:
+            - ip: "$old"
+              hostnames: [collector.kc-pods-055.svc.cluster.local]
+          containers:
+            - name: reporter
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - |
+                  i=0
+                  while true; do
+                    i=\$((i+1))
+                    echo "report \$i from \$(hostname)" | nc -u -w 1 collector.kc-pods-055.svc.cluster.local 5140
+                    echo "sent report \$i"
+                    sleep 2
+                  done
+    YAML
+    kubectl rollout status deployment/reporter -n "$KC_NS" --timeout=120s
+    sleep 6
+    n=$(kubectl exec -n "$KC_NS" collector -- sh -c 'cat /data/reports 2>/dev/null | wc -l')
+    [ "$n" = 0 ] || { echo "the collector already gets reports"; exit 1; }
+solution:
+  notes: |
+    UDP is fire-and-forget: `nc -u` "sends" whether or not anything receives, so the reporter logs success.
+    `tcpdump` in an ephemeral netshoot container (`kubectl debug -it <pod> --image=nicolaka/netshoot:v0.14
+    --target=reporter -- tcpdump -ni any udp port 5140`) shows the datagrams leaving for an address that is not
+    the collector Service's ClusterIP.
+
+    `nslookup` asks the DNS server directly, but normal programs resolve names through `/etc/hosts` first, and
+    the Pod's `hostAliases` pinned the collector's name to its **old** ClusterIP during a DNS outage. That
+    address belongs to no Service anymore, so the packets are dropped silently. Remove `hostAliases` from the
+    Deployment; the new Pod resolves the name through the cluster DNS and the reports arrive.
+  script: |
+    kubectl patch deployment reporter -n "$KC_NS" --type json -p '[{"op":"remove","path":"/spec/template/spec/hostAliases"}]'
+    kubectl rollout status deployment/reporter -n "$KC_NS" --timeout=120s
+checks:
+  - name: the collector receives new reports
+    type: script
+    timeout: 90s
+    run: |
+      a=$(kubectl exec -n "$KC_NS" collector -- sh -c 'cat /data/reports 2>/dev/null | wc -l')
+      sleep 7
+      b=$(kubectl exec -n "$KC_NS" collector -- sh -c 'cat /data/reports 2>/dev/null | wc -l')
+      [ "$b" -gt "$a" ] || { echo "no new reports reached the collector in 7 seconds"; exit 1; }
+      kubectl exec -n "$KC_NS" collector -- tail -1 /data/reports | grep '^report [0-9]* from reporter-' > /dev/null || { echo "the last line in /data/reports isn't from reporter"; exit 1; }
+  - name: the collector and its Service are unchanged
+    type: script
+    run: |
+      for kind in pod/collector service/collector; do
+        kubectl get "$kind" -n "$KC_NS" > /dev/null 2>&1 || { echo "$kind is gone"; exit 1; }
+      done
+      sel=$(kubectl get service collector -n "$KC_NS" -o jsonpath='{.spec.selector.app} {.spec.ports[0].port}/{.spec.ports[0].protocol}')
+      [ "$sel" = "collector 5140/UDP" ] || { echo "Service collector was changed ($sel)"; exit 1; }

@@ -3,7 +3,7 @@ title: Canary with a partitioned rollout
 category: workloads
 resource: statefulsets
 type: imperative
-difficulty: 6
+difficulty: 4
 tags: [cka, ckad]
 prereqs: [sts-001]
 description: |

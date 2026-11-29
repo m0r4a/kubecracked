@@ -3,7 +3,7 @@ title: One bad index shouldn't sink the batch
 category: workloads
 resource: jobs
 type: fix
-difficulty: 6
+difficulty: 5
 tags: [ckad]
 prereqs: [job-005]
 description: |

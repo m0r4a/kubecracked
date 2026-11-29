@@ -4,8 +4,8 @@ category: workloads
 resource: pods
 resources: [deployments, services]
 type: troubleshoot
-difficulty: 6
-tags: [ckad, cka]
+difficulty: 5
+tags: [cka, ckad]
 prereqs: [pods-014]
 description: |
   Service `db` in `kc-pods-036` is down for planned maintenance (its Deployment is scaled to 0) and will be for

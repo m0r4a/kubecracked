@@ -5,7 +5,7 @@ resource: cronjobs
 resources: [deployments, jobs, serviceaccounts]
 type: incident
 difficulty: 5
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [cj-003]
 description: |
   Deployment `checkout` in `kc-cj-007` keeps dropping to **0 replicas**. Every time someone scales it back to 3,

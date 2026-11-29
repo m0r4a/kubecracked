@@ -1,0 +1,106 @@
+id: pods-061
+title: More CPU now, more memory on the next start
+category: workloads
+resource: pods
+type: imperative
+difficulty: 5
+tags: [ckad]
+prereqs: [pods-022]
+description: |
+  Pod `cache` in `kc-pods-061` sizes its cache from its memory limit **once, at startup** (it serves the limit it
+  read at `http://localhost:8080`), while CPU it uses as it comes. It's short of both, and it can't be deleted or
+  recreated: other systems track it by UID. Its resize policy already says how each resource must be applied.
+
+  Resize it **in place** to **500m CPU** and **256Mi memory** (requests and limits, so it stays `Guaranteed`). When
+  you're done, the container has restarted **exactly once** (the memory change needs it, the CPU change doesn't),
+  and the cache reports the new memory limit.
+hints:
+  - "`kubectl get pod cache -o yaml`: look at `spec.containers[0].resizePolicy` and `status.containerStatuses[0].resources`. A Pod's resources are changed through its `resize` subresource."
+  - "`kubectl patch pod cache --subresource resize --patch '{\"spec\":{\"containers\":[{\"name\":\"cache\",\"resources\":{...}}]}}'`. `RestartContainer` restarts just that container; `NotRequired` applies the change live."
+  - "Watch `restartCount` and the Pod's `PodResizePending`/`PodResizeInProgress` conditions. Doing CPU and memory in one patch is fine: the container restarts once."
+docs:
+  - title: Resize CPU and Memory Resources assigned to Containers
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/
+    summary: In-place resize through the resize subresource, resizePolicy and resize status
+    explain: pods.spec.containers.resizePolicy
+  - title: Pod Quality of Service Classes
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/
+    summary: Why a resize can't change a Pod's QoS class
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: cache
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: cache
+          image: busybox:1.37
+          command: [sh, -c, 'mkdir -p /www; echo "memory limit $(cat /sys/fs/cgroup/memory.max)" > /www/index.html; exec httpd -f -p 8080 -h /www']
+          resizePolicy:
+            - {resourceName: cpu, restartPolicy: NotRequired}
+            - {resourceName: memory, restartPolicy: RestartContainer}
+          resources:
+            requests: {cpu: 200m, memory: 128Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+  waitFor: [pod/cache]
+  script: |
+    kubectl get pod cache -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.uid"
+solution:
+  notes: |
+    Since Kubernetes 1.33, a running Pod's CPU and memory can be changed through the `resize` subresource, without
+    recreating it. `resizePolicy` says how the kubelet applies each resource: `NotRequired` changes the cgroup
+    live (fine for CPU, which the app just uses), `RestartContainer` restarts that container (needed here, because
+    the app reads its memory limit only at startup). One patch with both resources costs one restart.
+
+    ```
+    kubectl patch pod cache --subresource resize --patch \
+      '{"spec":{"containers":[{"name":"cache","resources":{"requests":{"cpu":"500m","memory":"256Mi"},"limits":{"cpu":"500m","memory":"256Mi"}}}]}}'
+    ```
+
+    `status.containerStatuses[0].resources` shows what's actually applied. Keeping requests equal to limits keeps
+    the Pod `Guaranteed`: a resize that would change the QoS class is rejected.
+  script: |
+    kubectl patch pod cache -n "$KC_NS" --subresource resize --patch '{"spec":{"containers":[{"name":"cache","resources":{"requests":{"cpu":"500m","memory":"256Mi"},"limits":{"cpu":"500m","memory":"256Mi"}}}]}}'
+    for _ in $(seq 1 40); do
+      m=$(kubectl get pod cache -n "$KC_NS" -o jsonpath='{.status.containerStatuses[0].resources.limits.memory}')
+      [ "$m" = 256Mi ] && break
+      sleep 2
+    done
+    kubectl wait pod/cache -n "$KC_NS" --for=condition=Ready --timeout=60s
+checks:
+  - name: cache is the same Pod
+    type: script
+    run: |
+      uid=$(kubectl get pod cache -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "cache is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.uid")" ] || { echo "cache was deleted and recreated"; exit 1; }
+  - name: the container runs with 500m CPU and 256Mi memory, still Guaranteed
+    resource: pods
+    objName: cache
+    timeout: 60s
+    assert:
+      - path: .status.containerStatuses[0].resources.limits.cpu
+        equals: 500m
+      - path: .status.containerStatuses[0].resources.limits.memory
+        equals: 256Mi
+      - path: .status.containerStatuses[0].resources.requests.cpu
+        equals: 500m
+      - path: .status.containerStatuses[0].resources.requests.memory
+        equals: 256Mi
+      - path: .status.qosClass
+        equals: Guaranteed
+  - name: the container restarted exactly once
+    resource: pods
+    objName: cache
+    assert:
+      - path: .status.containerStatuses[0].restartCount
+        equals: 1
+        message: one restart for the memory change, none for CPU
+  - name: the cache reports the new memory limit
+    type: exec
+    pod: cache
+    timeout: 30s
+    command: [wget, -qO-, -T, "3", http://localhost:8080]
+    output:
+      equals: memory limit 268435456

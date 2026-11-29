@@ -5,7 +5,7 @@ resource: jobs
 resources: [pods]
 type: troubleshoot
 difficulty: 5
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [job-001, pods-018]
 description: |
   Job `export` in `kc-job-014` exports a table and writes its progress to a log file; a second container,

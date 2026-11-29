@@ -1,0 +1,162 @@
+id: pods-054
+title: It dies before saying a word
+category: workloads
+resource: pods
+resources: [deployments, configmaps]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+prereqs: [pods-021]
+description: |
+  Deployment `web` in `kc-pods-054` crash-loops since its configuration was reorganised. Its start script
+  checks the configuration quietly and exits with code 1 when it's wrong: `kubectl logs` and
+  `kubectl logs --previous` are empty, and the container dies too fast to `kubectl exec` into it.
+
+  Find what's wrong and fix it, so that `web` has **2 available replicas** and Pod `client` gets its page
+  from `http://web`. Keep `web`'s start script as it is. Don't leave any debugging Pod behind.
+hints:
+  - "You need the container's filesystem and its tools while the real command isn't running. `kubectl debug` can make a copy of a Pod with a different command for one container: see `kubectl debug --help`, `--copy-to`."
+  - "`kubectl debug <pod> --copy-to=web-debug --container=web -it -- sh` starts a copy where `web` runs a shell instead. Inside, run the check the start script runs (`nginx -t`) and read what it says."
+  - "The error names a file that doesn't exist where nginx expects it. Compare the ConfigMap's keys with the path in the main config. Delete the copy when you're done."
+docs:
+  - title: Debug Running Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+    summary: Ephemeral containers, and copying a Pod with a changed command or image
+  - title: Debug Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+    summary: What to look at when a Pod crashes, and when the logs aren't enough
+  - title: "ConfigMaps: using ConfigMaps as files"
+    url: https://kubernetes.io/docs/concepts/configuration/configmap/#using-configmaps-as-files-from-a-pod
+    summary: Each key of a ConfigMap becomes a file named after the key
+    explain: pods.spec.volumes.configMap.items
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      nginx.conf: |
+        events {}
+        http {
+          include /etc/nginx/site/site.conf;
+        }
+      site-main.conf: |
+        server {
+          listen 80;
+          default_type text/plain;
+          location / { return 200 "web ok\n"; }
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              command:
+                - sh
+                - -c
+                - |
+                  # Check the configuration quietly, then serve.
+                  nginx -t -c /etc/nginx/site/nginx.conf > /dev/null 2>&1 || exit 1
+                  exec nginx -c /etc/nginx/site/nginx.conf -g 'daemon off;'
+              volumeMounts:
+                - {name: conf, mountPath: /etc/nginx/site}
+          volumes:
+            - name: conf
+              configMap: {name: web-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+    spec:
+      selector: {app: web}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [pod/client]
+  script: |
+    for _ in $(seq 1 40); do
+      r=$(kubectl get pods -n "$KC_NS" -l app=web -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')
+      case "$r" in *[1-9]*) break ;; esac
+      sleep 3
+    done
+    case "$r" in *[1-9]*) ;; *) echo "web didn't crash"; exit 1 ;; esac
+    kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].command[2]}' > "$KC_WORKSPACE/.script"
+solution:
+  notes: |
+    The start script hides `nginx -t`'s output, so there's nothing to read in the logs, and the container exits
+    before `kubectl exec` can reach it. `kubectl debug web-xxx --copy-to=web-debug --container=web -it -- sh`
+    creates a copy of the Pod (same image, volumes and settings) whose `web` container runs a shell. There,
+    `nginx -t -c /etc/nginx/site/nginx.conf` prints the real error:
+    `open() "/etc/nginx/site/site.conf" failed (2: No such file or directory)`.
+
+    Each ConfigMap key becomes a file with the key's name, and the key is `site-main.conf`. Rename the key to
+    `site.conf` (or change the `include`), then restart the Deployment: a ConfigMap change doesn't restart Pods.
+    The copy has no labels by default (`--keep-labels=false`), so it never took Service traffic or got adopted
+    by the ReplicaSet; delete it when you're done.
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: web-conf
+    data:
+      nginx.conf: |
+        events {}
+        http {
+          include /etc/nginx/site/site.conf;
+        }
+      site.conf: |
+        server {
+          listen 80;
+          default_type text/plain;
+          location / { return 200 "web ok\n"; }
+        }
+    YAML
+    kubectl rollout restart deployment/web -n "$KC_NS"
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+checks:
+  - name: web has 2 available replicas
+    resource: deployments
+    objName: web
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+  - name: client gets web's page
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", http://web]
+    output:
+      contains: web ok
+  - name: web's start script is unchanged
+    type: script
+    run: |
+      now=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].command[2]}')
+      [ "$now" = "$(cat "$KC_WORKSPACE/.script")" ] || { echo "web's start script was changed"; exit 1; }
+  - name: no debugging Pod is left
+    type: script
+    run: |
+      left=$(kubectl get pods -n "$KC_NS" -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.ownerReferences[0].kind}{"\n"}{end}' | awk '$2 != "ReplicaSet" && $1 != "client" {print $1}')
+      [ -z "$left" ] || { echo "left behind: $(echo $left)"; exit 1; }

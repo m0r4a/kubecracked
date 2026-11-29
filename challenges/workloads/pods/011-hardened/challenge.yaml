@@ -3,7 +3,7 @@ title: A hardened Pod
 category: workloads
 resource: pods
 type: build
-difficulty: 5
+difficulty: 4
 tags: [cka, ckad, cks]
 prereqs: [pods-001]
 description: |

@@ -5,7 +5,7 @@ resource: pods
 resources: [deployments, configmaps]
 type: troubleshoot
 difficulty: 6
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-010, pods-012, pods-015]
 description: |
   Deployment `reporter` in `kc-pods-040` was written in a hurry and has never run. Each time someone fixed what

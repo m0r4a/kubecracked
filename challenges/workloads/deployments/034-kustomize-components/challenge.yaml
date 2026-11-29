@@ -4,7 +4,7 @@ category: workloads
 resource: deployments
 type: build
 difficulty: 5
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [deploy-015]
 description: |
   `app/` in your workspace has a base Deployment `web` and three overlays: `overlays/dev`, `overlays/staging`

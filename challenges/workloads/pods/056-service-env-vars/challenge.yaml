@@ -1,0 +1,154 @@
+id: pods-056
+title: A variable nobody set
+category: workloads
+resource: pods
+resources: [services, deployments]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+prereqs: [pods-003, svc-001]
+description: |
+  Deployment `worker` in `kc-pods-056` has run for months. It reads the cache's port from the environment
+  variable `CACHE_PORT` and uses `6380` when the variable isn't set (nobody ever set it). Yesterday the platform
+  team created Service **`cache`** in the namespace, and since then the routine rollout of `worker` never
+  finishes: the new Pod crash-loops, while the old Pods keep working.
+
+  Get the rollout done: `worker` has **2 available, up-to-date replicas** whose logs say `cache ok on 6380`.
+  Keep Service `cache` as it is (other apps use it), and keep `worker`'s command.
+hints:
+  - "Compare an old Pod with the new one: `kubectl logs` of the crashing Pod, and `kubectl exec <old pod> -- env | grep CACHE`. Who sets the variable in the new Pod?"
+  - "For every Service in the namespace, the kubelet injects Docker-link style variables into containers started after the Service exists: `CACHE_SERVICE_HOST`, `CACHE_PORT=tcp://<ip>:6380` and more."
+  - "Turn the injection off for the Pod (`enableServiceLinks: false` in the template), or set `CACHE_PORT` explicitly in `env`: an explicit variable wins over an injected one."
+docs:
+  - title: "Service: environment variables"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables
+    summary: The variables the kubelet injects into containers for every Service of the namespace
+    explain: pods.spec.enableServiceLinks
+  - title: Define Environment Variables for a Container
+    url: https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/
+    summary: Setting env on a container, and how explicit values are used
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: cache-conf
+    data:
+      default.conf: |
+        server { listen 6380; default_type text/plain; return 200 "cache\n"; }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: cache
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: cache}
+      template:
+        metadata:
+          labels: {app: cache}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: cache
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: cache-conf}
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: worker
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: worker}
+      template:
+        metadata:
+          labels: {app: worker}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: worker
+              image: busybox:1.37
+              command:
+                - sh
+                - -c
+                - |
+                  port=${CACHE_PORT:-6380}
+                  case "$port" in ""|*[!0-9]*) echo "invalid CACHE_PORT: $port"; exit 1 ;; esac
+                  while true; do
+                    if nc -z -w 2 cache.$NS.svc.cluster.local "$port"; then echo "cache ok on $port"; else echo "cache unreachable on $port"; fi
+                    sleep 3
+                  done
+              env:
+                - name: NS
+                  valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+  waitFor: [deployment/cache, deployment/worker]
+  script: |
+    # The old Pods started before Service cache existed, so they have no CACHE_* variables.
+    kubectl apply -n "$KC_NS" -f - > /dev/null <<'YAML'
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: cache
+    spec:
+      selector: {app: cache}
+      ports: [{port: 6380}]
+    YAML
+    kubectl get service cache -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.cache-uid"
+    kubectl get deployment worker -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].command[2]}' > "$KC_WORKSPACE/.command"
+    kubectl rollout restart deployment/worker -n "$KC_NS" > /dev/null
+    for _ in $(seq 1 40); do
+      bad=$(kubectl get pods -n "$KC_NS" -l app=worker -o jsonpath='{range .items[*]}{.status.containerStatuses[0].restartCount}{"\n"}{end}' | awk '$1 > 0' | grep -c . || true)
+      [ "$bad" -ge 1 ] && break
+      sleep 3
+    done
+    [ "$bad" -ge 1 ] || { echo "the new worker Pod doesn't crash"; exit 1; }
+solution:
+  notes: |
+    The kubelet injects Docker-link style variables for every Service of the namespace into each container it
+    starts: for Service `cache` on port 6380 that's `CACHE_SERVICE_HOST`, `CACHE_SERVICE_PORT` and
+    `CACHE_PORT=tcp://10.96.x.y:6380`, among others. `worker` reads `CACHE_PORT` as a plain number, so every Pod
+    started after the Service existed got `tcp://...` and exited. The old Pods started before it and never saw
+    the variable, which is why only the rollout broke (with maxUnavailable rounding to 0, the old Pods keep
+    serving while the new one crash-loops).
+
+    Two fixes keep the Service and the command: `enableServiceLinks: false` in the Pod template (nothing relies on
+    these variables when cluster DNS exists), or an explicit `CACHE_PORT: "6380"` in `env`, which wins over the
+    injected one. A variable name that matches `<SERVICE NAME>_PORT` is a trap for any app.
+  script: |
+    kubectl patch deployment worker -n "$KC_NS" --type merge -p '{"spec":{"template":{"spec":{"enableServiceLinks":false}}}}'
+    kubectl rollout status deployment/worker -n "$KC_NS" --timeout=120s
+checks:
+  - name: worker has 2 available, up-to-date replicas
+    resource: deployments
+    objName: worker
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .status.updatedReplicas
+        equals: 2
+      - path: .status.replicas
+        equals: 2
+  - name: the worker Pods reach the cache on 6380
+    type: script
+    timeout: 30s
+    run: |
+      for p in $(kubectl get pods -n "$KC_NS" -l app=worker --field-selector=status.phase=Running -o name); do
+        last=$(kubectl logs "$p" -n "$KC_NS" --tail=1 2>/dev/null)
+        [ "$last" = "cache ok on 6380" ] || { echo "${p#pod/} says: ${last:-nothing}"; exit 1; }
+      done
+  - name: Service cache and worker's command are unchanged
+    type: script
+    run: |
+      uid=$(kubectl get service cache -n "$KC_NS" -o jsonpath='{.metadata.uid}' 2>/dev/null)
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.cache-uid")" ] || { echo "Service cache was deleted or recreated"; exit 1; }
+      port=$(kubectl get service cache -n "$KC_NS" -o jsonpath='{.spec.ports[0].port}')
+      [ "$port" = 6380 ] || { echo "Service cache's port was changed"; exit 1; }
+      cmd=$(kubectl get deployment worker -n "$KC_NS" -o jsonpath='{.spec.template.spec.containers[0].command[2]}')
+      [ "$cmd" = "$(cat "$KC_WORKSPACE/.command")" ] || { echo "worker's command was changed"; exit 1; }

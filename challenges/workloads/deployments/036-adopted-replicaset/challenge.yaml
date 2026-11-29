@@ -1,0 +1,183 @@
+id: deploy-036
+title: The admin console keeps vanishing
+category: workloads
+resource: deployments
+resources: [replicasets]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+prereqs: [rs-001]
+description: |
+  The admin console of `kc-deploy-036` runs from an old ReplicaSet manifest, `web-admin`, behind Service
+  `web-admin`. Since the public site was moved to Deployment `web` this morning, the console keeps
+  disappearing: scale `web-admin` back to 2 and within seconds its Pods are terminated again. Nobody touches
+  it, and `web` itself is fine.
+
+  Make the admin console run **2 ready replicas that stay up**, serving its page through Service `web-admin`
+  for Pod `client`, independently of `web`. Don't change Deployment `web` (it's the public site; its selector
+  stays as it is), and make sure nothing besides `web`'s own Pods carries the label `app: web` afterwards, so
+  this can't happen again.
+hints:
+  - "Who scales `web-admin` down? `kubectl get rs web-admin -o yaml` and look at `metadata.ownerReferences`, then `kubectl describe deployment web` (its events and its list of ReplicaSets)."
+  - "A Deployment owns every ReplicaSet whose labels match its selector, adopting orphans it finds, and scales every ReplicaSet that isn't its current template down to 0 as an \"old revision\". `web`'s selector is `app: web`."
+  - "A ReplicaSet's selector is immutable. Give the console its own labels: replace `web-admin` with a Deployment (or ReplicaSet) whose labels don't match `app: web`, and keep Service `web-admin` selecting it."
+docs:
+  - title: "Deployments: label selector updates"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates
+    summary: Why selectors must not overlap between controllers, and what happens if they do
+    explain: deployments.spec.selector
+  - title: "ReplicaSet: how a ReplicaSet works"
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/#how-a-replicaset-works
+    summary: Owner references, and how controllers acquire objects that match their selector
+  - title: Owners and Dependents
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/
+    summary: ownerReferences, and how controllers adopt and release objects
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: admin-conf
+    data:
+      default.conf: |
+        server { listen 80; default_type text/plain; location / { return 200 "admin console\n"; } }
+    ---
+    apiVersion: apps/v1
+    kind: ReplicaSet
+    metadata:
+      name: web-admin
+      labels: {app: web, role: admin}
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web, role: admin}
+      template:
+        metadata:
+          labels: {app: web, role: admin}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: admin
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: admin-conf}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: web-admin
+    spec:
+      selector: {role: admin}
+      ports: [{port: 80}]
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [pod/client]
+  script: |
+    for _ in $(seq 1 30); do
+      [ "$(kubectl get rs web-admin -n "$KC_NS" -o jsonpath='{.status.readyReplicas}')" = 2 ] && break
+      sleep 2
+    done
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web}
+      template:
+        metadata:
+          labels: {app: web, role: public}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: web, image: nginx:1.27-alpine}
+    YAML
+    kubectl rollout status deployment/web -n "$KC_NS" --timeout=120s
+    kubectl get deployment web -n "$KC_NS" -o jsonpath='{.metadata.uid}' > "$KC_WORKSPACE/.web-uid"
+    for _ in $(seq 1 30); do
+      [ "$(kubectl get rs web-admin -n "$KC_NS" -o jsonpath='{.spec.replicas}')" = 0 ] && break
+      sleep 2
+    done
+    [ "$(kubectl get rs web-admin -n "$KC_NS" -o jsonpath='{.spec.replicas}')" = 0 ] || { echo "web didn't adopt web-admin"; exit 1; }
+solution:
+  notes: |
+    A Deployment manages every ReplicaSet that matches its selector. `web-admin` was an orphan ReplicaSet with
+    `app: web`, so `web` adopted it (it has an ownerReference to `web` now) and, since its template isn't
+    `web`'s current one, scaled it to 0 as an old revision. Every manual scale-up is undone at the next sync.
+
+    Selectors are immutable, so give the console labels of its own. Delete the ReplicaSet and recreate the
+    console as a Deployment with `app: web-admin` (and `role: admin`, which the Service selects). The Service
+    keeps working, and `web` no longer matches anything of the console's. Controllers must never share a
+    selector: Kubernetes doesn't stop you, the controllers just fight.
+  script: |
+    kubectl delete rs web-admin -n "$KC_NS"
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web-admin
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: web-admin}
+      template:
+        metadata:
+          labels: {app: web-admin, role: admin}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: admin
+              image: nginx:1.27-alpine
+              volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+          volumes:
+            - name: conf
+              configMap: {name: admin-conf}
+    YAML
+    kubectl rollout status deployment/web-admin -n "$KC_NS" --timeout=120s
+checks:
+  - name: client gets the admin console through web-admin
+    type: exec
+    pod: client
+    timeout: 60s
+    command: [wget, -qO-, -T, "3", http://web-admin]
+    output:
+      contains: admin console
+  - name: the console keeps 2 ready replicas
+    type: script
+    timeout: 60s
+    run: |
+      for i in 1 2 3; do
+        r=0
+        for p in $(kubectl get pods -n "$KC_NS" -l role=admin -o name); do
+          d=$(kubectl get "$p" -n "$KC_NS" -o jsonpath='{.metadata.deletionTimestamp}' 2>/dev/null || true)
+          s=$(kubectl get "$p" -n "$KC_NS" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+          [ -z "$d" ] && [ "$s" = True ] && r=$((r+1))
+        done
+        [ "$r" = 2 ] || { echo "the console has $r ready Pods"; exit 1; }
+        sleep 5
+      done
+  - name: web is unchanged
+    type: script
+    run: |
+      uid=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.metadata.uid}') || { echo "Deployment web is gone"; exit 1; }
+      [ "$uid" = "$(cat "$KC_WORKSPACE/.web-uid")" ] || { echo "web was deleted and recreated"; exit 1; }
+      sel=$(kubectl get deployment web -n "$KC_NS" -o jsonpath='{.spec.selector.matchLabels}')
+      [ "$sel" = '{"app":"web"}' ] || { echo "web's selector changed: $sel"; exit 1; }
+  - name: only web's own Pods and ReplicaSets carry app=web
+    type: script
+    run: |
+      for kind in replicasets pods; do
+        bad=$(kubectl get "$kind" -n "$KC_NS" -l app=web -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.labels.role}{"\n"}{end}' | awk '$2 != "public" {print $1}')
+        [ -z "$bad" ] || { echo "$kind with app=web that aren't web's: $(echo $bad)"; exit 1; }
+      done

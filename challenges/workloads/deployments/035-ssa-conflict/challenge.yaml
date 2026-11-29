@@ -1,0 +1,125 @@
+id: deploy-035
+title: Git says one thing, the cluster another
+category: workloads
+resource: deployments
+type: troubleshoot
+difficulty: 6
+tags: [cka, ckad]
+prereqs: [deploy-032]
+description: |
+  Deployment `api` in `kc-deploy-035` is deployed by a GitOps pipeline that runs
+  `kubectl apply --server-side --field-manager=gitops -f api.yaml`. Your workspace's `api.yaml` is the file in
+  Git. Since last night the pipeline fails with `Apply failed with 2 conflicts`. During an incident, someone
+  changed the live Deployment by hand: they raised the memory limit to `256Mi` (that fixed real OOM kills:
+  **keep it**) and set `LOG_LEVEL` to `debug` (temporary: it must go back to what Git says).
+
+  Make Git and the cluster agree again:
+
+  - `api.yaml` keeps the memory fix, and the live `api` has memory limit `256Mi` and `LOG_LEVEL=info`.
+  - The pipeline's exact command, **without** `--force-conflicts`, works again: the `gitops` manager owns
+    every field in `api.yaml` and nobody else holds a conflicting claim.
+  - `api` keeps 2 available replicas.
+hints:
+  - "Read the conflict: `kubectl apply --server-side --field-manager=gitops -f api.yaml --dry-run=server`. Who owns which field? `kubectl get deploy api -o yaml --show-managed-fields`."
+  - "Server-side apply tracks an owner per field. A manager that applies a value someone else set gets a conflict; `--force-conflicts` takes the field over. Do that once, on purpose, after Git has the values you want."
+  - "Put `memory: 256Mi` in `api.yaml`, then run the pipeline's command with `--force-conflicts` once. Afterwards the same command without it must pass."
+docs:
+  - title: Server-Side Apply
+    url: https://kubernetes.io/docs/reference/using-api/server-side-apply/
+    summary: Field ownership, managers, conflicts and how to resolve them
+    explain: deployments.metadata.managedFields
+  - title: Declarative management with kubectl apply
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/
+    summary: How kubectl apply decides what to change, client-side and server-side
+files:
+  api.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: api
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: api}
+      template:
+        metadata:
+          labels: {app: api}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: api
+              image: nginx:1.27-alpine
+              env:
+                - name: LOG_LEVEL
+                  value: info
+              resources:
+                requests:
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi
+setup:
+  script: |
+    kubectl apply --server-side --field-manager=gitops -n "$KC_NS" -f "$KC_WORKSPACE/api.yaml"
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+    # The hand edit during the incident.
+    kubectl patch deployment api -n "$KC_NS" --field-manager=kubectl-edit -p \
+      '{"spec":{"template":{"spec":{"containers":[{"name":"api","env":[{"name":"LOG_LEVEL","value":"debug"}],"resources":{"limits":{"memory":"256Mi"}}}]}}}}'
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+    if kubectl apply --server-side --field-manager=gitops -n "$KC_NS" -f "$KC_WORKSPACE/api.yaml" --dry-run=server > /dev/null 2>&1; then
+      echo "the pipeline's apply doesn't conflict"; exit 1
+    fi
+solution:
+  notes: |
+    With server-side apply every field has an owner (`metadata.managedFields`). `gitops` owned the memory limit
+    and `LOG_LEVEL`; the hand edit (`kubectl-edit`) changed both, so it owns them now. When `gitops` applies a
+    different value for a field another manager owns, the API server refuses with a conflict instead of
+    silently overwriting someone's change.
+
+    Decide per field: the memory limit was a real fix, so put `256Mi` in `api.yaml` (Git must hold it, or the
+    next apply would revert it); `LOG_LEVEL` goes back to `info`. Then apply once with `--force-conflicts`:
+    `gitops` takes `LOG_LEVEL` back and `kubectl-edit` loses it. On the memory limit both managers now hold the same
+    value, so they share it: shared ownership is not a conflict. From then on the plain pipeline command works.
+    Forcing blindly would have reverted the memory fix and brought the OOM kills back.
+  script: |
+    sed -i 's/memory: 128Mi/memory: 256Mi/' "$KC_WORKSPACE/api.yaml"
+    kubectl apply --server-side --field-manager=gitops --force-conflicts -n "$KC_NS" -f "$KC_WORKSPACE/api.yaml"
+    kubectl rollout status deployment/api -n "$KC_NS" --timeout=120s
+checks:
+  - name: the pipeline's command works without --force-conflicts
+    type: script
+    timeout: 30s
+    run: |
+      out=$(kubectl apply --server-side --field-manager=gitops -n "$KC_NS" -f "$KC_WORKSPACE/api.yaml" --dry-run=server 2>&1) || { echo "$(echo "$out" | head -3 | tr '\n' ' ')"; exit 1; }
+  - name: api.yaml keeps the memory fix
+    type: file
+    path: api.yaml
+    select: {kind: Deployment}
+    assert:
+      - path: '.spec.template.spec.containers[?(@.name=="api")].resources.limits.memory'
+        equals: 256Mi
+        message: Git must hold the memory fix, or the next apply reverts it
+  - name: the live api has memory limit 256Mi and LOG_LEVEL=info
+    resource: deployments
+    objName: api
+    assert:
+      - path: '.spec.template.spec.containers[?(@.name=="api")].resources.limits.memory'
+        equals: 256Mi
+      - path: '.spec.template.spec.containers[?(@.name=="api")].env[?(@.name=="LOG_LEVEL")].value'
+        equals: info
+  - name: no manager besides gitops owns the edited fields
+    type: script
+    run: |
+      # Sharing a field with the same value (the memory limit, now 256Mi in Git too) is no conflict.
+      # Holding LOG_LEVEL's value would be: it differs from Git.
+      edit=$(kubectl get deployment api -n "$KC_NS" --show-managed-fields -o jsonpath='{.metadata.managedFields[?(@.manager=="kubectl-edit")].fieldsV1}')
+      case "$edit" in *'"f:value"'*) echo "kubectl-edit still owns LOG_LEVEL's value"; exit 1 ;; esac
+      owners=$(kubectl get deployment api -n "$KC_NS" --show-managed-fields -o jsonpath='{range .metadata.managedFields[*]}{.manager}{" "}{.operation}{"\n"}{end}')
+      echo "$owners" | grep '^gitops Apply' > /dev/null || { echo "gitops doesn't own api anymore"; exit 1; }
+      exit 0
+  - name: api has 2 available replicas
+    resource: deployments
+    objName: api
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2

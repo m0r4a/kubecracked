@@ -1,0 +1,96 @@
+id: deploy-022
+title: Numbers and booleans where strings go
+category: workloads
+resource: deployments
+type: fix
+difficulty: 3
+tags: [cka, ckad]
+prereqs: [deploy-002]
+description: |
+  `solution.yaml` in your workspace deploys version 2 of `catalog` in `kc-deploy-022`, with two new settings for
+  the app, and `kubectl apply` rejects it.
+
+  Fix and apply it: Deployment `catalog` with 2 available replicas of `nginx:1.27-alpine`, whose container `web`
+  sees the environment variables **`PORT=8080`** and **`CACHE=no`** (the text `no`, as the app expects it).
+hints:
+  - "Read the error: which Go type does the field want, and which one did it get? Fix it and apply again: the server stops at the first problem."
+  - "An environment variable's `value` is always a string. In YAML, `8080` is a number, and `no` (like `yes`, `on`, `off`) is a boolean."
+  - "Quote them: `value: \"8080\"` and `value: \"no\"`."
+docs:
+  - title: Define Environment Variables for a Container
+    url: https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/
+    summary: How env entries are written, and that their values are strings
+    explain: pods.spec.containers.env.value
+  - title: Deployments
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+    summary: Creating and updating a Deployment from a manifest
+files:
+  solution.yaml: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: catalog
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: catalog}
+      template:
+        metadata:
+          labels: {app: catalog, version: v2}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              env:
+                - name: PORT
+                  value: 8080
+                - name: CACHE
+                  value: no
+solution:
+  notes: |
+    `env[].value` is a string, and the API server decodes strictly:
+    `cannot unmarshal number into Go struct field EnvVar...value of type string`. YAML guessed a type for each
+    unquoted scalar: `8080` is a number, and `no` is a boolean (YAML 1.1, which Kubernetes manifests use, also
+    reads `yes`, `on`, `off`, `y` and `n` that way). The server reports one decoding error at a time, so the second
+    one only shows up after fixing the first.
+
+    Quote both values. Writing `false` instead of `no` wouldn't help: it's still a boolean, and `"false"` isn't what
+    the app expects.
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: catalog
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: catalog}
+      template:
+        metadata:
+          labels: {app: catalog, version: v2}
+        spec:
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              env:
+                - name: PORT
+                  value: "8080"
+                - name: CACHE
+                  value: "no"
+checks:
+  - name: catalog has 2 available replicas of nginx:1.27-alpine
+    resource: deployments
+    objName: catalog
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: container web sees PORT=8080 and CACHE=no
+    type: exec
+    selector: app=catalog
+    container: web
+    command: [sh, -c, 'echo "$PORT $CACHE"']
+    output:
+      equals: 8080 no

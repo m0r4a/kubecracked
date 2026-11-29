@@ -7,7 +7,7 @@ resources:
 - resourcequotas
 - deployments
 type: incident
-difficulty: 7
+difficulty: 6
 tags:
 - cka
 - ckad

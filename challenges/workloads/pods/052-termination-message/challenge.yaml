@@ -5,7 +5,7 @@ resource: pods
 resources: [jobs]
 type: build
 difficulty: 3
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-010]
 description: |
   Job `migrate` in `kc-pods-052` fails, and the on-call dashboard only shows **why a container ended** from the

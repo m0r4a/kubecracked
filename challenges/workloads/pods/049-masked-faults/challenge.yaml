@@ -5,7 +5,7 @@ resource: pods
 resources: [deployments, services, configmaps]
 type: troubleshoot
 difficulty: 7
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-040]
 description: |
   Deployment `ledger` in `kc-pods-049` has never served a single request. It's a small web app (busybox `httpd`)

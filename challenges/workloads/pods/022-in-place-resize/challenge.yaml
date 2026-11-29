@@ -3,7 +3,7 @@ title: More CPU without a restart
 category: workloads
 resource: pods
 type: imperative
-difficulty: 5
+difficulty: 4
 tags: [cka, ckad]
 prereqs: [pods-001]
 description: |

@@ -6,7 +6,7 @@ resources:
 - services
 - configmaps
 type: build
-difficulty: 7
+difficulty: 5
 tags:
 - cka
 - ckad

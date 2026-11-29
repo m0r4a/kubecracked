@@ -4,7 +4,7 @@ category: workloads
 resource: pods
 type: imperative
 difficulty: 2
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-029]
 description: |
   Pod `storefront` in `kc-pods-047` serves the shop with nginx. A database migration starts in five minutes and

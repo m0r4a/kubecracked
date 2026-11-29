@@ -5,7 +5,7 @@ resource: statefulsets
 resources: [services, pods]
 type: build
 difficulty: 5
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [sts-001]
 description: |
   A 6-member ring of `shard` servers is moving between clusters, half at a time. Members 0, 1 and 2 stay in the old

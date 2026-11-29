@@ -5,7 +5,7 @@ resource: pods
 resources: [deployments]
 type: troubleshoot
 difficulty: 5
-tags: [ckad, cka]
+tags: [cka, ckad]
 prereqs: [pods-041]
 description: |
   Last week the platform team "right-sized" every Deployment in `kc-pods-050`. Since then the Pods of Deployment

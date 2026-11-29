@@ -3,7 +3,7 @@ title: Debug a container without a shell
 category: workloads
 resource: pods
 type: imperative
-difficulty: 4
+difficulty: 3
 tags: [cka, ckad]
 prereqs: [pods-001]
 description: |
