@@ -1,0 +1,4 @@
+apiVersion: v2
+name: api
+description: The platform's api (vendored, don't edit)
+version: 0.3.0

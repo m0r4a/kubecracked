@@ -41,12 +41,11 @@ checks:
     assert:
       - path: .info.status
         equals: deployed
-  - name: Service type is ClusterIP
-    type: helm
-    release: broken
-    query: allValues
+  - name: Service broken-kc-web is a ClusterIP
+    resource: services
+    objName: broken-kc-web
     assert:
-      - path: .service.type
+      - path: .spec.type
         equals: ClusterIP
   - name: The workload is available
     resource: deployments

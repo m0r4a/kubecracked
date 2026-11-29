@@ -5,7 +5,7 @@ resource: releases
 resources: [charts, deployments]
 type: troubleshoot
 difficulty: 6
-tags: [ckad, cka]
+tags: [cka, ckad]
 requires: [helm]
 prereqs: [helm-008]
 description: |

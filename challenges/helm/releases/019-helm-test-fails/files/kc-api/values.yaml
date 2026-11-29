@@ -1,0 +1,4 @@
+replicas: 2
+service:
+  # 1.1.0: the Service moves to port 8080, as the new ingress expects.
+  port: 8080

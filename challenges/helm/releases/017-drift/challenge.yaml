@@ -1,0 +1,99 @@
+id: helm-022
+title: Helm says deployed, the cluster disagrees
+category: helm
+resource: releases
+resources: [deployments, configmaps]
+type: troubleshoot
+difficulty: 6
+tags: [cka, ckad]
+requires: [helm]
+prereqs: [helm-002]
+description: |
+  Release `shop` in `kc-helm-022` (chart `kc-shop` 1.4.0, in your workspace as `./kc-shop`) shows `deployed`,
+  but a security audit found that the live objects no longer match what Helm deployed: several fields were
+  changed by hand during last week's incidents. One of them turned authentication off. And now the routine
+  `helm upgrade shop ./kc-shop -n kc-helm-022 --reuse-values` fails.
+
+  Put the release back exactly as Helm describes it, **without changing the chart or the release's values**:
+
+  - every object of the release matches `helm get manifest shop` again (nothing differs);
+  - the hand edits don't keep any claim on the release's objects, so routine upgrades work again;
+  - `shop` stays at chart `kc-shop-1.4.0`, `deployed`, with its 3 replicas available.
+hints:
+  - "What differs? `helm get manifest shop -n kc-helm-022 | kubectl diff -n kc-helm-022 -f -` compares what Helm deployed with what's live."
+  - "Read the error of the routine upgrade. Helm 4 applies its objects with server-side apply, and fields changed by `kubectl scale`, `kubectl set env` or `kubectl edit` now belong to those managers (`kubectl get deploy shop -o yaml --show-managed-fields`)."
+  - "Re-apply the release's own manifest and take the fields back: `helm upgrade ... --reuse-values --force-conflicts` (Helm 4). With Helm 3, a plain upgrade restores the fields by itself."
+docs:
+  - title: helm upgrade
+    url: https://helm.sh/docs/helm/helm_upgrade/
+    summary: Its flags, including --reuse-values, --server-side and --force-conflicts
+  - title: helm get manifest
+    url: https://helm.sh/docs/helm/helm_get_manifest/
+    summary: Print the exact manifest a release revision deployed
+  - title: Server-Side Apply
+    url: https://kubernetes.io/docs/reference/using-api/server-side-apply/
+    summary: Field ownership and conflicts between managers
+    explain: deployments.metadata.managedFields
+setup:
+  script: |
+    helm install shop ./kc-shop -n "$KC_NS" --wait --timeout 120s > /dev/null
+    # The hand edits from last week's incidents.
+    kubectl scale deployment shop -n "$KC_NS" --replicas=1 > /dev/null
+    kubectl set env deployment/shop -n "$KC_NS" AUTH_MODE=off > /dev/null
+    kubectl patch configmap shop-site -n "$KC_NS" --field-manager=kubectl-edit --type merge -p '{"data":{"index.html":"MAINTENANCE\n"}}' > /dev/null
+    kubectl rollout status deployment/shop -n "$KC_NS" --timeout=120s
+    if helm get manifest shop -n "$KC_NS" | kubectl diff -n "$KC_NS" -f - > /dev/null 2>&1; then
+      echo "the live objects match the release"; exit 1
+    fi
+solution:
+  notes: |
+    `helm status` only reports what Helm last did, not whether the live objects still match. `helm get manifest
+    shop | kubectl diff -f -` shows the drift: 1 replica instead of 3, `AUTH_MODE=off` instead of `strict`, and
+    the site page replaced.
+
+    Helm 4 applies its manifests with server-side apply. The hand edits made `kubectl-scale`, `kubectl-set` and
+    `kubectl-edit` the owners of those fields, so Helm's next apply hits a conflict instead of silently
+    overwriting them. Since Helm is the source of truth here, take the fields back:
+    `helm upgrade shop ./kc-shop --reuse-values --force-conflicts`. The objects match the manifest again and the
+    other managers lose their claims, so the routine upgrade works afterwards. (Helm 3 does a three-way merge
+    against the live state and restores the fields with a plain upgrade.)
+  script: |
+    helm upgrade shop ./kc-shop -n "$KC_NS" --reuse-values --force-conflicts --wait --timeout 120s
+checks:
+  - name: the live objects match the release's manifest
+    type: script
+    timeout: 60s
+    run: |
+      if ! out=$(helm get manifest shop -n "$KC_NS" | kubectl diff -n "$KC_NS" -f - 2>&1); then
+        echo "differences: $(echo "$out" | grep '^[-+] ' | grep -v generation | head -6 | tr '\n' ' ')"; exit 1
+      fi
+  - name: no hand edit keeps a claim on the release's objects
+    type: script
+    run: |
+      for o in deployment/shop configmap/shop-site; do
+        m=$(kubectl get "$o" -n "$KC_NS" --show-managed-fields -o jsonpath='{range .metadata.managedFields[*]}{.manager}{"\n"}{end}' | grep -E '^kubectl-(scale|set|edit|patch)$' || true)
+        [ -z "$m" ] || { echo "$o still has fields owned by $(echo $m)"; exit 1; }
+      done
+  - name: shop is deployed at kc-shop-1.4.0 with its original values
+    type: helm
+    release: shop
+    query: history
+    assert:
+      - path: '.items[-1:].chart'
+        equals: kc-shop-1.4.0
+      - path: '.items[-1:].status'
+        equals: deployed
+  - name: the release's values are unchanged
+    type: script
+    run: |
+      v=$(helm get values shop -n "$KC_NS" -o json)
+      case "$v" in null|"{}") ;; *) echo "the release has values set: $v"; exit 1 ;; esac
+  - name: shop has 3 available replicas
+    resource: deployments
+    objName: shop
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 3
+cleanup:
+  helm: [{release: shop}]

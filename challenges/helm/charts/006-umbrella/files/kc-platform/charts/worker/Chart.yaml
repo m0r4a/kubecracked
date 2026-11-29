@@ -1,0 +1,4 @@
+apiVersion: v2
+name: worker
+description: The platform's worker (vendored, don't edit)
+version: 0.2.0

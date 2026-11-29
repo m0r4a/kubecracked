@@ -1,0 +1,11 @@
+apiVersion: v2
+name: kc-platform
+description: Everything the platform runs, in one release
+version: 1.0.0
+dependencies:
+  - name: api
+    version: 0.3.0
+    condition: api.enabled
+  - name: worker
+    version: 0.2.0
+    condition: worker.enabled

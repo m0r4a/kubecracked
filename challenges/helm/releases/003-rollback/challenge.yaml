@@ -34,15 +34,14 @@ solution:
   script: |
     helm rollback api 1 -n "$KC_NS" --wait
 checks:
-  - name: History has a rollback as revision 3
+  - name: The last revision is a rollback to revision 1
     type: helm
     release: api
     query: history
     assert:
-      - path: '.items[-1:].revision'
-        equals: 3
       - path: '.items[-1:].description'
-        matches: (?i)rollback
+        equals: Rollback to 1
+        message: the last revision of api is not a rollback to the working revision (helm history api)
   - name: Release is deployed
     type: helm
     release: api

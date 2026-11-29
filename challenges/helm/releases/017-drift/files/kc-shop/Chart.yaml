@@ -1,0 +1,5 @@
+apiVersion: v2
+name: kc-shop
+description: The shop, as the platform team ships it
+version: 1.4.0
+appVersion: "1.27-alpine"

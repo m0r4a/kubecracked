@@ -1,0 +1,8 @@
+# Platform-wide settings for this cluster.
+replicaCount: 3
+
+globals:
+  imageTag: "1.27-alpine"
+
+worker:
+  enabled: false

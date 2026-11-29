@@ -1,0 +1,83 @@
+id: helm-023
+title: The storefront went dark after the release
+category: helm
+resource: releases
+resources: [services]
+type: incident
+difficulty: 5
+tags: [cka, ckad]
+requires: [helm]
+prereqs: [helm-003]
+description: |
+  Release `web` in `kc-helm-023` (chart `./kc-web` in your workspace) was upgraded five minutes ago with
+  `values-v2.yaml`. `helm status` says `deployed` and every Pod is Running, but the storefront is down: every
+  request from Pod `client` to `http://web` fails. Customers can't buy.
+
+  Restore service **now** with the least risky action: `client` gets the storefront page from `http://web`.
+  Keep the release's history (the team needs revision 2 for the post-mortem): don't uninstall or reinstall it.
+hints:
+  - "`helm history web -n kc-helm-023`: which revision was working? You don't need to understand v2's bug to bring v1 back."
+  - "`helm rollback` re-applies a previous revision's manifest as a new revision, keeping the history."
+  - "`helm rollback web 1 -n kc-helm-023`. For the post-mortem: `helm get manifest web --revision 2` vs `--revision 1` shows what v2 changed."
+docs:
+  - title: helm rollback
+    url: https://helm.sh/docs/helm/helm_rollback/
+    summary: Roll a release back to a previous revision, as a new revision
+  - title: helm history
+    url: https://helm.sh/docs/helm/helm_history/
+    summary: List a release's revisions with their status and description
+  - title: "Service: defining a Service"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#defining-a-service
+    summary: How port and targetPort map Service traffic to the Pods
+    explain: services.spec.ports.targetPort
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [pod/client]
+  script: |
+    helm install web ./kc-web -n "$KC_NS" --wait --timeout 120s > /dev/null
+    helm upgrade web ./kc-web -n "$KC_NS" -f values-v2.yaml --wait --timeout 120s > /dev/null
+    for _ in $(seq 1 10); do
+      kubectl exec -n "$KC_NS" client -- wget -qO- -T 2 http://web > /dev/null 2>&1 || break
+      sleep 2
+    done
+    if kubectl exec -n "$KC_NS" client -- wget -qO- -T 2 http://web > /dev/null 2>&1; then
+      echo "the storefront still answers after the upgrade"; exit 1
+    fi
+solution:
+  notes: |
+    During an outage, restore first and investigate later. Revision 1 worked, so `helm rollback web 1` brings
+    its manifest back as revision 3 in one step, and the history (with the broken revision 2) stays for the
+    post-mortem. Uninstalling and reinstalling would also bring the site back, but it deletes the history and
+    takes everything down in between.
+
+    The post-mortem finds the cause with `helm get manifest web --revision 2`: v2 set `containerPort: 8080`,
+    which the chart uses as the Service's `targetPort`, but the image still listens on 80. Every Pod is healthy,
+    and the Service sends every request to a closed port.
+  script: |
+    helm rollback web 1 -n "$KC_NS" --wait --timeout 120s
+checks:
+  - name: client gets the storefront page
+    type: script
+    timeout: 60s
+    run: |
+      got=$(kubectl exec -n "$KC_NS" client -- sh -c 'for i in 1 2 3 4; do wget -qO- -T 2 http://web || echo failed; done' 2>/dev/null | sort -u | tr '\n' ' ')
+      case "$got" in "storefront v"[0-9]" ") ;; *) echo "http://web answered: $got"; exit 1 ;; esac
+  - name: the release keeps its history and is deployed
+    type: helm
+    release: web
+    query: history
+    assert:
+      - path: '.items[0].revision'
+        equals: 1
+      - path: '.items[*].revision'
+        contains: "2"
+      - path: '.items[-1:].status'
+        equals: deployed

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: kc-api
+description: The orders API
+version: 1.1.0
+appVersion: "1.27-alpine"

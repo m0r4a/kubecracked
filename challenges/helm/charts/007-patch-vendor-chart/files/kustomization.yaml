@@ -1,0 +1,4 @@
+# Deploy the vendor's chart from charts/ with Kustomize, and patch what the chart doesn't expose.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kc-helm-025

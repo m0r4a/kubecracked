@@ -5,7 +5,8 @@ resource: releases
 resources: [jobs]
 type: troubleshoot
 difficulty: 7
-tags: [ckad]
+tags: [cka, ckad]
+requires: [helm]
 prereqs: [helm-011]
 description: |
   Release `shop` in `kc-helm-021` runs chart `kc-shop` 0.1.0. Version **0.2.0** is in your workspace

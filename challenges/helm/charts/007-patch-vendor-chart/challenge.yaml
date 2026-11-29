@@ -1,0 +1,120 @@
+id: helm-025
+title: Patch a vendor chart without forking it
+category: helm
+resource: charts
+resources: [deployments]
+type: build
+difficulty: 6
+tags: [cka, ckad]
+requires: [helm]
+prereqs: [helm-007, deploy-015]
+description: |
+  The team must run the vendor's cache chart, `charts/kc-vendor-cache` in your workspace, in `kc-helm-025`. Its
+  values only offer `replicas` and `port`, but the cluster's rules need two things the chart can't set: a
+  **memory limit of `128Mi`** on the cache container, and the Pod label **`cost-center: payments`**. Forking the
+  chart is not allowed: the vendor's files must stay as they are, so upgrades stay a copy-paste.
+
+  Deploy it the GitOps way, with Kustomize: complete `kustomization.yaml` (next to `charts/`) so
+  that `kubectl kustomize --enable-helm .` renders the chart (release name **`sessions`**, **2 replicas**) with
+  both changes, and apply it. The live objects must match what it renders.
+hints:
+  - "Kustomize can inflate a Helm chart itself: the `helmCharts` field (with `helmGlobals.chartHome: charts`) runs `helm template` during the build. It needs `--enable-helm`."
+  - "Set `releaseName: sessions`, `namespace: kc-helm-025` (the top-level `namespace:` doesn't reach inflated charts) and `valuesInline: {replicas: 2}`. Everything the chart doesn't expose goes in `patches`, like for any other resource."
+  - "A JSON 6902 or strategic merge patch on the Deployment `sessions-cache` can add `resources.limits.memory` to the container and a label to `spec.template.metadata.labels`. Apply with `kubectl kustomize --enable-helm . | kubectl apply -f -`."
+docs:
+  - title: Declarative Management of Kubernetes Objects Using Kustomize
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
+    summary: Kustomization files, patches and how kubectl builds them
+  - title: helm template
+    url: https://helm.sh/docs/helm/helm_template/
+    summary: Render a chart locally, which is what Kustomize's helmCharts does
+  - title: Resource Management for Pods and Containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    summary: Memory limits and what happens when a container exceeds them
+    explain: pods.spec.containers.resources.limits
+setup:
+  script: |
+    (cd charts && find . -type f | sort | xargs sha256sum) > "$KC_WORKSPACE/.chart"
+solution:
+  notes: |
+    Kustomize's `helmCharts` runs `helm template` on the chart and treats the output like any other resources, so
+    `patches` can change what the chart's values don't reach. The chart stays untouched: upgrading the vendor's
+    version is replacing its directory, and the patches keep applying.
+
+    ```yaml
+    helmGlobals:
+      chartHome: charts
+    helmCharts:
+      - name: kc-vendor-cache
+        releaseName: sessions
+        namespace: kc-helm-025
+        valuesInline: {replicas: 2}
+    patches:
+      - target: {kind: Deployment, name: sessions-cache}
+        patch: |
+          - op: add
+            path: /spec/template/spec/containers/0/resources
+            value: {limits: {memory: 128Mi}}
+          - op: add
+            path: /spec/template/metadata/labels/cost-center
+            value: payments
+    ```
+
+    `kubectl kustomize --enable-helm . | kubectl apply -f -` (plain `kubectl apply -k` has no flag to enable
+    Helm). There's no Helm release in the cluster this way: the objects are owned by whoever applies the overlay,
+    typically a GitOps controller. Helm 3 had `--post-renderer` with any executable for the same job; Helm 4 only
+    accepts post-renderer plugins.
+  script: |
+    cat >> kustomization.yaml <<'YAML'
+    helmGlobals:
+      chartHome: charts
+    helmCharts:
+      - name: kc-vendor-cache
+        releaseName: sessions
+        namespace: kc-helm-025
+        valuesInline: {replicas: 2}
+    patches:
+      - target: {kind: Deployment, name: sessions-cache}
+        patch: |
+          - op: add
+            path: /spec/template/spec/containers/0/resources
+            value: {limits: {memory: 128Mi}}
+          - op: add
+            path: /spec/template/metadata/labels/cost-center
+            value: payments
+    YAML
+    kubectl kustomize --enable-helm . | kubectl apply -n "$KC_NS" -f -
+    kubectl rollout status deployment/sessions-cache -n "$KC_NS" --timeout=120s
+checks:
+  - name: sessions-cache runs 2 replicas with a 128Mi memory limit
+    resource: deployments
+    objName: sessions-cache
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+      - path: '.spec.template.spec.containers[?(@.name=="cache")].resources.limits.memory'
+        equals: 128Mi
+  - name: its Pods carry cost-center=payments
+    resource: pods
+    selector: app.kubernetes.io/instance=sessions,cost-center=payments
+    count: {equals: 2}
+    timeout: 60s
+    assert:
+      - path: .status.phase
+        equals: Running
+  - name: the kustomization renders exactly what's live
+    type: script
+    timeout: 30s
+    run: |
+      cd "$KC_WORKSPACE"
+      grep -E '^\s*helmCharts:' kustomization.yaml > /dev/null || { echo "kustomization.yaml doesn't use helmCharts"; exit 1; }
+      r=$(kubectl kustomize --enable-helm . 2>&1) || { echo "the kustomization doesn't build: $(echo "$r" | tail -1)"; exit 1; }
+      if ! out=$(echo "$r" | kubectl diff -n "$KC_NS" -f - 2>&1); then
+        echo "the cluster differs from the kustomization: $(echo "$out" | grep '^[-+] ' | head -4 | tr '\n' ' ')"; exit 1
+      fi
+  - name: the vendor's chart is untouched
+    type: script
+    run: |
+      now=$(cd "$KC_WORKSPACE/charts" && find . -type f | sort | xargs sha256sum)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.chart")" ] || { echo "files under charts/ changed"; exit 1; }

@@ -3,7 +3,7 @@ title: Write your own chart
 category: helm
 resource: charts
 type: helm
-difficulty: 6
+difficulty: 4
 tags: [cka, ckad]
 requires: [helm]
 prereqs: [helm-007]

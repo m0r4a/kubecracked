@@ -1,0 +1,3 @@
+replicas: 2
+banner: "storefront v1"
+containerPort: 80

@@ -1,0 +1,3 @@
+# Release 2: new banner, and the port the new image will listen on.
+banner: "storefront v2"
+containerPort: 8080

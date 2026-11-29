@@ -1,0 +1,108 @@
+id: helm-024
+title: Values that never reach the subcharts
+category: helm
+resource: charts
+resources: [releases]
+type: troubleshoot
+difficulty: 7
+tags: [cka, ckad]
+requires: [helm]
+prereqs: [helm-010]
+description: |
+  Release `platform` in `kc-helm-024` is installed from the umbrella chart `./kc-platform` in your workspace,
+  which bundles two vendored subcharts, `api` and `worker`, in its `charts/` directory. The umbrella's
+  `values.yaml` holds this cluster's settings, but the release ignores most of them: the API runs 1 replica of
+  an old image and the worker isn't deployed at all.
+
+  Fix the umbrella's values and upgrade the release, so that:
+
+  - `api` runs **3 replicas** and `worker` runs **1**, both from **`nginx:1.27-alpine`**;
+  - release `platform` is `deployed`, still from `kc-platform-1.0.0`;
+  - the vendored subcharts stay untouched (only the umbrella's `values.yaml` changes).
+hints:
+  - "`helm template platform ./kc-platform` shows what the chart renders, without touching the cluster. Compare it with the values you think you're setting."
+  - "A subchart only sees the parent's values under a key with its own name (`api:`), plus the special `global:` section, which every chart reads as `.Values.global`."
+  - "Three keys are in the wrong place or misspelled: the API's replica count, the global image tag, and the switch that disables the worker (the `condition` in `Chart.yaml`)."
+docs:
+  - title: Subcharts and Global Values
+    url: https://helm.sh/docs/chart_template_guide/subcharts_and_globals/
+    summary: How a parent chart passes values to its subcharts, and what global values are
+  - title: Chart dependencies
+    url: https://helm.sh/docs/topics/charts/#chart-dependencies
+    summary: The charts/ directory, dependencies in Chart.yaml and their condition field
+  - title: helm template
+    url: https://helm.sh/docs/helm/helm_template/
+    summary: Render a chart locally to see exactly what it would install
+setup:
+  script: |
+    helm upgrade --install platform ./kc-platform -n "$KC_NS" --wait --timeout 120s > /dev/null
+    (cd kc-platform/charts && find . -type f | sort | xargs sha256sum) > "$KC_WORKSPACE/.subcharts"
+solution:
+  notes: |
+    A subchart can't see its parent's top-level values: the parent passes values to subchart `api` only under the
+    key `api:`. The one exception is `global:`, copied to every chart as `.Values.global`. In this umbrella:
+
+    1. `replicaCount: 3` sits at the top level, so `api` keeps its own default of 1: it belongs under `api:`.
+    2. The image tag is under `globals:` (with an s); the templates read `.Values.global.imageTag` and fall back
+       to their old default `1.25-alpine`.
+    3. `worker.enabled: false` matches the dependency's `condition: worker.enabled`, which leaves the whole
+       subchart out.
+
+    ```yaml
+    api:
+      replicaCount: 3
+    global:
+      imageTag: "1.27-alpine"
+    worker:
+      enabled: true
+    ```
+
+    `helm template` shows the effect of each change before upgrading.
+  script: |
+    cat > kc-platform/values.yaml <<'YAML'
+    # Platform-wide settings for this cluster.
+    api:
+      replicaCount: 3
+
+    global:
+      imageTag: "1.27-alpine"
+
+    worker:
+      enabled: true
+    YAML
+    helm upgrade platform ./kc-platform -n "$KC_NS" --wait --timeout 120s
+checks:
+  - name: api runs 3 replicas of nginx:1.27-alpine
+    resource: deployments
+    objName: platform-api
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 3
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: worker runs 1 replica of nginx:1.27-alpine
+    resource: deployments
+    objName: platform-worker
+    timeout: 90s
+    assert:
+      - path: .status.availableReplicas
+        equals: 1
+      - path: .spec.template.spec.containers[0].image
+        equals: nginx:1.27-alpine
+  - name: platform is deployed from kc-platform-1.0.0
+    type: helm
+    release: platform
+    query: history
+    assert:
+      - path: '.items[-1:].chart'
+        equals: kc-platform-1.0.0
+      - path: '.items[-1:].status'
+        equals: deployed
+  - name: the vendored subcharts are untouched
+    type: script
+    run: |
+      now=$(cd "$KC_WORKSPACE/kc-platform/charts" && find . -type f | sort | xargs sha256sum)
+      [ "$now" = "$(cat "$KC_WORKSPACE/.subcharts")" ] || { echo "files under kc-platform/charts changed"; exit 1; }
+cleanup:
+  helm: [{release: platform}]

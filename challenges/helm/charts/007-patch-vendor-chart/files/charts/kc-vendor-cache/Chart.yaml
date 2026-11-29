@@ -1,0 +1,5 @@
+apiVersion: v2
+name: kc-vendor-cache
+description: "A vendor's cache chart (third-party, don't edit it)"
+version: 4.2.0
+appVersion: "1.27-alpine"

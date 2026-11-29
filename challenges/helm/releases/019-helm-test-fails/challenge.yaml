@@ -1,0 +1,87 @@
+id: helm-026
+title: Deployed, and the release test says no
+category: helm
+resource: releases
+resources: [services]
+type: troubleshoot
+difficulty: 5
+tags: [cka, ckad]
+requires: [helm]
+prereqs: [helm-012]
+description: |
+  Release `api` in `kc-helm-026` was upgraded to chart `kc-api` **1.1.0** (in your workspace as `./kc-api`), which
+  moves the Service to port **8080**. `helm upgrade` reported success and every Pod is Running and Ready, but the
+  chart's own test, `helm test api -n kc-helm-026`, fails. With 1.0.0 it passed.
+
+  Fix the chart and upgrade the release so that `helm test api` passes, with release `api` `deployed` at
+  `kc-api-1.1.0` and Service `api` on port **8080**.
+hints:
+  - "`helm test api -n kc-helm-026 --logs` shows the test Pod's output. Then reproduce it yourself from any Pod: does anything answer on `api:8080`?"
+  - "A Service has two ports: `port` (what clients call) and `targetPort` (where the Pods listen). `kubectl get endpointslices -l kubernetes.io/service-name=api` and the container's `ports` tell you both."
+  - "The template sets `targetPort` from `.Values.service.port`. That worked in 1.0.0 only because both numbers were 80. Point `targetPort` at the container's port (its name, `http`)."
+docs:
+  - title: Chart Tests
+    url: https://helm.sh/docs/topics/chart_tests/
+    summary: Test hooks, how helm test runs them, and how to read their logs
+  - title: "Service: defining a Service"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#defining-a-service
+    summary: port, targetPort and named target ports
+    explain: services.spec.ports.targetPort
+setup:
+  script: |
+    # 1.0.0: the same chart with the Service on port 80.
+    v1=$(mktemp -d)
+    cp -r kc-api "$v1/kc-api"
+    sed -i 's/^version: .*/version: 1.0.0/' "$v1/kc-api/Chart.yaml"
+    sed -i 's/^  port: 8080/  port: 80/' "$v1/kc-api/values.yaml"
+    helm upgrade --install api "$v1/kc-api" -n "$KC_NS" --wait --timeout 120s > /dev/null
+    helm test api -n "$KC_NS" --timeout 60s > /dev/null 2>&1 || { rm -rf "$v1"; echo "1.0.0's test fails"; exit 1; }
+    rm -rf "$v1"
+    helm upgrade api ./kc-api -n "$KC_NS" --wait --timeout 120s > /dev/null
+    if helm test api -n "$KC_NS" --timeout 30s > /dev/null 2>&1; then
+      echo "1.1.0's test passes already"; exit 1
+    fi
+solution:
+  notes: |
+    The test Pod calls `http://api:8080/` and gets no answer. The Service listens on 8080 as intended, but its
+    template also uses `.Values.service.port` for `targetPort`, so it forwards to port 8080 on the Pods, where
+    nothing listens: nginx is on 80. In 1.0.0 both numbers were 80, so the bug was invisible.
+
+    `helm upgrade` only checks that the objects were accepted (and, with `--wait`, that the Pods are Ready); a
+    working Service isn't part of that. That's exactly what `helm test` hooks are for. Set
+    `targetPort: http` (the container port's name) in the template and upgrade: the test passes, and clients on
+    8080 reach the API.
+  script: |
+    sed -i 's/targetPort: {{ .Values.service.port }}/targetPort: http/' kc-api/templates/service.yaml
+    helm upgrade api ./kc-api -n "$KC_NS" --wait --timeout 120s
+checks:
+  - name: helm test api passes
+    type: script
+    timeout: 60s
+    run: |
+      out=$(helm test api -n "$KC_NS" --timeout 25s 2>&1) || { echo "helm test failed: $(echo "$out" | grep -iE 'phase|error' | head -2 | tr '\n' ' ')"; exit 1; }
+  - name: api is deployed at kc-api-1.1.0
+    type: helm
+    release: api
+    query: history
+    assert:
+      - path: '.items[-1:].chart'
+        equals: kc-api-1.1.0
+      - path: '.items[-1:].status'
+        equals: deployed
+  - name: Service api listens on 8080
+    resource: services
+    objName: api
+    assert:
+      - path: .spec.ports[0].port
+        equals: 8080
+  - name: Service api forwards to the port nginx listens on
+    resource: endpointslices
+    selector: kubernetes.io/service-name=api
+    match: any
+    assert:
+      - path: .ports[0].port
+        equals: 80
+        message: the Service still forwards to a port where nothing listens
+cleanup:
+  helm: [{release: api}]
