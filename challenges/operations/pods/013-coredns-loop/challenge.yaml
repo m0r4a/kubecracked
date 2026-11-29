@@ -1,0 +1,135 @@
+id: ops-031
+title: The DNS tweak that made it crash
+category: operations
+resource: pods
+resources: [configmaps, deployments]
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+requires: [node-access]
+prereqs: [ops-012]
+description: |
+  Someone "made DNS faster" by copying the upstream server from a node's `/etc/resolv.conf` (a laptop-style
+  local stub resolver) straight into CoreDNS's configuration. Since then both CoreDNS Pods are in `CrashLoopBackOff` and no Pod in the cluster resolves anything: Pod `probe` in
+  `kc-ops-031` can't look up `kubernetes.default.svc.cluster.local`.
+
+  Bring the cluster DNS back: CoreDNS with **2 ready replicas** that stay up, and `probe` resolving cluster names.
+  Names outside the cluster must still go upstream to the node's resolver, as they did before the change. Keep
+  the safety check that caught the problem in the configuration.
+
+  > This challenge breaks the whole cluster's DNS on purpose. `r` (reset) repairs it, and so does
+  > `kc cluster repair`.
+hints:
+  - "A crash-looping Pod usually says why in its last words: `kubectl logs -n kube-system -l k8s-app=kube-dns --previous`."
+  - "`plugin/loop` found that a query CoreDNS sent upstream came back to CoreDNS itself. Look at the `forward` line in ConfigMap `coredns` (`kube-system`): what is that address?"
+  - "The upstream must be something that isn't CoreDNS: `forward . /etc/resolv.conf` uses the node's resolver, as the default configuration did. Leave the `loop` plugin where it is, then restart the Deployment."
+docs:
+  - title: Debugging DNS resolution
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+    summary: Check CoreDNS's logs and configuration, including known loop issues with the upstream resolver
+  - title: Customizing DNS Service
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/
+    summary: The CoreDNS ConfigMap, the forward and loop plugins, and where upstream queries go
+  - title: Debug Running Pods
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+    summary: Read the logs of a container that crashed, with kubectl logs --previous
+    explain: pods.status.containerStatuses.lastState
+setup:
+  script: |
+    kubectl run probe -n "$KC_NS" --image=busybox:1.37 --overrides='{"spec":{"terminationGracePeriodSeconds":1}}' -- sleep 86400
+    kubectl wait pod/probe -n "$KC_NS" --for=condition=Ready --timeout=120s
+
+    # Keep the original Corefile in the cluster, so any reset (or kc cluster repair) can put it back.
+    if ! kubectl get configmap kc-coredns-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+      kubectl create configmap kc-coredns-orig -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$
+      rm -f /tmp/kc-corefile-$$
+    fi
+    # 127.0.0.53 is systemd-resolved's stub on a node; inside the CoreDNS Pod it's CoreDNS itself (all of
+    # 127.0.0.0/8 is loopback), so the loop plugin catches its own probe at once.
+    dns=127.0.0.53
+    kubectl get configmap kc-coredns-orig -n kube-system -o jsonpath='{.data.Corefile}' \
+      | sed "s#forward \. /etc/resolv.conf#forward . $dns#" > /tmp/kc-corefile-$$
+    grep -q "forward . $dns" /tmp/kc-corefile-$$ || { echo "the Corefile has no forward to /etc/resolv.conf to change"; exit 1; }
+    kubectl create configmap coredns -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$ --dry-run=client -o yaml \
+      | kubectl apply -f - > /dev/null
+    rm -f /tmp/kc-corefile-$$
+
+    # A reload keeps the old server running if the new one fails: delete the Pods so every replica starts with the
+    # new Corefile, then wait until none of them is Ready.
+    kubectl delete pod -n kube-system -l k8s-app=kube-dns --wait=false > /dev/null
+    sleep 5
+    for _ in $(seq 1 60); do
+      ready=$(kubectl get pods -n kube-system -l k8s-app=kube-dns -o jsonpath='{.items[*].status.conditions[?(@.type=="Ready")].status}')
+      restarts=$(kubectl get pods -n kube-system -l k8s-app=kube-dns -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}')
+      case "$ready" in *True*) ;; *) case "$restarts" in *[1-9]*) break ;; esac ;; esac
+      sleep 3
+    done
+    case "$ready" in *True*) echo "a CoreDNS replica is still Ready"; exit 1 ;; esac
+    case "$restarts" in *[1-9]*) ;; *) echo "CoreDNS didn't crash with the looping upstream"; exit 1 ;; esac
+solution:
+  notes: |
+    The `forward` plugin sent every non-cluster name to `127.0.0.53`. On a node with systemd-resolved that's the
+    local stub, but inside the CoreDNS Pod the whole `127.0.0.0/8` range is the Pod's own loopback, where CoreDNS
+    itself listens on port 53. At
+    startup the `loop` plugin sends a random query upstream; when it comes back to the same server it logs
+    `Loop (...) detected for zone "."` and exits on purpose, because a forwarding loop would otherwise spin
+    every external query around until it times out and eat CPU and memory. That's why every replica
+    crash-loops and nothing resolves.
+
+    Point the upstream at something that isn't CoreDNS: `forward . /etc/resolv.conf` reads the node's resolver
+    (CoreDNS runs with `dnsPolicy: Default`, so its `/etc/resolv.conf` is the node's). Keep `loop`: removing it
+    would make CoreDNS start, but every external lookup would loop. The same crash happens without anyone editing
+    the Corefile when a node's `/etc/resolv.conf` points at a local stub like `127.0.0.53`: there the fix is to
+    give the kubelet a `resolvConf` with the real upstream servers (systemd-resolved keeps one in
+    `/run/systemd/resolve/resolv.conf`). Forwarding to the `kube-dns` Service IP is the same loop through a Service.
+  script: |
+    kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' \
+      | sed -E 's#forward \. [0-9.]+#forward . /etc/resolv.conf#' > /tmp/kc-corefile-$$
+    kubectl create configmap coredns -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$ --dry-run=client -o yaml \
+      | kubectl apply -f -
+    rm -f /tmp/kc-corefile-$$
+    kubectl rollout restart deployment coredns -n kube-system
+    kubectl rollout status deployment coredns -n kube-system --timeout=180s
+checks:
+  - name: CoreDNS has 2 ready replicas
+    resource: deployments
+    objName: coredns
+    namespace: kube-system
+    timeout: 180s
+    assert:
+      - path: .status.readyReplicas
+        equals: 2
+  - name: probe resolves cluster names
+    type: exec
+    pod: probe
+    timeout: 120s
+    command: [nslookup, kubernetes.default.svc.cluster.local]
+  - name: the upstream isn't the cluster DNS, and the loop check stays
+    type: script
+    run: |
+      cf=$(kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}')
+      dns=$(kubectl get svc kube-dns -n kube-system -o jsonpath='{.spec.clusterIP}')
+      echo "$cf" | grep -E '^\s*loop\s*$' > /dev/null || { echo "the loop plugin was removed: it's what stops a forwarding loop"; exit 1; }
+      if echo "$cf" | grep -E "^\s*forward .*(127\.[0-9.]+|$dns)" > /dev/null; then echo "CoreDNS still forwards to itself"; exit 1; fi
+      echo "$cf" | grep -E '^\s*forward \. /etc/resolv.conf' > /dev/null || { echo "external names must still go to the node's resolver (/etc/resolv.conf)"; exit 1; }
+  - name: CoreDNS stays up
+    type: script
+    timeout: 60s
+    run: |
+      sleep 10
+      for p in $(kubectl get pods -n kube-system -l k8s-app=kube-dns -o name); do
+        r=$(kubectl get "$p" -n kube-system -o jsonpath='{.status.containerStatuses[0].ready}')
+        [ "$r" = true ] || { echo "$p isn't ready"; exit 1; }
+      done
+cleanup:
+  script: |
+    if kubectl get configmap kc-coredns-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap kc-coredns-orig -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+      kubectl create configmap coredns -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$ --dry-run=client -o yaml \
+        | kubectl apply -f - > /dev/null
+      rm -f /tmp/kc-corefile-$$
+      kubectl rollout restart deployment coredns -n kube-system
+      kubectl rollout status deployment coredns -n kube-system --timeout=180s
+      kubectl delete configmap kc-coredns-orig -n kube-system
+    fi

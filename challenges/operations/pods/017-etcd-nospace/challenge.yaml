@@ -1,0 +1,239 @@
+id: ops-027
+title: database space exceeded
+category: operations
+resource: pods
+resources: [configmaps]
+type: incident
+difficulty: 8
+tags: [cka]
+requires: [node-access]
+prereqs: [ops-008]
+description: |
+  The cluster stopped accepting changes a few minutes ago. Every `kubectl apply`, `create`, `scale` or even
+  `delete namespace` fails with `etcdserver: mvcc: database space exceeded`. Reads still work. The on-call
+  notes say a new agent, Deployment `sync-agent` in `kc-ops-027`, was deployed just before.
+
+  Restore the cluster now:
+
+  - The cluster accepts writes again, and etcd has no active alarms.
+  - `sync-agent` doesn't keep writing (stop it any way you like; it's not needed tonight).
+  - etcd's storage quota stays as it is: the disk behind it can't grow tonight. Instead, give back the space,
+    so etcd's database file uses **less than half** of the quota.
+
+  > This challenge fills etcd on purpose. Get a root shell on the control plane node with `n` (`alt+n` in the
+  > shell), or `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs it, and
+  > `kc cluster repair` undoes whatever any node challenge broke.
+hints:
+  - "etcd raised a `NOSPACE` alarm: its database file reached `--quota-backend-bytes`, and from then on it only serves reads and deletes. `etcdctl` is inside the etcd container: `crictl exec <etcd container> etcdctl --endpoints https://127.0.0.1:2379 --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key endpoint status -w table`."
+  - "The live data is small: what fills the file is the **history** of one object updated over and over. etcd keeps old revisions until they're compacted, and a compacted file only shrinks after a defragmentation."
+  - "Stop the writer and make sure its Pod is really gone (with etcd full, `kube-controller-manager` crash-loops, and it's what cleans up after a deleted Deployment; the Pod itself can't be deleted either). Taking away what lets it write works. Then `etcdctl compact --physical <current revision>`, `etcdctl defrag`, and `etcdctl alarm disarm` (the alarm doesn't clear by itself). `endpoint status -w json` shows the revision and `dbSize`."
+docs:
+  - title: Operating etcd clusters for Kubernetes
+    url: https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
+    summary: Running etcd for Kubernetes, how to reach it with etcdctl, and its maintenance
+  - title: kube-apiserver
+    url: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/
+    summary: Includes --etcd-compaction-interval, how often the API server compacts etcd's history
+  - title: Determine the Reason for Pod Failure
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/determine-reason-pod-failure/
+    summary: Read what a misbehaving workload is doing before you act on it
+    explain: deployments.spec.replicas
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: sync-agent
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: sync-agent
+    rules:
+      - apiGroups: [""]
+        resources: [configmaps]
+        verbs: [get, create, update]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: sync-agent
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sync-agent}
+    subjects: [{kind: ServiceAccount, name: sync-agent}]
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: sync-state
+    data:
+      state: "0"
+  script: |
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    echo "$cp" > "$KC_WORKSPACE/.control-plane"
+    etcd='id=$(crictl ps --name etcd -q | head -1); crictl exec $id etcdctl --endpoints https://127.0.0.1:2379 --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key'
+    # Start from live data only: earlier challenges can leave a big, fragmented file, and the check's
+    # "less than half of the quota" needs room above what the cluster really stores.
+    rev=$(kc_node "$cp" "$etcd endpoint status -w json" | grep -o '"revision":[0-9]*' | cut -d: -f2)
+    [ -n "$rev" ] || { echo "can't read etcd's revision"; exit 1; }
+    kc_node "$cp" "$etcd compact --physical $rev > /dev/null 2>&1; $etcd --command-timeout=120s defrag > /dev/null" || { echo "couldn't defragment etcd before the challenge"; exit 1; }
+    size=$(kc_node "$cp" "$etcd endpoint status -w json" | grep -o '"dbSize":[0-9]*' | cut -d: -f2)
+    [ -n "$size" ] || { echo "can't read etcd's database size"; exit 1; }
+    # A quota 32 MiB above the current size (at least 48 MiB), so the agent fills it in about a minute.
+    quota=$(( size + 33554432 ))
+    [ "$quota" -ge 50331648 ] || quota=50331648
+    echo "$quota" > "$KC_WORKSPACE/.quota"
+    kc_node "$cp" "
+      m=/etc/kubernetes/manifests/etcd.yaml
+      [ -f /etc/kubernetes/etcd.yaml.kc-orig ] || cp \$m /etc/kubernetes/etcd.yaml.kc-orig
+      grep -q -- --quota-backend-bytes \$m || sed -i 's#^\(\s*\)- --data-dir=\(.*\)#\1- --data-dir=\2\n\1- --quota-backend-bytes=$quota#' \$m"
+    sleep 20
+    for _ in $(seq 1 90); do
+      cmd=$(kubectl get pod "etcd-$cp" -n kube-system -o jsonpath='{.spec.containers[0].command}' 2>/dev/null || true)
+      case "$cmd" in *quota-backend-bytes=$quota*) kubectl get --raw=/readyz > /dev/null 2>&1 && break ;; esac
+      sleep 3
+    done
+    case "$cmd" in *quota-backend-bytes=$quota*) ;; *) echo "etcd didn't restart with the quota"; exit 1 ;; esac
+
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: sync-agent
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: sync-agent}
+      template:
+        metadata:
+          labels: {app: sync-agent}
+        spec:
+          serviceAccountName: sync-agent
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: agent
+              image: curlimages/curl:8.23.0
+              command:
+                - sh
+                - -c
+                - |
+                  # Rewrites one ConfigMap with ~150 KB of new state, as fast as it can.
+                  t=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+                  ns=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
+                  api=https://kubernetes.default.svc/api/v1/namespaces/$ns/configmaps/sync-state
+                  i=0
+                  while true; do
+                    i=$((i+1))
+                    blob=$(head -c 110000 /dev/urandom | base64 -w0)
+                    printf '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"sync-state"},"data":{"state":"%s","blob":"%s"}}' "$i" "$blob" > /tmp/body
+                    curl -sk -o /dev/null -X PUT -H "Authorization: Bearer $t" -H 'Content-Type: application/json' --data-binary @/tmp/body "$api" || true
+                  done
+    YAML
+    for _ in $(seq 1 120); do
+      out=$(kubectl create configmap kc-space-probe -n "$KC_NS" --from-literal=a=b 2>&1 || true)
+      case "$out" in *"database space exceeded"*) break ;; *created*) kubectl delete configmap kc-space-probe -n "$KC_NS" > /dev/null 2>&1 || true ;; esac
+      sleep 3
+    done
+    case "$out" in *"database space exceeded"*) ;; *) echo "etcd didn't fill up within 6 minutes"; exit 1 ;; esac
+solution:
+  notes: |
+    etcd keeps every revision of every key until it's **compacted**, and compaction only marks the space free
+    inside the file: the file shrinks with a **defragmentation**. The quota (`--quota-backend-bytes`) is checked
+    against the file size. `sync-agent` rewrote one ConfigMap with 150 KB of new data in a loop, so the history of
+    a single small object filled the quota, etcd raised the `NOSPACE` alarm and went read-only (reads and
+    deletes only), which breaks every write in the cluster, even deleting a namespace.
+
+    1. Stop the writer. Deletes still work, but `kubectl delete deployment sync-agent` alone isn't enough: the
+       controller manager can't renew its leader lease while etcd refuses writes, so it crash-loops, and the
+       garbage collector that would remove the ReplicaSet and its Pod is part of it. The agent keeps writing and
+       fills etcd again right after you free it. Deleting the Pod is refused too (even forced, on 1.36), but a
+       plain delete of an object nothing else depends on works: delete the agent's **RoleBinding** and every
+       write it tries gets `403 Forbidden`. Once the controller manager is back, the Pod goes away with its
+       ReplicaSet.
+    2. On the control plane node, with `etcdctl` from the etcd container: read the current revision
+       (`endpoint status -w json`), `compact --physical <revision>`, then `defrag`. Without `--physical`,
+       `compact` returns before the old revisions are freed, and a defrag straight after gives back little.
+    3. `alarm disarm`: the alarm stays until someone clears it, even with free space.
+
+    The API server compacts every 5 minutes on its own (`--etcd-compaction-interval`), but never defragments.
+    Raising the quota would only hide the runaway writer until the disk fills.
+  script: |
+    # The controller manager can't renew its lease while etcd is full and crash-loops, so nothing garbage
+    # collects the ReplicaSet and Pods of a deleted Deployment: delete them directly (deletes still work).
+    kubectl delete deployment,replicaset -n "$KC_NS" -l app=sync-agent --wait=false
+    kubectl delete deployment sync-agent -n "$KC_NS" --ignore-not-found --wait=false
+    # Even deleting the Pod is refused while etcd is full, but deleting the agent's RoleBinding is a plain
+    # delete: from then on its writes get 403.
+    kubectl delete rolebinding sync-agent -n "$KC_NS"
+    cp=$(cat "$KC_WORKSPACE/.control-plane")
+    kc_node "$cp" '
+      id=$(crictl ps --name etcd -q | head -1)
+      E="crictl exec $id etcdctl --endpoints https://127.0.0.1:2379 --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key"
+      rev=$($E endpoint status -w json | grep -o "\"revision\":[0-9]*" | cut -d: -f2)
+      # --physical waits until the old revisions are really freed: without it, a defrag right after
+      # can run before the compaction is applied and give back almost nothing.
+      $E compact --physical $rev || true
+      $E --command-timeout=120s defrag || exit 1
+      $E alarm disarm'
+checks:
+  - name: the cluster accepts writes
+    type: script
+    timeout: 60s
+    run: |
+      out=$(kubectl create configmap kc-write-check -n "$KC_NS" --from-literal=a=b 2>&1) || { echo "a write failed: $(echo "$out" | tail -1)"; exit 1; }
+      kubectl delete configmap kc-write-check -n "$KC_NS" > /dev/null
+  - name: etcd has no active alarms
+    type: script
+    run: |
+      cp=$(cat "$KC_WORKSPACE/.control-plane")
+      a=$(kc_node "$cp" 'id=$(crictl ps --name etcd -q | head -1); crictl exec $id etcdctl --endpoints https://127.0.0.1:2379 --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key alarm list')
+      [ -z "$a" ] || { echo "etcd alarms: $a"; exit 1; }
+  - name: sync-agent stopped writing
+    type: script
+    timeout: 60s
+    run: |
+      a=$(kubectl get configmap sync-state -n "$KC_NS" -o jsonpath='{.metadata.resourceVersion}' 2>/dev/null || true)
+      sleep 8
+      b=$(kubectl get configmap sync-state -n "$KC_NS" -o jsonpath='{.metadata.resourceVersion}' 2>/dev/null || true)
+      [ "$a" = "$b" ] || { echo "sync-state is still being rewritten"; exit 1; }
+  - name: the quota is unchanged and the database uses less than half of it
+    type: script
+    run: |
+      cp=$(cat "$KC_WORKSPACE/.control-plane")
+      q=$(cat "$KC_WORKSPACE/.quota")
+      cmd=$(kubectl get pod "etcd-$cp" -n kube-system -o jsonpath='{.spec.containers[0].command}')
+      case "$cmd" in *quota-backend-bytes=$q*) ;; *) echo "etcd's quota was changed"; exit 1 ;; esac
+      size=$(kc_node "$cp" 'id=$(crictl ps --name etcd -q | head -1); crictl exec $id etcdctl --endpoints https://127.0.0.1:2379 --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key endpoint status -w json' | grep -o '"dbSize":[0-9]*' | cut -d: -f2)
+      [ -n "$size" ] || { echo "can't read etcd's database size"; exit 1; }
+      [ "$size" -lt $(( q / 2 )) ] || { echo "etcd's database file is $(( size / 1048576 )) MiB of a $(( q / 1048576 )) MiB quota"; exit 1; }
+cleanup:
+  script: |
+    # Cut the agent off first (a plain delete works on a full etcd), or it fills etcd again after the defrag.
+    kubectl delete rolebinding sync-agent -n kc-ops-027 --ignore-not-found > /dev/null 2>&1 || true
+    kubectl delete deployment,replicaset -n kc-ops-027 -l app=sync-agent --ignore-not-found --wait=false > /dev/null 2>&1 || true
+    kubectl delete deployment sync-agent -n kc-ops-027 --ignore-not-found --wait=false > /dev/null 2>&1 || true
+    kubectl delete pod -n kc-ops-027 -l app=sync-agent --force --grace-period=0 > /dev/null 2>&1 || true
+    for n in $(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" '
+        [ -f /etc/kubernetes/etcd.yaml.kc-orig ] || exit 0
+        id=$(crictl ps --name etcd -q | head -1)
+        E="crictl exec $id etcdctl --endpoints https://127.0.0.1:2379 --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key"
+        rev=$($E endpoint status -w json | grep -o "\"revision\":[0-9]*" | cut -d: -f2)
+        [ -n "$rev" ] && $E compact --physical $rev > /dev/null 2>&1
+        $E --command-timeout=120s defrag > /dev/null 2>&1
+        $E alarm disarm > /dev/null 2>&1
+        cat /etc/kubernetes/etcd.yaml.kc-orig > /etc/kubernetes/manifests/etcd.yaml && rm -f /etc/kubernetes/etcd.yaml.kc-orig' || true
+    done
+    sleep 20
+    for _ in $(seq 1 90); do
+      kubectl get --raw=/readyz > /dev/null 2>&1 && break
+      sleep 3
+    done
+    # The controller manager and scheduler crash-looped while etcd was full and sit in a back-off of up to 5
+    # minutes; the namespace can't be deleted without the controller manager. The back-off lives in the
+    # kubelet's memory: restarting the kubelet clears it.
+    for n in $(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'systemctl restart kubelet' || true
+    done
+    kubectl wait pod -n kube-system -l component=kube-controller-manager --for=condition=Ready --timeout=120s > /dev/null 2>&1 || true
+    # Cilium's operator crash-looped too: a new Pod starts without the back-off.
+    kubectl delete pod -n kube-system -l io.cilium/app=operator --wait=false > /dev/null 2>&1 || true

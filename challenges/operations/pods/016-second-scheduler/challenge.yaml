@@ -1,0 +1,205 @@
+id: ops-025
+title: A second scheduler that never schedules
+category: operations
+resource: pods
+resources: [leases, deployments]
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+prereqs: [node-011]
+description: |
+  The batch team runs its own scheduler next to the default one: Deployment `batch-scheduler` in `kc-ops-025`,
+  the stock `kube-scheduler` with a configuration of its own (ConfigMap `batch-scheduler-config`). Pods that
+  ask for it with `schedulerName: batch-scheduler` should be placed by it. They aren't: Pods `job-1` and
+  `job-2` have been Pending since it was deployed, with no events at all. The scheduler Pod is Running.
+
+  Fix the batch scheduler so that:
+
+  - `job-1` and `job-2` get scheduled and run, still with `schedulerName: batch-scheduler`;
+  - any new Pod that asks for `batch-scheduler` is scheduled within seconds;
+  - the **default scheduler keeps working** and keeps its own leadership.
+hints:
+  - "Pending with no events means no scheduler has even looked at the Pods. Read the batch scheduler's logs from the start: `kubectl logs deploy/batch-scheduler`."
+  - "Two independent things are wrong. One: which name does the configuration give its profile, and which name do the Pods ask for? Two: a scheduler only works while it holds its leader lease; which lease does this one try to take, and who already holds it (`kubectl get lease -n kube-system`)?"
+  - "Fix the profile's `schedulerName`, and either turn leader election off for this single-replica scheduler (`leaderElection.leaderElect: false`) or give it a lease of its own (`resourceName`/`resourceNamespace`, plus RBAC on that lease). Restart the Deployment after changing the ConfigMap."
+docs:
+  - title: Configure Multiple Schedulers
+    url: https://kubernetes.io/docs/tasks/extend-kubernetes/configure-multiple-schedulers/
+    summary: Run a second kube-scheduler as a Deployment, its RBAC, and how Pods choose it
+    explain: pods.spec.schedulerName
+  - title: Scheduler Configuration
+    url: https://kubernetes.io/docs/reference/scheduling/config/
+    summary: KubeSchedulerConfiguration, profiles and their schedulerName
+  - title: Leases
+    url: https://kubernetes.io/docs/concepts/architecture/leases/
+    summary: How control plane components use Leases for leader election
+setup:
+  script: |
+    v=$(kubectl version -o json | sed -n 's/.*"gitVersion": *"\(v[0-9.]*\).*/\1/p' | tail -1)
+    [ -n "$v" ] || { echo "can't read the cluster version"; exit 1; }
+    kubectl apply -f - <<YAML
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: batch-scheduler
+      namespace: $KC_NS
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: kc-ops-025-scheduler
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:kube-scheduler"}
+    subjects: [{kind: ServiceAccount, name: batch-scheduler, namespace: $KC_NS}]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: kc-ops-025-volume-scheduler
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:volume-scheduler"}
+    subjects: [{kind: ServiceAccount, name: batch-scheduler, namespace: $KC_NS}]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: kc-ops-025-auth-reader
+      namespace: kube-system
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: extension-apiserver-authentication-reader}
+    subjects: [{kind: ServiceAccount, name: batch-scheduler, namespace: $KC_NS}]
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: batch-scheduler-config
+      namespace: $KC_NS
+    data:
+      config.yaml: |
+        apiVersion: kubescheduler.config.k8s.io/v1
+        kind: KubeSchedulerConfiguration
+        leaderElection:
+          leaderElect: true
+          resourceNamespace: kube-system
+          resourceName: kube-scheduler
+        profiles:
+          - schedulerName: batch
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: batch-scheduler
+      namespace: $KC_NS
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: batch-scheduler}
+      template:
+        metadata:
+          labels: {app: batch-scheduler}
+        spec:
+          serviceAccountName: batch-scheduler
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: scheduler
+              image: registry.k8s.io/kube-scheduler:$v
+              command: [kube-scheduler, --config=/etc/batch-scheduler/config.yaml, --v=2]
+              volumeMounts: [{name: config, mountPath: /etc/batch-scheduler}]
+          volumes:
+            - name: config
+              configMap: {name: batch-scheduler-config}
+    YAML
+    kubectl rollout status deployment/batch-scheduler -n "$KC_NS" --timeout=180s
+    for p in job-1 job-2; do
+      kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: $p
+      labels: {app: batch}
+    spec:
+      schedulerName: batch-scheduler
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: work, image: busybox:1.37, command: [sleep, "86400"]}
+    YAML
+    done
+    sleep 10
+    n=$(kubectl get pods -n "$KC_NS" -l app=batch -o jsonpath='{.items[*].spec.nodeName}')
+    [ -z "$n" ] || { echo "the batch Pods got scheduled already"; exit 1; }
+solution:
+  notes: |
+    Two faults, both silent from the Pods' side (no scheduler owns them, so nobody writes events):
+
+    1. The configuration's profile is called `batch`, but the Pods ask for `batch-scheduler`. A scheduler only
+       picks Pods whose `schedulerName` matches one of its profiles.
+    2. Its leader election uses the lease `kube-system/kube-scheduler`, which the **default** scheduler holds.
+       The batch scheduler waits forever as a standby (`attempting to acquire leader lease
+       kube-system/kube-scheduler...`), and if it ever won, the default scheduler would stop scheduling.
+
+    Rename the profile to `batch-scheduler`, and either set `leaderElect: false` (fine for one replica) or give it
+    its own lease (`resourceName: batch-scheduler`, in a namespace where its ServiceAccount may manage Leases:
+    `system:kube-scheduler` only covers the default names). Restart the Deployment so it reads the new
+    ConfigMap; the Pending Pods are scheduled within seconds.
+  script: |
+    kubectl apply -n "$KC_NS" -f - <<'YAML'
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: batch-scheduler-config
+    data:
+      config.yaml: |
+        apiVersion: kubescheduler.config.k8s.io/v1
+        kind: KubeSchedulerConfiguration
+        leaderElection:
+          leaderElect: false
+        profiles:
+          - schedulerName: batch-scheduler
+    YAML
+    kubectl rollout restart deployment/batch-scheduler -n "$KC_NS"
+    kubectl rollout status deployment/batch-scheduler -n "$KC_NS" --timeout=180s
+    kubectl wait pod/job-1 pod/job-2 -n "$KC_NS" --for=condition=Ready --timeout=120s
+checks:
+  - name: job-1 and job-2 run, placed by batch-scheduler
+    resource: pods
+    selector: app=batch
+    count: {equals: 2}
+    timeout: 120s
+    assert:
+      - path: .spec.schedulerName
+        equals: batch-scheduler
+      - path: .status.phase
+        equals: Running
+  - name: a new Pod asking for batch-scheduler is scheduled within seconds
+    type: script
+    timeout: 60s
+    run: |
+      p=kc-sched-check-$RANDOM
+      kubectl run "$p" -n "$KC_NS" --image=busybox:1.37 --restart=Never \
+        --overrides='{"spec":{"schedulerName":"batch-scheduler","terminationGracePeriodSeconds":0}}' -- sleep 60 > /dev/null
+      node=""
+      for _ in $(seq 1 15); do
+        node=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+        [ -n "$node" ] && break
+        sleep 1
+      done
+      kubectl delete pod "$p" -n "$KC_NS" --wait=false > /dev/null 2>&1 || true
+      [ -n "$node" ] || { echo "a Pod with schedulerName: batch-scheduler stayed Pending for 15s"; exit 1; }
+  - name: the default scheduler still holds its lease and schedules
+    type: script
+    timeout: 60s
+    run: |
+      holder=$(kubectl get lease kube-scheduler -n kube-system -o jsonpath='{.spec.holderIdentity}')
+      case "$holder" in *batch-scheduler*) echo "the batch scheduler holds the default scheduler's lease"; exit 1 ;; esac
+      p=kc-default-check-$RANDOM
+      kubectl run "$p" -n "$KC_NS" --image=busybox:1.37 --restart=Never --overrides='{"spec":{"terminationGracePeriodSeconds":0}}' -- sleep 60 > /dev/null
+      node=""
+      for _ in $(seq 1 15); do
+        node=$(kubectl get pod "$p" -n "$KC_NS" -o jsonpath='{.spec.nodeName}')
+        [ -n "$node" ] && break
+        sleep 1
+      done
+      kubectl delete pod "$p" -n "$KC_NS" --wait=false > /dev/null 2>&1 || true
+      [ -n "$node" ] || { echo "a Pod for the default scheduler stayed Pending for 15s"; exit 1; }
+cleanup:
+  resources:
+    - {resource: clusterrolebindings, name: kc-ops-025-scheduler}
+    - {resource: clusterrolebindings, name: kc-ops-025-volume-scheduler}
+    - {resource: rolebindings, name: kc-ops-025-auth-reader, namespace: kube-system}

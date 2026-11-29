@@ -1,0 +1,105 @@
+id: ops-026
+title: kubectl logs times out, the error code is in there
+category: operations
+resource: nodes
+resources: [pods]
+type: troubleshoot
+difficulty: 5
+tags: [cka]
+requires: [node-access]
+prereqs: [ops-016]
+description: |
+  Pod `ledger` in `kc-ops-026` failed a payment batch and wrote an error code to its log, on a line that starts
+  with `ERROR code=`. Support needs that code **now**. But `kubectl logs ledger` (and `kubectl exec`) time out
+  for every Pod on that node since a firewall change this morning. The node is `Ready` and its Pods run fine.
+
+  1. Get the code and write it (just the code, like `PAY-1234`) in `answer.txt` in your workspace.
+  2. Then undo what broke `kubectl logs` and `kubectl exec` for that node, so both work again for `ledger`.
+
+  > This challenge changes a node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs it, and `kc cluster repair`
+  > undoes whatever any node challenge broke.
+hints:
+  - "`kubectl logs` doesn't read logs from etcd: the API server asks the kubelet on the Pod's node, on port 10250. The node is Ready because the kubelet talks to the API server, not the other way round."
+  - "The log files are on the node itself: `/var/log/pods/<namespace>_<pod>_<uid>/<container>/0.log`, or `crictl ps --name ledger` and `crictl logs <id>` on that node."
+  - "For the second part, look at the node's packet filter: `iptables -S INPUT` (or `nft list ruleset`). Something drops port 10250."
+docs:
+  - title: Logging Architecture
+    url: https://kubernetes.io/docs/concepts/cluster-administration/logging/
+    summary: Where container logs live on the node, who rotates them, and how kubectl logs reaches them
+  - title: Ports and Protocols
+    url: https://kubernetes.io/docs/reference/networking/ports-and-protocols/
+    summary: The ports each component listens on, including the kubelet API on 10250
+  - title: Debugging Kubernetes nodes with crictl
+    url: https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/
+    summary: List containers and read their logs on the node, without the API server
+    explain: pods.spec.nodeName
+files:
+  answer.txt: ""
+setup:
+  script: |
+    node=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    code="PAY-$(shuf -i 1000-9999 -n 1)"
+    echo "$code" > "$KC_WORKSPACE/.code"
+    echo "$node" > "$KC_WORKSPACE/.node"
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: ledger
+    spec:
+      nodeSelector: {kubernetes.io/hostname: $node}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: ledger
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - |
+              echo "batch 2291 started"
+              echo "ERROR code=$code batch 2291 rejected by the bank"
+              i=0; while true; do i=\$((i+1)); echo "heartbeat \$i"; sleep 2; done
+    YAML
+    kubectl wait pod/ledger -n "$KC_NS" --for=condition=Ready --timeout=120s
+    kc_node "$node" 'iptables -C INPUT -p tcp --dport 10250 -m comment --comment "change-4471" -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport 10250 -m comment --comment "change-4471" -j DROP'
+    if timeout 15 kubectl logs ledger -n "$KC_NS" --request-timeout=8s > /dev/null 2>&1; then
+      echo "kubectl logs still works for ledger"; exit 1
+    fi
+solution:
+  notes: |
+    `kubectl logs` and `kubectl exec` go from the API server to the kubelet on the Pod's node (port 10250). The
+    node stays `Ready` because heartbeats go the other way (kubelet to API server), which is why a firewall that
+    drops 10250 only breaks logs, exec, port-forward and metrics for that node.
+
+    The logs themselves are files on the node, written by the container runtime:
+    `/var/log/pods/kc-ops-026_ledger_<uid>/ledger/0.log`, also readable with `crictl logs`. Grep the `ERROR` line
+    there. Then remove the rule: `iptables -D INPUT -p tcp --dport 10250 -m comment --comment change-4471 -j DROP`
+    (`iptables -S INPUT` shows it). In a real cluster the firewall change would be in a config tool too: fix it
+    there as well, or it comes back.
+  script: |
+    node=$(cat "$KC_WORKSPACE/.node")
+    kc_node "$node" 'grep -h "ERROR code=" /var/log/pods/kc-ops-026_ledger_*/ledger/*.log | sed "s/.*ERROR code=\([^ ]*\).*/\1/" | head -1' > "$KC_WORKSPACE/answer.txt"
+    kc_node "$node" 'while iptables -D INPUT -p tcp --dport 10250 -m comment --comment "change-4471" -j DROP 2>/dev/null; do :; done'
+checks:
+  - name: answer.txt has the error code
+    type: script
+    run: |
+      got=$(grep -v '^[[:space:]]*#' "$KC_WORKSPACE/answer.txt" | tr -d '[:space:]')
+      [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+      [ "$got" = "$(cat "$KC_WORKSPACE/.code")" ] || { echo "$got isn't the code in ledger's log"; exit 1; }
+  - name: kubectl logs works for ledger
+    type: script
+    timeout: 60s
+    run: |
+      out=$(timeout 15 kubectl logs ledger -n "$KC_NS" --tail=1 --request-timeout=8s 2>&1) || { echo "kubectl logs fails: $(echo "$out" | tail -1)"; exit 1; }
+  - name: kubectl exec works for ledger
+    type: exec
+    pod: ledger
+    timeout: 60s
+    command: ["true"]
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'while iptables -D INPUT -p tcp --dport 10250 -m comment --comment "change-4471" -j DROP 2>/dev/null; do :; done'
+    done

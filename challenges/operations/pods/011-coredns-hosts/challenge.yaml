@@ -1,0 +1,129 @@
+id: ops-029
+title: Two old servers with no DNS records
+category: operations
+resource: pods
+resources: [configmaps]
+type: build
+difficulty: 4
+tags: [cka]
+requires: [node-access]
+prereqs: [ops-012]
+description: |
+  Two legacy servers outside the cluster have no DNS records anywhere, and every team that moves an app into the
+  cluster asks for them: `ledger.legacy.lan` is `192.0.2.10` and `archive.legacy.lan` is `192.0.2.11`. So far
+  each team added `hostAliases` to its own Pods, and the list is out of date in half of them.
+
+  Make **every Pod in the cluster** resolve both names through the cluster DNS, without changing any Pod. Pod
+  `probe` in `kc-ops-029` and Pod `probe` in `kc-ops-029-batch` must both resolve them. Cluster names
+  (`kubernetes.default.svc.cluster.local`) must keep working, and CoreDNS keeps its 2 ready replicas.
+
+  > This challenge changes the whole cluster's DNS. `r` (reset) puts the original configuration back, and so
+  > does `kc cluster repair`.
+hints:
+  - "`hostAliases` only writes `/etc/hosts` in one Pod. The cluster-wide place is CoreDNS: ConfigMap `coredns` in `kube-system`."
+  - "CoreDNS has a `hosts` plugin that answers from a hosts-file style list written inline. Without `fallthrough`, it answers NXDOMAIN for every other name in its zones."
+  - "Put a `hosts { ... fallthrough }` block inside `.:53 { }`, before `forward`. The `reload` plugin picks the change up within a minute or two, or restart the CoreDNS Deployment."
+docs:
+  - title: Customizing DNS Service
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/
+    summary: The CoreDNS ConfigMap and what each plugin in the default Corefile does
+  - title: Adding entries to Pod /etc/hosts with HostAliases
+    url: https://kubernetes.io/docs/tasks/network/customize-hosts-file-for-pods/
+    summary: The per-Pod alternative, and why it only reaches the Pods that declare it
+    explain: pods.spec.hostAliases
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: probe
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: probe, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [pod/probe]
+  script: |
+    kubectl create namespace kc-ops-029-batch --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl label namespace kc-ops-029-batch kubecracked.dev/challenge=ops-029 --overwrite > /dev/null
+    kubectl run probe -n kc-ops-029-batch --image=busybox:1.37 --overrides='{"spec":{"terminationGracePeriodSeconds":1}}' -- sleep 86400
+    kubectl wait pod/probe -n kc-ops-029-batch --for=condition=Ready --timeout=120s
+    # Keep the original Corefile in the cluster, so any reset (or kc cluster repair) can put it back.
+    if ! kubectl get configmap kc-coredns-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+      kubectl create configmap kc-coredns-orig -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$
+      rm -f /tmp/kc-corefile-$$
+    fi
+solution:
+  notes: |
+    The `hosts` plugin answers from an `/etc/hosts` style list, inline or from a file. Inside the `.:53` block:
+
+    ```
+    hosts {
+        192.0.2.10 ledger.legacy.lan
+        192.0.2.11 archive.legacy.lan
+        fallthrough
+    }
+    ```
+
+    `fallthrough` matters: without it, `hosts` answers NXDOMAIN for every name it doesn't list (it handles the
+    whole `.` zone), and the cluster loses every other name. Plugin order in the Corefile doesn't decide
+    precedence (CoreDNS has a fixed order), so placing it before `forward` is only for readability.
+
+    One central entry replaces `hostAliases` scattered over many Pods, which nobody keeps up to date.
+  script: |
+    kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' \
+      | sed 's#^\(\s*\)forward \. #\1hosts {\n\1    192.0.2.10 ledger.legacy.lan\n\1    192.0.2.11 archive.legacy.lan\n\1    fallthrough\n\1}\n\1forward . #' \
+      > /tmp/kc-corefile-$$
+    kubectl create configmap coredns -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$ --dry-run=client -o yaml \
+      | kubectl apply -f -
+    rm -f /tmp/kc-corefile-$$
+    kubectl rollout restart deployment coredns -n kube-system
+    kubectl rollout status deployment coredns -n kube-system --timeout=180s
+checks:
+  - name: probe resolves both legacy names
+    type: script
+    timeout: 180s
+    run: |
+      for pair in ledger.legacy.lan=192.0.2.10 archive.legacy.lan=192.0.2.11; do
+        out=$(kubectl exec -n "$KC_NS" probe -- nslookup "${pair%=*}" 2>&1 || true)
+        echo "$out" | grep -E "Address:\s*${pair#*=}\$" > /dev/null || { echo "${pair%=*} doesn't resolve to ${pair#*=} in $KC_NS"; exit 1; }
+      done
+  - name: the probe in kc-ops-029-batch resolves both legacy names
+    type: script
+    timeout: 60s
+    run: |
+      for pair in ledger.legacy.lan=192.0.2.10 archive.legacy.lan=192.0.2.11; do
+        out=$(kubectl exec -n kc-ops-029-batch probe -- nslookup "${pair%=*}" 2>&1 || true)
+        echo "$out" | grep -E "Address:\s*${pair#*=}\$" > /dev/null || { echo "${pair%=*} doesn't resolve to ${pair#*=} in kc-ops-029-batch"; exit 1; }
+      done
+  - name: probe still resolves cluster names
+    type: exec
+    pod: probe
+    timeout: 60s
+    command: [nslookup, kubernetes.default.svc.cluster.local]
+  - name: no Pod got hostAliases
+    type: script
+    run: |
+      for ns in "$KC_NS" kc-ops-029-batch; do
+        a=$(kubectl get pod probe -n "$ns" -o jsonpath='{.spec.hostAliases}')
+        [ -z "$a" ] || { echo "probe in $ns has hostAliases: the names must come from the cluster DNS"; exit 1; }
+      done
+  - name: CoreDNS has 2 ready replicas
+    resource: deployments
+    objName: coredns
+    namespace: kube-system
+    assert:
+      - path: .status.readyReplicas
+        equals: 2
+cleanup:
+  namespaces: [kc-ops-029-batch]
+  script: |
+    if kubectl get configmap kc-coredns-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap kc-coredns-orig -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+      kubectl create configmap coredns -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$ --dry-run=client -o yaml \
+        | kubectl apply -f - > /dev/null
+      rm -f /tmp/kc-corefile-$$
+      kubectl rollout restart deployment coredns -n kube-system
+      kubectl rollout status deployment coredns -n kube-system --timeout=180s
+      kubectl delete configmap kc-coredns-orig -n kube-system
+    fi

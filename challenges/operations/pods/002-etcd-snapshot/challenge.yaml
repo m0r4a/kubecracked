@@ -13,9 +13,8 @@ description: |
   Save an **etcd snapshot** to `/var/lib/etcd/kc-snapshot.db` on the **control plane node**. etcd only accepts
   clients with a certificate: use the ones it uses itself.
 
-  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
-  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
-  > `kc cluster repair` undoes whatever any node challenge broke.
+  > This challenge needs a shell on the control plane node. Get one with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. `r` (reset) removes the snapshot.
 hints:
   - "etcd runs as a static Pod in `kube-system`. Its flags (`kubectl describe pod etcd-...`) show the endpoint and the certificate files."
   - "`kubectl exec -n kube-system etcd-<node> -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=... --cert=... --key=... snapshot save /var/lib/etcd/kc-snapshot.db` (`/var/lib/etcd` is the node's data directory, mounted in the Pod)."

@@ -1,0 +1,156 @@
+id: ops-023
+title: The certificate cleanup that took a node out
+category: operations
+resource: nodes
+type: troubleshoot
+difficulty: 7
+tags: [cka]
+requires: [node-access, multi-worker]
+prereqs: [ops-014]
+description: |
+  A security scanner flagged "duplicate certificates" on worker nodes, and someone tidied up
+  `/var/lib/kubelet/pki` on one of them by hand. They also "pinned" the kubelet's certificate so it wouldn't
+  change behind their back. Since the kubelet restarted, that node is `NotReady`, and Pod `canary` in
+  `kc-ops-023`, which must run there, is stuck. The node's name is in `node.txt` in your workspace.
+
+  Get that node back to `Ready` with `canary` Running on it. Then make sure this can't recur in a year: the
+  kubelet on that node must **renew its own client certificate** before it expires, as it did before.
+
+  > This challenge breaks a node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs it, and `kc cluster repair`
+  > undoes whatever any node challenge broke.
+hints:
+  - "On the node: `systemctl status kubelet` and `journalctl -u kubelet -n 30`. Why does it look for a *bootstrap* kubeconfig?"
+  - "`/etc/kubernetes/kubelet.conf` points at `/var/lib/kubelet/pki/kubelet-client-current.pem`. That file is normally a symlink to the newest dated `kubelet-client-<date>.pem`, which the kubelet replaces each time it rotates. Is it still there?"
+  - "Recreate the symlink to the dated file (`ln -s`), restart the kubelet, then look for `rotateCertificates` in `/var/lib/kubelet/config.yaml`. `kubectl get --raw /api/v1/nodes/<node>/proxy/configz` shows the kubelet's running configuration."
+docs:
+  - title: Certificate Management with kubeadm
+    url: https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/
+    summary: Which certificates kubeadm manages, how the kubelet rotates its own client certificate, and where it keeps it
+  - title: Configure Certificate Rotation for the Kubelet
+    url: https://kubernetes.io/docs/tasks/tls/certificate-rotation/
+    summary: How the kubelet requests a new client certificate before the current one expires
+  - title: Troubleshooting kubeadm
+    url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/troubleshooting-kubeadm/
+    summary: Includes what to do when the kubelet's client certificate rotation fails
+    explain: nodes.status.conditions
+setup:
+  script: |
+    w=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+    echo "$w" > "$KC_WORKSPACE/node.txt"
+    kubectl create configmap kc-ops-023-node -n kube-system --from-literal=node="$w" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: canary
+    spec:
+      nodeSelector: {kubernetes.io/hostname: $w}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: canary, image: busybox:1.37, command: [sleep, "86400"]}
+    YAML
+    kubectl wait pod/canary -n "$KC_NS" --for=condition=Ready --timeout=120s
+    kubectl delete pod canary -n "$KC_NS" --wait=true > /dev/null
+    kc_node "$w" '
+      pki=/var/lib/kubelet/pki
+      [ -f /var/lib/kubelet/config.yaml.kc-orig ] || cp /var/lib/kubelet/config.yaml /var/lib/kubelet/config.yaml.kc-orig
+      [ -e $pki/kc-orig-link ] || cp -P $pki/kubelet-client-current.pem $pki/kc-orig-link
+      rm -f $pki/kubelet-client-current.pem
+      sed -i "s/^rotateCertificates: true/rotateCertificates: false/" /var/lib/kubelet/config.yaml
+      systemctl restart kubelet'
+    for _ in $(seq 1 60); do
+      s=$(kubectl get node "$w" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$s" != True ] && break
+      sleep 3
+    done
+    [ "$s" != True ] || { echo "node $w is still Ready"; exit 1; }
+    kubectl apply -n "$KC_NS" -f - <<YAML
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: canary
+    spec:
+      nodeSelector: {kubernetes.io/hostname: $w}
+      tolerations:
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoSchedule}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoSchedule}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: canary, image: busybox:1.37, command: [sleep, "86400"]}
+    YAML
+solution:
+  notes: |
+    The kubelet authenticates to the API server with a client certificate. `kubelet.conf` points at
+    `/var/lib/kubelet/pki/kubelet-client-current.pem`, a **symlink** the kubelet moves to each new dated file
+    (`kubelet-client-<date>.pem`) when it rotates. The "cleanup" deleted the symlink, so at startup the kubelet
+    found no client certificate and fell back to TLS bootstrapping, whose `bootstrap-kubelet.conf` kubeadm
+    deleted after the first join: `unable to load bootstrap kubeconfig`, and the kubelet exits.
+
+    Recreate the link to the newest dated file and restart the kubelet:
+    `ln -s /var/lib/kubelet/pki/kubelet-client-<date>.pem /var/lib/kubelet/pki/kubelet-client-current.pem`.
+
+    The "pinning" was `rotateCertificates: false` in `/var/lib/kubelet/config.yaml`: with it, the certificate
+    (valid for a year) is never renewed and the node drops out when it expires. Set it back to `true` and restart
+    the kubelet; `configz` shows the running value. If no valid certificate were left, the way back is a new
+    bootstrap token (`kubeadm token create`) and `kubeadm join`, or `kubeadm kubeconfig user` on the control plane
+    as the troubleshooting guide describes.
+  script: |
+    w=$(cat "$KC_WORKSPACE/node.txt")
+    kc_node "$w" '
+      pki=/var/lib/kubelet/pki
+      f=$(ls -t $pki/kubelet-client-2*.pem | head -1)
+      ln -sf "$f" $pki/kubelet-client-current.pem
+      sed -i "s/^rotateCertificates: false/rotateCertificates: true/" /var/lib/kubelet/config.yaml
+      systemctl restart kubelet'
+    for _ in $(seq 1 60); do
+      [ "$(kubectl get node "$w" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] && break
+      sleep 3
+    done
+    kubectl wait pod/canary -n "$KC_NS" --for=condition=Ready --timeout=180s
+checks:
+  - name: the node is Ready
+    type: script
+    timeout: 120s
+    run: |
+      w=$(cat "$KC_WORKSPACE/node.txt")
+      s=$(kubectl get node "$w" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+      [ "$s" = True ] || { echo "node $w is not Ready"; exit 1; }
+  - name: canary runs on that node
+    resource: pods
+    objName: canary
+    timeout: 120s
+    assert:
+      - path: .status.phase
+        equals: Running
+  - name: the kubelet renews its own client certificate
+    type: script
+    timeout: 60s
+    run: |
+      w=$(cat "$KC_WORKSPACE/node.txt")
+      cfg=$(kubectl get --raw "/api/v1/nodes/$w/proxy/configz" 2>/dev/null) || { echo "can't read the kubelet's configuration on $w"; exit 1; }
+      echo "$cfg" | grep -o '"rotateCertificates":true' > /dev/null || { echo "the kubelet on $w runs without certificate rotation"; exit 1; }
+cleanup:
+  script: |
+    w=$(kubectl get configmap kc-ops-023-node -n kube-system -o jsonpath='{.data.node}' 2>/dev/null || true)
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}') $w; do
+      kc_node "$n" '
+        pki=/var/lib/kubelet/pki
+        changed=0
+        if [ -e $pki/kc-orig-link ] || [ -L $pki/kc-orig-link ]; then
+          [ -e $pki/kubelet-client-current.pem ] || ln -sf "$(ls -t $pki/kubelet-client-2*.pem | head -1)" $pki/kubelet-client-current.pem
+          rm -f $pki/kc-orig-link
+          changed=1
+        fi
+        if [ -f /var/lib/kubelet/config.yaml.kc-orig ]; then
+          cat /var/lib/kubelet/config.yaml.kc-orig > /var/lib/kubelet/config.yaml && rm -f /var/lib/kubelet/config.yaml.kc-orig
+          changed=1
+        fi
+        [ $changed = 0 ] || systemctl restart kubelet' || true
+    done
+    kubectl delete configmap kc-ops-023-node -n kube-system --ignore-not-found > /dev/null
+    for _ in $(seq 1 40); do
+      nr=$(kubectl get nodes --no-headers 2>/dev/null | grep -vc ' Ready ' || true)
+      [ "$nr" = 0 ] && break
+      sleep 3
+    done

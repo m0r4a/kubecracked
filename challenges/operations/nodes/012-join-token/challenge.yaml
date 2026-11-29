@@ -1,0 +1,185 @@
+id: ops-021
+title: Bring the worker back into the cluster
+category: operations
+resource: nodes
+resources: [secrets]
+type: build
+difficulty: 6
+tags: [cka]
+requires: [node-access, multi-worker]
+prereqs: [ops-007]
+description: |
+  During cleanup of a "broken" node, someone ran `kubeadm reset` on a worker and deleted its Node object. The
+  machine itself is fine (kubelet and containerd are installed and configured), but it's no longer part of the
+  cluster, and the install's join token expired long ago. Deployment `spread` in `kc-ops-021` needs one replica
+  on every worker and has been short of one since.
+
+  Join that machine back as a worker:
+
+  - The node is back with its old name, `Ready`, and `spread` has all its replicas available.
+  - Don't leave the cluster with a join token that's valid for more than **2 hours**: bootstrap tokens are
+    credentials.
+
+  > This challenge removes a node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
+  > `docker exec -it <node> bash` on kind. The name of the removed machine is in `removed-node.txt` in your
+  > workspace. If you get stuck, `r` (reset) joins it back, and so does `kc cluster repair`.
+hints:
+  - "Joining needs three things: the API server address, a valid bootstrap token, and the hash of the cluster CA so the new node can trust what it talks to. One command on the control plane node prints all of them."
+  - "On the control plane node: `kubeadm token create --ttl 1h --print-join-command`. The default TTL is 24 hours."
+  - "Run the printed `kubeadm join ...` as root on the removed machine. Its kubelet then bootstraps a client certificate through a CSR that the cluster approves by itself."
+docs:
+  - title: kubeadm join
+    url: https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-join/
+    summary: How a node discovers and trusts the control plane with a token and the CA hash
+  - title: kubeadm token
+    url: https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-token/
+    summary: Create, list and delete bootstrap tokens, and their default TTL
+  - title: Authenticating with Bootstrap Tokens
+    url: https://kubernetes.io/docs/reference/access-authn-authz/bootstrap-tokens/
+    summary: What a bootstrap token is, where it's stored, and why it expires
+    explain: nodes.spec.providerID
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: spread
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: spread}
+      template:
+        metadata:
+          labels: {app: spread}
+        spec:
+          terminationGracePeriodSeconds: 1
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {app: spread}
+          containers:
+            - {name: web, image: nginx:1.27-alpine}
+  waitFor: [deployment/spread]
+  script: |
+    w=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | sort | tail -1)
+    [ -n "$w" ] || { echo "no worker node found"; exit 1; }
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    # Remember the machine outside the namespace, so any reset can find it even when the Node object is gone.
+    kubectl create configmap kc-ops-021-node -n kube-system --from-literal=node="$w" --from-literal=cp="$cp" \
+      --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    echo "$w" > "$KC_WORKSPACE/removed-node.txt"
+
+    # kind passes --node-ip and --provider-id through its own join configuration; a plain kubeadm join drops
+    # them. Keep them in /etc/default/kubelet (it survives kubeadm reset), next to the existing flags.
+    kc_node "$w" '
+      [ -f /etc/default/kubelet.kc-orig ] || cp /etc/default/kubelet /etc/default/kubelet.kc-orig
+      [ -f /etc/default/kubeadm-flags.env.kc-orig ] || cp /var/lib/kubelet/kubeadm-flags.env /etc/default/kubeadm-flags.env.kc-orig
+      extra=$(sed -n "s/^KUBELET_EXTRA_ARGS=//p" /etc/default/kubelet.kc-orig)
+      kind=$(grep -o -- "--node-ip=[^ \"]*\|--provider-id=[^ \"]*" /etc/default/kubeadm-flags.env.kc-orig | tr "\n" " ")
+      echo "KUBELET_EXTRA_ARGS=$extra $kind" > /etc/default/kubelet'
+
+    kubectl drain "$w" --ignore-daemonsets --delete-emptydir-data --force --timeout=120s > /dev/null
+    kc_node "$w" 'kubeadm reset -f > /dev/null 2>&1' || { echo "kubeadm reset failed on $w"; exit 1; }
+    kubectl delete node "$w" --wait=true
+    # Pods bound to the old Node object would come back as they were when the machine rejoins. The Cilium agent
+    # among them could keep the old pod CIDR while the new Node gets another one, so remove them all now.
+    kubectl delete pods -A --field-selector spec.nodeName="$w" --force --grace-period=0 > /dev/null 2>&1 || true
+    # The install token is gone too: every bootstrap token is deleted.
+    kubectl delete secrets -n kube-system --field-selector type=bootstrap.kubernetes.io/token > /dev/null
+    n=$(kubectl get secrets -n kube-system --field-selector type=bootstrap.kubernetes.io/token -o name | grep -c . || true)
+    [ "$n" = 0 ] || { echo "$n bootstrap tokens are left"; exit 1; }
+    sleep 5
+    ready=$(kubectl get deployment spread -n "$KC_NS" -o jsonpath='{.status.availableReplicas}')
+    [ "${ready:-0}" -lt 2 ] || { echo "spread still has 2 available replicas"; exit 1; }
+solution:
+  notes: |
+    `kubeadm join` needs the API server endpoint, a **bootstrap token** (a short-lived credential that lets a new
+    kubelet ask for a client certificate) and the **CA cert hash** (so the node can trust the API server before it
+    has any credentials). The install token expires after 24 hours, so create a new one on the control plane:
+
+    ```
+    kubeadm token create --ttl 1h --print-join-command
+    ```
+
+    and run the printed command as root on the removed machine. The kubelet starts with the bootstrap
+    credentials, sends a CSR, gets it auto-approved, and registers its Node again. A short TTL (or
+    `kubeadm token delete` afterwards) keeps a leaked token from being useful.
+
+    On kind, `--node-ip` and `--provider-id` normally come from kind's own join configuration; the setup kept them
+    in `/etc/default/kubelet`, which is how a plain `kubeadm join` still gets them.
+  script: |
+    w=$(cat "$KC_WORKSPACE/removed-node.txt")
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    join=$(kc_node "$cp" 'kubeadm token create --ttl 1h --print-join-command')
+    kc_node "$w" "$join"
+    for _ in $(seq 1 60); do
+      [ "$(kubectl get node "$w" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ] && break
+      sleep 3
+    done
+    kubectl rollout status deployment/spread -n "$KC_NS" --timeout=180s
+checks:
+  - name: the removed node is back and Ready
+    type: script
+    timeout: 120s
+    run: |
+      w=$(cat "$KC_WORKSPACE/removed-node.txt")
+      s=$(kubectl get node "$w" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+      [ "$s" = True ] || { echo "node $w is ${s:-not registered}"; exit 1; }
+      u=$(kubectl get node "$w" -o jsonpath='{.spec.unschedulable}')
+      [ "$u" != true ] || { echo "node $w is cordoned"; exit 1; }
+  - name: spread has 2 available replicas
+    resource: deployments
+    objName: spread
+    timeout: 120s
+    assert:
+      - path: .status.availableReplicas
+        equals: 2
+  - name: no join token is valid for more than 2 hours
+    type: script
+    run: |
+      limit=$(( $(date +%s) + 7200 ))
+      for s in $(kubectl get secrets -n kube-system --field-selector type=bootstrap.kubernetes.io/token -o name); do
+        e=$(kubectl get "$s" -n kube-system -o jsonpath='{.data.expiration}' | base64 -d 2>/dev/null || true)
+        [ -n "$e" ] || { echo "${s#secret/} never expires"; exit 1; }
+        t=$(date -d "$e" +%s)
+        [ "$t" -le "$limit" ] || { echo "${s#secret/} is valid until $e"; exit 1; }
+      done
+cleanup:
+  script: |
+    w=$(kubectl get configmap kc-ops-021-node -n kube-system -o jsonpath='{.data.node}' 2>/dev/null || true)
+    cp=$(kubectl get configmap kc-ops-021-node -n kube-system -o jsonpath='{.data.cp}' 2>/dev/null || true)
+    if [ -n "$w" ] && [ -n "$cp" ]; then
+      s=$(kubectl get node "$w" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+      if [ "$s" != True ]; then
+        kubectl delete node "$w" --ignore-not-found > /dev/null
+        kc_node "$w" 'kubeadm reset -f > /dev/null 2>&1' || true
+        join=$(kc_node "$cp" 'kubeadm token create --ttl 15m --print-join-command')
+        kc_node "$w" "$join > /dev/null 2>&1" || { echo "kubeadm join failed on $w"; exit 1; }
+        for _ in $(seq 1 60); do
+          [ "$(kubectl get node "$w" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ] && break
+          sleep 3
+        done
+      fi
+      kubectl uncordon "$w" > /dev/null 2>&1 || true
+      # A rejoined node can get a new pod CIDR. Pods (Cilium's agent first) still on the old one are restarted.
+      cidr=$(kubectl get node "$w" -o jsonpath='{.spec.podCIDR}' 2>/dev/null || true)
+      pre=${cidr%.*}.
+      stale=$(kubectl get pods -A --field-selector spec.nodeName="$w" -o jsonpath='{range .items[*]}{.spec.hostNetwork} {.metadata.namespace}/{.metadata.name}={.status.podIP}{"\n"}{end}' | grep -v '^true ' | grep -v "=$pre" | grep -v '=$' | cut -d' ' -f2 || true)
+      if [ -n "$cidr" ] && [ -n "$stale" ]; then
+        kubectl delete pod -n kube-system -l k8s-app=cilium --field-selector spec.nodeName="$w" --wait=true > /dev/null
+        kubectl rollout status daemonset cilium -n kube-system --timeout=180s > /dev/null
+        for p in $stale; do p=${p%%=*}; kubectl delete pod -n "${p%%/*}" "${p#*/}" --wait=false > /dev/null; done
+      fi
+      kubectl delete configmap kc-ops-021-node -n kube-system
+    fi
+    # Put kind's kubelet flags back where kind keeps them, on every node that has a backup.
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'if [ -f /etc/default/kubelet.kc-orig ]; then cat /etc/default/kubeadm-flags.env.kc-orig > /var/lib/kubelet/kubeadm-flags.env && cat /etc/default/kubelet.kc-orig > /etc/default/kubelet && rm -f /etc/default/kubelet.kc-orig /etc/default/kubeadm-flags.env.kc-orig && systemctl restart kubelet; fi'
+    done
+    for _ in $(seq 1 40); do
+      nr=$(kubectl get nodes --no-headers 2>/dev/null | grep -vc ' Ready ' || true)
+      [ "$nr" = 0 ] && break
+      sleep 3
+    done

@@ -1,0 +1,201 @@
+id: ops-024
+title: The load balancer wants port 33080
+category: operations
+resource: pods
+resources: [services]
+type: build
+difficulty: 7
+tags: [cka]
+requires: [node-access, cilium]
+prereqs: [ops-009]
+description: |
+  The datacenter's hardware load balancer was configured years ago to send traffic to port **33080** on every
+  node, and nobody can change it this quarter. Kubernetes refuses that port: creating the Service in
+  `edge-service.yaml` (in your workspace) fails with `provided port is not in the valid range`.
+
+  Make the cluster accept it and serve it:
+
+  - Widen the cluster's node port range so it **keeps every port of today's range** (30000-32767) and also
+    includes **33080**. Change it where the cluster's settings live, so it survives restarts.
+  - Create Service `edge` from `edge-service.yaml` in `kc-ops-024` (NodePort **33080**).
+  - Pod `client` must get the `edge` page from `http://<a node's InternalIP>:33080`, and the existing
+    NodePort Service `legacy` (port 30080) must keep answering the same way.
+
+  > This challenge changes the control plane. If you get stuck, `r` (reset) puts everything back, and so does
+  > `kc cluster repair`.
+hints:
+  - "The range is a flag of the API server, which runs as a static Pod on the control plane node: `/etc/kubernetes/manifests/kube-apiserver.yaml`. The kubelet restarts it when the file changes (back it up outside the manifests directory first)."
+  - "`--service-node-port-range=30000-33100` keeps the old ports and adds yours. Wait for the API server to come back (`kubectl get --raw /readyz`) before creating the Service."
+  - "If the Service exists but nothing answers on 33080, ask who implements node ports in this cluster: there's no kube-proxy, Cilium does it, and it has its own range (`node-port-range` in ConfigMap `cilium-config`, then restart the `cilium` DaemonSet)."
+docs:
+  - title: "Service: type NodePort"
+    url: https://kubernetes.io/docs/concepts/services-networking/service/#type-nodeport
+    summary: How node ports are allocated from a range and how to choose one
+    explain: services.spec.ports.nodePort
+  - title: kube-apiserver
+    url: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/
+    summary: Every API server flag, including --service-node-port-range
+  - title: Kubernetes Without kube-proxy (Cilium)
+    url: https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/
+    summary: How Cilium serves NodePort Services in place of kube-proxy, and its own settings for them
+files:
+  edge-service.yaml: |
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: edge
+    spec:
+      type: NodePort
+      selector: {app: edge}
+      ports:
+        - port: 80
+          nodePort: 33080
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: edge
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: edge}
+      template:
+        metadata:
+          labels: {app: edge}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              command: [sh, -c, 'echo "edge ok" > /usr/share/nginx/html/index.html && exec nginx -g "daemon off;"']
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: legacy
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: legacy}
+      template:
+        metadata:
+          labels: {app: legacy}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: web
+              image: nginx:1.27-alpine
+              command: [sh, -c, 'echo "legacy ok" > /usr/share/nginx/html/index.html && exec nginx -g "daemon off;"']
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: legacy
+    spec:
+      type: NodePort
+      selector: {app: legacy}
+      ports:
+        - port: 80
+          nodePort: 30080
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: client
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: client, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/edge, deployment/legacy, pod/client]
+  script: |
+    # Backups for any reset: the API server manifest on the node, and Cilium's node port range.
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    kc_node "$cp" '[ -f /etc/kubernetes/kube-apiserver.yaml.kc-orig ] || cp /etc/kubernetes/manifests/kube-apiserver.yaml /etc/kubernetes/kube-apiserver.yaml.kc-orig'
+    if ! kubectl get configmap kc-cilium-nodeport-orig -n kube-system > /dev/null 2>&1; then
+      r=$(kubectl get configmap cilium-config -n kube-system -o jsonpath='{.data.node-port-range}')
+      kubectl create configmap kc-cilium-nodeport-orig -n kube-system --from-literal=range="${r:-unset}"
+    fi
+    # A server dry run doesn't check the node port range (1.36): only a real create does.
+    if kubectl create -n "$KC_NS" -f "$KC_WORKSPACE/edge-service.yaml" > /dev/null 2>&1; then
+      kubectl delete service edge -n "$KC_NS" > /dev/null
+      echo "the API server already accepts node port 33080"; exit 1
+    fi
+solution:
+  notes: |
+    Node ports come from the API server's `--service-node-port-range` (default `30000-32767`). The API server is
+    a static Pod: edit `/etc/kubernetes/manifests/kube-apiserver.yaml` on the control plane node (after a backup
+    **outside** that directory, or the kubelet would run the backup too) and add
+    `--service-node-port-range=30000-33100`. The kubelet restarts it; wait for `/readyz`. Editing the static Pod
+    manifest is what makes it permanent: the mirror Pod in the API can't be edited.
+
+    That's enough for the API to accept the Service, but in this cluster nothing answers yet: there's no
+    kube-proxy, and Cilium's kube-proxy replacement programs node ports only inside **its own** range
+    (`node-port-range`, default `30000,32767`). Set it to the same range in ConfigMap `cilium-config` and restart
+    the `cilium` DaemonSet. Both settings must agree; changing only one is a classic half-done change.
+  script: |
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+    kc_node "$cp" 'grep -q -- --service-node-port-range /etc/kubernetes/manifests/kube-apiserver.yaml || sed -i "s#^\(\s*\)- --service-cluster-ip-range=\(.*\)\$#\1- --service-cluster-ip-range=\2\n\1- --service-node-port-range=30000-33100#" /etc/kubernetes/manifests/kube-apiserver.yaml'
+    sleep 10
+    for _ in $(seq 1 90); do
+      kubectl apply -n "$KC_NS" -f "$KC_WORKSPACE/edge-service.yaml" > /dev/null 2>&1 && break
+      sleep 2
+    done
+    kubectl get service edge -n "$KC_NS"
+    kubectl patch configmap cilium-config -n kube-system --type merge -p '{"data":{"node-port-range":"30000,33100"}}'
+    kubectl rollout restart daemonset cilium -n kube-system
+    kubectl rollout status daemonset cilium -n kube-system --timeout=300s
+checks:
+  - name: the API server's node port range keeps 30000-32767 and includes 33080
+    type: script
+    timeout: 60s
+    run: |
+      cmd=$(kubectl get pods -n kube-system -l component=kube-apiserver -o jsonpath='{.items[0].spec.containers[0].command}' | tr ',' '\n' | tr -d '"[]')
+      r=$(echo "$cmd" | sed -n 's/^--service-node-port-range=//p')
+      [ -n "$r" ] || { echo "the API server runs with the default range (30000-32767)"; exit 1; }
+      lo=${r%-*}; hi=${r#*-}
+      [ "$lo" -le 30000 ] && [ "$hi" -ge 33080 ] || { echo "range $r must cover 30000-32767 and 33080"; exit 1; }
+  - name: Service edge uses node port 33080
+    resource: services
+    objName: edge
+    assert:
+      - path: .spec.type
+        equals: NodePort
+      - path: .spec.ports[0].nodePort
+        equals: 33080
+  - name: client gets edge on a node's port 33080
+    type: script
+    timeout: 120s
+    run: |
+      ip=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+      got=$(kubectl exec -n "$KC_NS" client -- wget -qO- -T 3 "http://$ip:33080" 2>&1 || true)
+      [ "$got" = "edge ok" ] || { echo "http://$ip:33080 answered: ${got:-nothing}"; exit 1; }
+  - name: legacy still answers on port 30080
+    type: script
+    timeout: 60s
+    run: |
+      ip=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+      got=$(kubectl exec -n "$KC_NS" client -- wget -qO- -T 3 "http://$ip:30080" 2>&1 || true)
+      [ "$got" = "legacy ok" ] || { echo "http://$ip:30080 answered: ${got:-nothing}"; exit 1; }
+cleanup:
+  script: |
+    for n in $(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" 'if [ -f /etc/kubernetes/kube-apiserver.yaml.kc-orig ]; then cat /etc/kubernetes/kube-apiserver.yaml.kc-orig > /etc/kubernetes/manifests/kube-apiserver.yaml && rm -f /etc/kubernetes/kube-apiserver.yaml.kc-orig; fi'
+    done
+    if kubectl get configmap kc-cilium-nodeport-orig -n kube-system > /dev/null 2>&1; then
+      r=$(kubectl get configmap kc-cilium-nodeport-orig -n kube-system -o jsonpath='{.data.range}')
+      if [ "$r" = unset ]; then
+        kubectl patch configmap cilium-config -n kube-system --type json -p '[{"op":"remove","path":"/data/node-port-range"}]' 2>/dev/null || true
+      else
+        kubectl patch configmap cilium-config -n kube-system --type merge -p "{\"data\":{\"node-port-range\":\"$r\"}}"
+      fi
+      kubectl rollout restart daemonset cilium -n kube-system
+      kubectl rollout status daemonset cilium -n kube-system --timeout=300s
+      kubectl delete configmap kc-cilium-nodeport-orig -n kube-system
+    fi
+    # The API server restarts with the original range; wait until it answers again.
+    sleep 10
+    for _ in $(seq 1 90); do
+      kubectl get --raw=/readyz > /dev/null 2>&1 && break
+      sleep 2
+    done

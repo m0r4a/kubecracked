@@ -1,0 +1,137 @@
+id: ops-032
+title: Who keeps asking for that name?
+category: operations
+resource: pods
+resources: [configmaps]
+type: troubleshoot
+difficulty: 5
+tags: [cka]
+requires: [node-access]
+prereqs: [ops-012]
+description: |
+  The DNS team sees a steady stream of NXDOMAIN answers for `paymnets.kc-ops-032.svc.cluster.local` (note the
+  typo), several per second. Somebody has a misspelled Service name in their config. Deployment `worker` in
+  `kc-ops-032` runs 6 identical-looking Pods that all call the `payments` Service, and **one** of them is the
+  culprit. CoreDNS doesn't log queries by default, so nobody knows which.
+
+  Find the Pod and write **its name** in `answer.txt` in your workspace. When you're done, leave the CoreDNS
+  configuration **exactly as you found it**: query logging is far too noisy to keep on in this cluster.
+
+  > This challenge changes the whole cluster's DNS configuration while you investigate. `r` (reset) puts the
+  > original back, and so does `kc cluster repair`.
+hints:
+  - "The CoreDNS `log` plugin writes one line per query, with the client's IP address, the name and the answer code. It's configured in ConfigMap `coredns` in `kube-system`."
+  - "Add `log` inside the `.:53 { }` block, wait for the reload (or restart CoreDNS), then `kubectl logs -n kube-system -l k8s-app=kube-dns --prefix | grep paymnets`."
+  - "The IP in those lines is the Pod's IP: `kubectl get pods -o wide` maps it to a name. Then take `log` out again."
+docs:
+  - title: Debugging DNS resolution
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+    summary: Includes how to turn on CoreDNS query logging with the log plugin
+  - title: Customizing DNS Service
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/
+    summary: The CoreDNS ConfigMap and what each plugin in the default Corefile does
+    explain: pods.status.podIP
+files:
+  answer.txt: ""
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: payments
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: payments}
+      template:
+        metadata:
+          labels: {app: payments}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: web, image: nginx:1.27-alpine}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: payments
+    spec:
+      selector: {app: payments}
+      ports: [{port: 80}]
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: worker
+    spec:
+      replicas: 6
+      selector:
+        matchLabels: {app: worker}
+      template:
+        metadata:
+          labels: {app: worker}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: worker
+              image: busybox:1.37
+              # The service name comes from /tmp/target when it exists (setup writes it into one Pod).
+              command:
+                - sh
+                - -c
+                - |
+                  while true; do
+                    t=payments; [ -f /tmp/target ] && t=$(cat /tmp/target)
+                    wget -qO- -T 2 "http://$t.kc-ops-032.svc.cluster.local" > /dev/null 2>&1 || true
+                    sleep 1
+                  done
+  waitFor: [deployment/payments, deployment/worker]
+  script: |
+    # Keep the original Corefile in the cluster, so any reset (or kc cluster repair) can put it back.
+    if ! kubectl get configmap kc-coredns-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+      kubectl create configmap kc-coredns-orig -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$
+      rm -f /tmp/kc-corefile-$$
+    fi
+    pods=$(kubectl get pods -n "$KC_NS" -l app=worker -o jsonpath='{.items[*].metadata.name}')
+    n=$(echo $pods | wc -w)
+    [ "$n" = 6 ] || { echo "worker has $n Pods, expected 6"; exit 1; }
+    pick=$(echo $pods | tr ' ' '\n' | shuf -n 1)
+    kubectl exec -n "$KC_NS" "$pick" -- sh -c 'echo paymnets > /tmp/target'
+    echo "$pick" > "$KC_WORKSPACE/.culprit"
+solution:
+  notes: |
+    Every worker Pod runs the same image and spec; the typo is only in one Pod's runtime state, so reading
+    manifests doesn't help. The cluster DNS sees every query, though: add the `log` plugin to the `.:53` block
+    of the `coredns` ConfigMap, and each query shows up in CoreDNS's logs as
+    `[INFO] 10.244.x.y:port - ... "A IN paymnets.kc-ops-032.svc.cluster.local. udp ..." NXDOMAIN ...`.
+    `kubectl get pods -o wide` turns that client IP into a Pod name.
+
+    Then remove `log` again. Query logging on a busy cluster writes a line per lookup, and every Pod does
+    several lookups per connection because of the search domains.
+  script: |
+    cp "$KC_WORKSPACE/.culprit" "$KC_WORKSPACE/answer.txt"
+checks:
+  - name: answer.txt names the Pod with the typo
+    type: script
+    run: |
+      got=$(grep -v '^[[:space:]]*#' "$KC_WORKSPACE/answer.txt" | tr -d '[:space:]')
+      [ -n "$got" ] || { echo "answer.txt is empty"; exit 1; }
+      [ "$got" = "$(cat "$KC_WORKSPACE/.culprit")" ] || { echo "$got isn't the Pod asking for paymnets"; exit 1; }
+  - name: CoreDNS's configuration is back as it was
+    type: script
+    run: |
+      now=$(kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' | sed 's/[[:space:]]*$//' | grep -v '^$')
+      orig=$(kubectl get configmap kc-coredns-orig -n kube-system -o jsonpath='{.data.Corefile}' | sed 's/[[:space:]]*$//' | grep -v '^$')
+      [ "$now" = "$orig" ] || { echo "the Corefile differs from the original (query logging still on?)"; exit 1; }
+cleanup:
+  script: |
+    if kubectl get configmap kc-coredns-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap kc-coredns-orig -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+      kubectl create configmap coredns -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$ --dry-run=client -o yaml \
+        | kubectl apply -f - > /dev/null
+      rm -f /tmp/kc-corefile-$$
+      kubectl rollout restart deployment coredns -n kube-system
+      kubectl rollout status deployment coredns -n kube-system --timeout=180s
+      kubectl delete configmap kc-coredns-orig -n kube-system
+    fi

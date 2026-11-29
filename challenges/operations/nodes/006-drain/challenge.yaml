@@ -17,9 +17,9 @@ description: |
 
   Leave the node in that state: the "kernel team" takes over from there.
 
-  > This challenge breaks a real node on purpose. Get a root shell on a node with `n` (`alt+n` in the shell), or
-  > `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) repairs the node, and
-  > `kc cluster repair` undoes whatever any node challenge broke.
+  > This challenge changes a real node (it cordons and drains it). Get a root shell on a node with `n` (`alt+n` in
+  > the shell), or `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) uncordons it, and
+  > `kc cluster repair` undoes whatever any node challenge changed.
 hints:
   - "`kubectl drain` cordons the node and evicts its Pods, respecting PodDisruptionBudgets."
   - "`kubectl drain <node> --ignore-daemonsets --delete-emptydir-data`. Find the node with `kubectl get nodes -l kubecracked.dev/maintenance`."

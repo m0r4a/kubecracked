@@ -1,0 +1,277 @@
+id: ops-022
+title: Patch Tuesday for the whole cluster
+category: operations
+resource: nodes
+resources: [pods, configmaps]
+type: build
+difficulty: 8
+tags: [cka]
+requires: [node-access, internet, multi-worker]
+prereqs: [ops-007]
+description: |
+  A security fix shipped in the next patch release of Kubernetes, and this cluster has to run it today. The
+  target version is in `target-version.txt` in your workspace. The cluster was installed with kubeadm, there's
+  no package repository: the new `kubeadm`, `kubelet` and `kubectl` binaries are already downloaded on every
+  node in `/opt/kc-upgrade/<version>/`.
+
+  Deployment `shop` in `kc-ops-022` must keep serving during the whole upgrade (it has a PodDisruptionBudget).
+  This cluster has **no kube-proxy** on purpose (Cilium replaces it): the upgrade must not install one.
+
+  The upgrade has two tasks: the control plane first, then the workers.
+
+  > This challenge upgrades the cluster for real. Get a root shell on a node with `n` (`alt+n` in the shell),
+  > or `docker exec -it <node> bash` on kind. If you get stuck, `r` (reset) puts every node back on the old
+  > version, and so does `kc cluster repair`.
+tasks:
+  - title: Upgrade the control plane
+    description: |
+      Upgrade the control plane node to the target version: the API server, controller manager and scheduler
+      run the target version, the control plane node's kubelet reports it, and the node is `Ready` and
+      schedulable again. No kube-proxy appears, and `shop` keeps its replicas available.
+    solution:
+      notes: |
+        The kubeadm order is: upgrade `kubeadm` itself, `kubeadm upgrade plan`, `kubeadm upgrade apply <version>`
+        (static Pod manifests, certificates, the `kubeadm-config` and `kubelet-config` ConfigMaps, addons), then
+        drain the node, replace `kubelet` and `kubectl`, restart the kubelet and uncordon.
+
+        `upgrade apply` also re-installs the kube-proxy addon. This cluster skipped it at install time, so skip
+        it again with an `UpgradeConfiguration` (`apply.skipPhases: [addon/kube-proxy]`, passed with
+        `--config`), or delete the DaemonSet it creates right away. Running binaries can't be overwritten in
+        place (`Text file busy`): `install` or `rm` + `cp` them.
+      script: |
+        v=$(cat "$KC_WORKSPACE/target-version.txt")
+        cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+        kc_node "$cp" "install -m 0755 /opt/kc-upgrade/$v/kubeadm /usr/bin/kubeadm"
+        kc_node "$cp" "printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: UpgradeConfiguration\napply:\n  kubernetesVersion: $v\n  skipPhases: [addon/kube-proxy]\n' > /root/upgrade.yaml && kubeadm upgrade apply --config /root/upgrade.yaml --yes > /root/upgrade.log 2>&1 || { tail -20 /root/upgrade.log; exit 1; }"
+        kubectl drain "$cp" --ignore-daemonsets --delete-emptydir-data --timeout=180s
+        kc_node "$cp" "install -m 0755 /opt/kc-upgrade/$v/kubelet /usr/bin/kubelet && install -m 0755 /opt/kc-upgrade/$v/kubectl /usr/bin/kubectl && systemctl restart kubelet"
+        for _ in $(seq 1 60); do
+          [ "$(kubectl get node "$cp" -o jsonpath='{.status.nodeInfo.kubeletVersion}' 2>/dev/null)" = "$v" ] && break
+          sleep 3
+        done
+        kubectl uncordon "$cp"
+    checks:
+      - name: the control plane components run the target version
+        type: script
+        timeout: 120s
+        run: |
+          v=$(cat "$KC_WORKSPACE/target-version.txt")
+          for c in kube-apiserver kube-controller-manager kube-scheduler; do
+            img=$(kubectl get pods -n kube-system -l component=$c -o jsonpath='{.items[0].spec.containers[0].image}')
+            case "$img" in *:$v) ;; *) echo "$c runs $img"; exit 1 ;; esac
+          done
+          s=$(kubectl version -o json | grep -o '"gitVersion": *"[^"]*"' | tail -1 | sed 's/.*"\(v[^"]*\)"/\1/')
+          [ "$s" = "$v" ] || { echo "the API server reports $s"; exit 1; }
+      - name: the control plane node runs the target kubelet, Ready and schedulable
+        type: script
+        timeout: 120s
+        run: |
+          v=$(cat "$KC_WORKSPACE/target-version.txt")
+          cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+          k=$(kubectl get node "$cp" -o jsonpath='{.status.nodeInfo.kubeletVersion}')
+          [ "$k" = "$v" ] || { echo "the kubelet on $cp is $k"; exit 1; }
+          [ "$(kubectl get node "$cp" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] || { echo "$cp isn't Ready"; exit 1; }
+          [ "$(kubectl get node "$cp" -o jsonpath='{.spec.unschedulable}')" != true ] || { echo "$cp is still cordoned"; exit 1; }
+      - name: no kube-proxy was installed
+        resource: daemonsets
+        objName: kube-proxy
+        namespace: kube-system
+        absent: true
+      - name: shop keeps its replicas available
+        resource: deployments
+        objName: shop
+        timeout: 60s
+        assert:
+          - path: .status.availableReplicas
+            equals: 2
+  - title: Upgrade the workers
+    description: |
+      Upgrade every worker node to the target version, one at a time: each one's kubelet reports the target
+      version, and every node is `Ready` and schedulable at the end. `shop` keeps 2 available replicas.
+    solution:
+      notes: |
+        On each worker: drain it, install the new `kubeadm`, run `kubeadm upgrade node` (it updates the
+        kubelet's configuration from the cluster), install the new `kubelet` and `kubectl`, restart the kubelet
+        and uncordon. One node at a time, so the PodDisruptionBudget always has somewhere to put `shop`.
+      script: |
+        v=$(cat "$KC_WORKSPACE/target-version.txt")
+        for w in $(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}'); do
+          kubectl drain "$w" --ignore-daemonsets --delete-emptydir-data --force --timeout=180s
+          kc_node "$w" "install -m 0755 /opt/kc-upgrade/$v/kubeadm /usr/bin/kubeadm && kubeadm upgrade node > /root/upgrade.log 2>&1 && install -m 0755 /opt/kc-upgrade/$v/kubelet /usr/bin/kubelet && install -m 0755 /opt/kc-upgrade/$v/kubectl /usr/bin/kubectl && systemctl restart kubelet"
+          for _ in $(seq 1 60); do
+            [ "$(kubectl get node "$w" -o jsonpath='{.status.nodeInfo.kubeletVersion}' 2>/dev/null)" = "$v" ] && break
+            sleep 3
+          done
+          kubectl uncordon "$w"
+          kubectl rollout status deployment/shop -n "$KC_NS" --timeout=120s
+        done
+    checks:
+      - name: every node runs the target kubelet, Ready and schedulable
+        type: script
+        timeout: 120s
+        run: |
+          v=$(cat "$KC_WORKSPACE/target-version.txt")
+          for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+            k=$(kubectl get node "$n" -o jsonpath='{.status.nodeInfo.kubeletVersion}')
+            [ "$k" = "$v" ] || { echo "the kubelet on $n is $k"; exit 1; }
+            [ "$(kubectl get node "$n" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ] || { echo "$n isn't Ready"; exit 1; }
+            [ "$(kubectl get node "$n" -o jsonpath='{.spec.unschedulable}')" != true ] || { echo "$n is still cordoned"; exit 1; }
+          done
+      - name: shop keeps 2 available replicas
+        resource: deployments
+        objName: shop
+        timeout: 60s
+        assert:
+          - path: .status.availableReplicas
+            equals: 2
+      - name: no kube-proxy was installed
+        resource: daemonsets
+        objName: kube-proxy
+        namespace: kube-system
+        absent: true
+hints:
+  - "The official guide is \"Upgrading kubeadm clusters\": kubeadm first, then `kubeadm upgrade plan` and `kubeadm upgrade apply` on the control plane, then the kubelet. Workers use `kubeadm upgrade node`."
+  - "`kubeadm upgrade apply` re-installs the kube-proxy addon. `kubeadm upgrade apply --help` and the `UpgradeConfiguration` reference show how to skip a phase (`apply.skipPhases`)."
+  - "Drain a node before replacing its kubelet and uncordon it after. A running binary can't be overwritten (`Text file busy`): use `install -m 0755 <new> /usr/bin/kubelet`, then `systemctl restart kubelet`."
+docs:
+  - title: Upgrading kubeadm clusters
+    url: https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/
+    summary: The supported order for upgrading the control plane and then each node
+  - title: kubeadm upgrade
+    url: https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-upgrade/
+    summary: What upgrade plan, apply and node do, and their flags and phases
+  - title: kubeadm Configuration (v1beta4)
+    url: https://kubernetes.io/docs/reference/config-api/kubeadm-config.v1beta4/
+    summary: Includes UpgradeConfiguration, where apply.skipPhases lives
+    explain: nodes.status.nodeInfo
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          terminationGracePeriodSeconds: 1
+          affinity:
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    topologyKey: kubernetes.io/hostname
+                    labelSelector:
+                      matchLabels: {app: shop}
+          containers:
+            - {name: web, image: nginx:1.27-alpine}
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: shop
+    spec:
+      minAvailable: 1
+      selector:
+        matchLabels: {app: shop}
+  waitFor: [deployment/shop]
+  script: |
+    cur=$(kubectl version -o json | grep -o '"gitVersion": *"[^"]*"' | tail -1 | sed 's/.*"\(v[^"]*\)"/\1/')
+    case "$cur" in v*.*.*) ;; *) echo "can't read the cluster version ($cur)"; exit 1 ;; esac
+    v="${cur%.*}.$(( ${cur##*.} + 1 ))"
+    arch=$(kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.architecture}')
+    curl -sfI "https://dl.k8s.io/release/$v/bin/linux/$arch/kubeadm" > /dev/null || { echo "there's no release $v after $cur yet"; exit 1; }
+    echo "$v" > "$KC_WORKSPACE/target-version.txt"
+    cp=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+
+    # Docker can give a kind node a new IP when it restarts it (a host reboot), and etcd's serving certificate
+    # keeps the old one. The API server reaches etcd on 127.0.0.1 and never notices, but kubeadm upgrade
+    # connects to the advertised IP and fails with "error syncing endpoints with etcd: context deadline
+    # exceeded". Re-issue the certificate for the current address before anything is backed up.
+    ip=$(kubectl get pods -n kube-system -l component=etcd -o jsonpath='{.items[0].metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}' | sed 's|https://||; s|:2379.*||')
+    [ -n "$ip" ] || { echo "can't read etcd's advertised address"; exit 1; }
+    kc_node "$cp" "
+      cd /etc/kubernetes/pki/etcd || exit 1
+      openssl x509 -in server.crt -noout -ext subjectAltName | grep -Eq 'IP Address:$ip(,|\$)' && exit 0
+      rm -f server.crt server.key
+      kubeadm init phase certs etcd-server --kubernetes-version \$(kubeadm version -o short) > /dev/null || exit 1
+      openssl x509 -in server.crt -noout -ext subjectAltName | grep -Eq 'IP Address:$ip(,|\$)' || exit 1
+      crictl stop \$(crictl ps -q --name '^etcd\$') > /dev/null" || { echo "couldn't re-issue etcd's certificate for $ip"; exit 1; }
+    for _ in $(seq 1 60); do
+      kubectl get --raw=/readyz > /dev/null 2>&1 && break
+      sleep 3
+    done
+    kubectl get --raw=/readyz > /dev/null 2>&1 || { echo "the API server didn't come back after restarting etcd"; exit 1; }
+
+    # What any reset needs to undo the upgrade: the cluster's kubeadm ConfigMaps, and on every node the
+    # binaries, the kubelet's files and (control plane) all of /etc/kubernetes.
+    if ! kubectl get configmap kc-ops-022-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap kubeadm-config -n kube-system -o jsonpath='{.data.ClusterConfiguration}' > /tmp/kc-kubeadm-$$
+      kubectl get configmap kubelet-config -n kube-system -o jsonpath='{.data.kubelet}' > /tmp/kc-kubelet-$$
+      kubectl create configmap kc-ops-022-orig -n kube-system --from-file=ClusterConfiguration=/tmp/kc-kubeadm-$$ \
+        --from-file=kubelet=/tmp/kc-kubelet-$$ --from-literal=cp="$cp" > /dev/null
+      rm -f /tmp/kc-kubeadm-$$ /tmp/kc-kubelet-$$
+    fi
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" "
+        b=/etc/kc-upgrade.kc-orig
+        if [ ! -d \$b ]; then
+          mkdir -p \$b && cp /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl /var/lib/kubelet/config.yaml /var/lib/kubelet/kubeadm-flags.env \$b/ || exit 1
+          if [ -f /etc/kubernetes/manifests/kube-apiserver.yaml ]; then tar czf \$b/etc-kubernetes.tgz -C / etc/kubernetes || exit 1; fi
+        fi
+        mkdir -p /opt/kc-upgrade/$v
+        for f in kubeadm kubelet kubectl; do
+          [ -x /opt/kc-upgrade/$v/\$f ] || curl -sfL -o /opt/kc-upgrade/$v/\$f https://dl.k8s.io/release/$v/bin/linux/$arch/\$f || exit 1
+          chmod 0755 /opt/kc-upgrade/$v/\$f
+        done
+        /opt/kc-upgrade/$v/kubeadm version -o short" > /dev/null || { echo "couldn't prepare $n"; exit 1; }
+    done
+cleanup:
+  script: |
+    cp=$(kubectl get configmap kc-ops-022-orig -n kube-system -o jsonpath='{.data.cp}' 2>/dev/null || true)
+    if [ -n "$cp" ]; then
+      # The control plane first: its manifests, certificates and kubelet go back to the old version.
+      kc_node "$cp" '
+        b=/etc/kc-upgrade.kc-orig
+        [ -d $b ] || exit 0
+        [ -f $b/etc-kubernetes.tgz ] && tar xzf $b/etc-kubernetes.tgz -C /
+        for f in kubeadm kubelet kubectl; do rm -f /usr/bin/$f && cp $b/$f /usr/bin/$f; done
+        cp $b/config.yaml $b/kubeadm-flags.env /var/lib/kubelet/
+        systemctl restart kubelet'
+      sleep 20
+      for _ in $(seq 1 90); do
+        kubectl get --raw=/readyz > /dev/null 2>&1 && break
+        sleep 3
+      done
+      for k in ClusterConfiguration kubelet; do
+        kubectl get configmap kc-ops-022-orig -n kube-system -o jsonpath="{.data.$k}" > /tmp/kc-$k-$$
+      done
+      kubectl create configmap kubeadm-config -n kube-system --from-file=ClusterConfiguration=/tmp/kc-ClusterConfiguration-$$ \
+        --dry-run=client -o yaml | kubectl apply -f - > /dev/null 2>&1 || true
+      kubectl create configmap kubelet-config -n kube-system --from-file=kubelet=/tmp/kc-kubelet-$$ \
+        --dry-run=client -o yaml | kubectl apply -f - > /dev/null 2>&1 || true
+      rm -f /tmp/kc-ClusterConfiguration-$$ /tmp/kc-kubelet-$$
+    fi
+    for n in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+      kc_node "$n" '
+        b=/etc/kc-upgrade.kc-orig
+        if [ -d $b ]; then
+          for f in kubeadm kubelet kubectl; do cmp -s $b/$f /usr/bin/$f || { rm -f /usr/bin/$f && cp $b/$f /usr/bin/$f; }; done
+          cp $b/config.yaml $b/kubeadm-flags.env /var/lib/kubelet/
+          systemctl restart kubelet
+          rm -rf $b
+        fi
+        rm -rf /opt/kc-upgrade /root/upgrade.yaml /root/upgrade.log' || true
+      kubectl uncordon "$n" > /dev/null 2>&1 || true
+    done
+    kubectl delete daemonset kube-proxy -n kube-system --ignore-not-found > /dev/null
+    kubectl delete configmap kc-ops-022-orig -n kube-system --ignore-not-found > /dev/null
+    for _ in $(seq 1 40); do
+      nr=$(kubectl get nodes --no-headers 2>/dev/null | grep -vc ' Ready ' || true)
+      [ "$nr" = 0 ] && break
+      sleep 3
+    done

@@ -1,0 +1,175 @@
+id: ops-028
+title: Names that only the corporate DNS knows
+category: operations
+resource: pods
+resources: [configmaps, services]
+type: build
+difficulty: 5
+tags: [cka]
+requires: [node-access]
+prereqs: [ops-012]
+description: |
+  The company's internal zone `corp.internal` is served by its own DNS server, which runs in this cluster as
+  Service `corp-dns` in `kc-ops-028`. Pods can't use those names: `nslookup db.corp.internal` from Pod `probe`
+  fails, because the cluster DNS forwards everything that isn't a cluster name to the node's resolver, which has
+  never heard of `corp.internal`.
+
+  Make **every Pod in the cluster** resolve names under `corp.internal` through `corp-dns`, without changing any
+  Pod: `db.corp.internal` must resolve to `10.20.30.40` from `probe`. Cluster names
+  (`kubernetes.default.svc.cluster.local`) must keep working, and CoreDNS keeps its 2 ready replicas.
+
+  > This challenge changes the whole cluster's DNS. `r` (reset) puts the original configuration back, and so
+  > does `kc cluster repair`.
+hints:
+  - "The cluster DNS is CoreDNS, configured by ConfigMap `coredns` in `kube-system`. Its Corefile is a list of server blocks, each one for a zone: `.:53 { ... }` handles every name."
+  - "A more specific server block wins over `.:53`. A block for `corp.internal:53` can send its queries somewhere else with the `forward` plugin."
+  - "`forward` needs an IP address, not a name: use the ClusterIP of `corp-dns` (`kubectl get svc corp-dns`). The `reload` plugin picks the change up within a minute or two, or restart the CoreDNS Deployment."
+docs:
+  - title: Customizing DNS Service
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/
+    summary: The CoreDNS ConfigMap, its plugins, and how to configure stub domains and upstream servers
+  - title: Debugging DNS resolution
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+    summary: Check a Pod's lookups, CoreDNS's logs and its configuration step by step
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+    summary: Which names the cluster DNS answers by itself, and how a Pod's resolver is set up
+    explain: pods.spec.dnsConfig
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: corp-dns
+    data:
+      Corefile: |
+        corp.internal:53 {
+            hosts {
+                10.20.30.40 db.corp.internal
+                10.20.30.41 ldap.corp.internal
+            }
+            errors
+        }
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: corp-dns
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: corp-dns}
+      template:
+        metadata:
+          labels: {app: corp-dns}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: dns
+              image: registry.k8s.io/coredns/coredns:v1.14.2
+              args: [-conf, /etc/coredns/Corefile]
+              ports:
+                - {name: dns, containerPort: 53, protocol: UDP}
+                - {name: dns-tcp, containerPort: 53, protocol: TCP}
+              volumeMounts: [{name: conf, mountPath: /etc/coredns}]
+          volumes:
+            - name: conf
+              configMap: {name: corp-dns}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: corp-dns
+    spec:
+      selector: {app: corp-dns}
+      ports:
+        - {name: dns, port: 53, protocol: UDP}
+        - {name: dns-tcp, port: 53, protocol: TCP}
+    ---
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: probe
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - {name: probe, image: busybox:1.37, command: [sleep, "86400"]}
+  waitFor: [deployment/corp-dns, pod/probe]
+  script: |
+    # Keep the original Corefile in the cluster, so any reset (or kc cluster repair) can put it back.
+    if ! kubectl get configmap kc-coredns-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+      kubectl create configmap kc-coredns-orig -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$
+      rm -f /tmp/kc-corefile-$$
+    fi
+    ip=$(kubectl get svc corp-dns -n "$KC_NS" -o jsonpath='{.spec.clusterIP}')
+    for _ in $(seq 1 30); do
+      kubectl exec -n "$KC_NS" probe -- nslookup db.corp.internal "$ip" > /dev/null 2>&1 && ok=1 && break
+      ok=0
+      sleep 2
+    done
+    [ "$ok" = 1 ] || { echo "corp-dns doesn't answer for db.corp.internal"; exit 1; }
+solution:
+  notes: |
+    CoreDNS picks the server block with the longest matching zone. The default Corefile has only `.:53`, whose
+    `forward . /etc/resolv.conf` sends unknown names to the node's resolver. Add a block for the corporate zone
+    (this is what other resolvers call a stub domain) that forwards to `corp-dns`:
+
+    ```
+    corp.internal:53 {
+        errors
+        cache 30
+        forward . <ClusterIP of corp-dns>
+    }
+    ```
+
+    Every Pod with the default `dnsPolicy: ClusterFirst` asks CoreDNS, so this works for the whole cluster
+    without touching any Pod (a Pod's `dnsConfig` would only fix that one Pod). `forward` takes addresses, so
+    use the Service's ClusterIP, which stays the same as long as the Service exists.
+  script: |
+    ip=$(kubectl get svc corp-dns -n "$KC_NS" -o jsonpath='{.spec.clusterIP}')
+    kubectl get configmap coredns -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+    printf 'corp.internal:53 {\n    errors\n    cache 30\n    forward . %s\n}\n' "$ip" >> /tmp/kc-corefile-$$
+    kubectl create configmap coredns -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$ --dry-run=client -o yaml \
+      | kubectl apply -f -
+    rm -f /tmp/kc-corefile-$$
+    kubectl rollout restart deployment coredns -n kube-system
+    kubectl rollout status deployment coredns -n kube-system --timeout=180s
+checks:
+  - name: probe resolves db.corp.internal to 10.20.30.40
+    type: exec
+    pod: probe
+    timeout: 180s
+    command: [nslookup, db.corp.internal]
+    output:
+      matches: 'Address:\s*10\.20\.30\.40'
+  - name: probe still resolves cluster names
+    type: exec
+    pod: probe
+    timeout: 60s
+    command: [nslookup, kubernetes.default.svc.cluster.local]
+  - name: probe has no custom DNS settings
+    resource: pods
+    objName: probe
+    assert:
+      - path: .spec.dnsPolicy
+        equals: ClusterFirst
+        message: the whole cluster must resolve these names, not one Pod
+  - name: CoreDNS has 2 ready replicas
+    resource: deployments
+    objName: coredns
+    namespace: kube-system
+    assert:
+      - path: .status.readyReplicas
+        equals: 2
+cleanup:
+  script: |
+    if kubectl get configmap kc-coredns-orig -n kube-system > /dev/null 2>&1; then
+      kubectl get configmap kc-coredns-orig -n kube-system -o jsonpath='{.data.Corefile}' > /tmp/kc-corefile-$$
+      kubectl create configmap coredns -n kube-system --from-file=Corefile=/tmp/kc-corefile-$$ --dry-run=client -o yaml \
+        | kubectl apply -f - > /dev/null
+      rm -f /tmp/kc-corefile-$$
+      kubectl rollout restart deployment coredns -n kube-system
+      kubectl rollout status deployment coredns -n kube-system --timeout=180s
+      kubectl delete configmap kc-coredns-orig -n kube-system
+    fi
