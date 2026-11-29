@@ -27,7 +27,7 @@ docs:
     summary: Every way to influence placement, including nodeName at creation time
     explain: pods.spec.nodeName
   - title: Binding (API reference)
-    url: https://kubernetes.io/docs/reference/kubernetes-api/cluster-resources/binding-v1/
+    url: https://kubernetes.io/docs/reference/kubernetes-api/definitions/binding-v1/
     summary: The object that ties a Pod to a node, created through the pods/binding subresource
 setup:
   manifests: |

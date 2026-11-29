@@ -37,9 +37,11 @@ instead of package globals, and per-check validation (`Check.problems`).
 - **tests** **`kc dev test --sabotage`** (done 2026-11-24): deletes a cleanup challenge's namespaces and cleanup
   resources and expects verification to fail. All 8 cleanup challenges pass it. It doesn't cover subtler shortcuts
   (recreating a protected object with the same name), which the UID guards handle per challenge.
-- **tests** **Full regression** (recipe in `docs/testing.md`): last run 2026-11-25 on Kubernetes 1.36.4, 404 challenges,
-  all green (27 node challenges with `-p 1`, 377 with `-p 8 --skip node-changes,node-access`, the same with
-  `--negative`, and `--sabotage`: about 95 minutes in total). On 1.36 it caught ops-011 (etcd 3.6 has no `etcdctl-3.5`, the restore silently did nothing and etcd
+- **tests** **Full regression** (recipe in `docs/testing.md`): last run 2026-11-29 on Kubernetes 1.36.4, 500 challenges,
+  142 minutes: 497 passed with their solutions (capstone-019, ops-022 and ops-027 failed; all three fixed and
+  tested alone afterwards), 500/500 fail `--negative`, 11/11 fail `--sabotage`. ops-022's failure was etcd's
+  serving certificate keeping a kind node's old IP after a restart. Watch ops-011's reset in the next run: an
+  empty `kc-ops-011` namespace was left behind. On 1.36 an earlier run caught ops-011 (etcd 3.6 has no `etcdctl-3.5`, the restore silently did nothing and etcd
   started empty, wiping the cluster); `kc dev test` now stops when the cluster is broken.
 - **tests** **Timing-sensitive challenges** (reviewed 2026-11-24): `deploy-007`, `ds-006` and `deploy-018` no longer need
   the whole rollout to fit in their 20s window (the first replaced Pod is what a wrong strategy fails on),
@@ -75,16 +77,17 @@ That's fine for the embedded catalog. `files:` paths that escape the workspace a
 ## Content
 
 - **content** **Docs links rot** (gateway-api.sigs.k8s.io moved every guide a day after they were added). `just docs-check`
-  (`kc dev docs`) checks them all in seconds: 316 links OK on 2026-11-24. Run it now and then, or in CI.
+  (`kc dev docs`) checks them all in seconds: 405 links OK on 2026-11-29 (bind-001's Binding page had moved to
+  `kubernetes-api/definitions/`). Run it now and then, or in CI.
 - **content** **Field-only challenges**: 27 challenges check no behaviour (no exec, script, can-i or status). Most are quizzes
   (`answer.txt`) or objects with nothing observable within the 30s cap (cj-003, pv-002, vac-001, lease-002,
   podtemplate-001, ns-001). ingclass-001 and sc-001 now dry-run an object without a class, and cj-001/cj-004 run a
   Job from the CronJob.
 
-- **content** **More node challenges**: kubeadm upgrade of a node, joining a node with a new token, a full `/var`
-  (without filling the host disk: a small tmpfs), kubelet client certificate rotation. (Expired API server
-  certificate, crash-looping CNI agent, etcd restore, CoreDNS, static Pods, crictl, NoExecute taints and Lease
-  renewals were added on 2026-11-24 as ops-011..018.)
+- **content** **More node challenges**: a full `/var` (without filling the host disk: a small tmpfs), kubelet client
+  certificate rotation. (kubeadm join with a token and a kubeadm patch upgrade were added in batch 4 as ops-021
+  and ops-022; expired API server certificate, crash-looping CNI agent, etcd restore, CoreDNS, static Pods,
+  crictl, NoExecute taints and Lease renewals on 2026-11-24 as ops-011..018.)
 - **content** **A rogue container found with crictl** doesn't work as a challenge: the kubelet kills any CRI sandbox it
   didn't create within ~100s. A container started with `ctr` in another containerd namespace would survive, but
   `crictl` can't see it either.
@@ -96,8 +99,8 @@ That's fine for the embedded catalog. `files:` paths that escape the workspace a
   `imagePullPolicy`.
 - **Building images** (Dockerfile, `docker build` + `kind load`): a CKAD topic; needs a new requirement (docker and
   kind mode).
-- **Research before writing** (agreed, next session): kubeadm upgrade, kubeadm join with a token, kubelet client
-  certificate rotation as node challenges. Notes in CLAUDE.md "HANDOFF".
+- **Research before writing**: kubelet client certificate rotation as a node challenge (kubeadm join and upgrade
+  are done: ops-021, ops-022).
 
 ## Features (from the roadmap)
 
