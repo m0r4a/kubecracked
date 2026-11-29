@@ -1,0 +1,168 @@
+id: vwh-005
+title: Which webhook said no?
+category: extensibility
+resource: validatingwebhookconfigurations
+resources: [pods]
+type: troubleshoot
+difficulty: 3
+tags: [cka, ckad]
+description: |
+  Creating Pod `report` from `report.yaml` (in your workspace) in `kc-vwh-005` fails with
+  `admission webhook ... denied the request`. The cluster has several ValidatingWebhookConfigurations, each with one
+  or more webhooks, owned by different teams, and you need to tell the right team.
+
+  1. Write the name of the **ValidatingWebhookConfiguration** whose webhook rejected the Pod in `answer.txt` in your
+     workspace (the configuration, not the webhook inside it).
+  2. Create `report` in `kc-vwh-005`, following the rule that webhook enforces. Don't change any webhook
+     configuration.
+hints:
+  - "Read the whole error: it names the **webhook** (`admission webhook \"x.y.z\" denied the request: ...`) and gives its reason."
+  - "Webhook names live inside the configurations: `kubectl get validatingwebhookconfigurations -o custom-columns=NAME:.metadata.name,WEBHOOKS:.webhooks[*].name`."
+  - "The reason says the Pod has an unwanted container name. Rename the container in `report.yaml` and create it again."
+docs:
+  - title: Dynamic Admission Control
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+    summary: Webhook configurations, the webhooks inside them, and how rejections are reported
+    explain: validatingwebhookconfigurations.webhooks.name
+  - title: Admission Control in Kubernetes
+    url: https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/
+    summary: Where validating webhooks run in a request
+files:
+  answer.txt: ""
+  report.yaml: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: report
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: webhook-disallow
+          image: busybox:1.37
+          command: [sleep, "86400"]
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: admission
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: admission}
+      template:
+        metadata:
+          labels: {app: admission}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: webhook
+              image: registry.k8s.io/e2e-test-images/agnhost:2.67.0
+              args: [webhook, --tls-cert-file=/tls/tls.crt, --tls-private-key-file=/tls/tls.key, --port=8443]
+              ports: [{containerPort: 8443}]
+              readinessProbe:
+                tcpSocket: {port: 8443}
+              volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+          volumes:
+            - name: tls
+              secret: {secretName: admission-tls}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: admission
+    spec:
+      selector: {app: admission}
+      ports: [{port: 443, targetPort: 8443}]
+  script: |
+    if ! kubectl get secret admission-tls -n "$KC_NS" > /dev/null 2>&1; then
+      t=$(mktemp -d)
+      openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout "$t/tls.key" -out "$t/tls.crt" \
+        -subj "/CN=admission.$KC_NS.svc" -addext "subjectAltName=DNS:admission.$KC_NS.svc" 2> /dev/null
+      kubectl create secret tls admission-tls -n "$KC_NS" --cert="$t/tls.crt" --key="$t/tls.key" > /dev/null
+      rm -rf "$t"
+    fi
+    ca=$(kubectl get secret admission-tls -n "$KC_NS" -o jsonpath='{.data.tls\.crt}')
+    kubectl rollout status deployment/admission -n "$KC_NS" --timeout=180s
+    common="namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $KC_NS}}
+        objectSelector: {matchExpressions: [{key: app, operator: NotIn, values: [admission]}]}
+        sideEffects: None
+        admissionReviewVersions: [v1]
+        failurePolicy: Ignore"
+    kubectl apply -f - <<YAML
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingWebhookConfiguration
+    metadata:
+      name: kc-vwh-005-security
+    webhooks:
+      - name: configmaps.security.kubecracked.dev
+        clientConfig:
+          service: {name: admission, namespace: $KC_NS, path: /configmaps, port: 443}
+          caBundle: $ca
+        rules:
+          - {operations: [CREATE, UPDATE], apiGroups: [""], apiVersions: [v1], resources: [configmaps]}
+        $common
+    ---
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingWebhookConfiguration
+    metadata:
+      name: kc-vwh-005-platform
+    webhooks:
+      - name: configmaps.platform.kubecracked.dev
+        clientConfig:
+          service: {name: admission, namespace: $KC_NS, path: /configmaps, port: 443}
+          caBundle: $ca
+        rules:
+          - {operations: [CREATE, UPDATE], apiGroups: [""], apiVersions: [v1], resources: [configmaps]}
+        $common
+      - name: naming.policy.kubecracked.dev
+        clientConfig:
+          service: {name: admission, namespace: $KC_NS, path: /pods, port: 443}
+          caBundle: $ca
+        rules:
+          - {operations: [CREATE], apiGroups: [""], apiVersions: [v1], resources: [pods]}
+        $common
+    YAML
+    for _ in $(seq 1 20); do
+      out=$(kubectl create -n "$KC_NS" -f "$KC_WORKSPACE/report.yaml" --dry-run=server 2>&1 || true)
+      case "$out" in *denied*) break ;; esac
+      sleep 2
+    done
+    case "$out" in *denied*) ;; *) echo "report isn't rejected by the webhook: $out"; exit 1 ;; esac
+    echo "$(kubectl get validatingwebhookconfiguration kc-vwh-005-security -o jsonpath='{.metadata.generation}') $(kubectl get validatingwebhookconfiguration kc-vwh-005-platform -o jsonpath='{.metadata.generation}')" > "$KC_WORKSPACE/.gen"
+solution:
+  notes: |
+    The rejection names the **webhook**: `admission webhook "naming.policy.kubecracked.dev" denied the request: the
+    pod contains unwanted container name`. Webhooks are grouped in configurations, and the configuration is the
+    object you'd look up, edit or report: `kubectl get validatingwebhookconfigurations -o
+    custom-columns=NAME:.metadata.name,WEBHOOKS:.webhooks[*].name` shows `naming.policy.kubecracked.dev` inside
+    `kc-vwh-005-platform`.
+
+    The rule is the container's name: rename it (anything but `webhook-disallow`) and the Pod is admitted.
+  script: |
+    echo kc-vwh-005-platform > "$KC_WORKSPACE/answer.txt"
+    sed -i 's/name: webhook-disallow/name: report/' "$KC_WORKSPACE/report.yaml"
+    kubectl apply -n "$KC_NS" -f "$KC_WORKSPACE/report.yaml"
+    kubectl wait pod/report -n "$KC_NS" --for=condition=Ready --timeout=60s
+checks:
+  - name: answer.txt names the configuration that rejected report
+    type: answer
+    path: answer.txt
+    assert:
+      - equals: kc-vwh-005-platform
+  - name: report runs in kc-vwh-005
+    resource: pods
+    objName: report
+    timeout: 60s
+    assert:
+      - path: .status.phase
+        equals: Running
+  - name: the webhook configurations are unchanged
+    type: script
+    run: |
+      now="$(kubectl get validatingwebhookconfiguration kc-vwh-005-security -o jsonpath='{.metadata.generation}' 2>/dev/null) $(kubectl get validatingwebhookconfiguration kc-vwh-005-platform -o jsonpath='{.metadata.generation}' 2>/dev/null)"
+      [ "$now" = "$(cat "$KC_WORKSPACE/.gen")" ] || { echo "a webhook configuration was changed or deleted"; exit 1; }
+cleanup:
+  resources:
+    - {resource: validatingwebhookconfigurations, name: kc-vwh-005-security}
+    - {resource: validatingwebhookconfigurations, name: kc-vwh-005-platform}

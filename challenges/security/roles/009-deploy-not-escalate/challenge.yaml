@@ -6,7 +6,7 @@ resources:
 - rolebindings
 - namespaces
 type: rbac
-difficulty: 7
+difficulty: 6
 tags:
 - cka
 - cks

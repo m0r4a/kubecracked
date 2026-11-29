@@ -3,7 +3,7 @@ title: Teach Kubernetes a new resource
 category: extensibility
 resource: customresourcedefinitions
 type: build
-difficulty: 5
+difficulty: 4
 tags: [cka, ckad]
 description: |
   Create a CustomResourceDefinition for **`backups.kubecracked.dev`**:

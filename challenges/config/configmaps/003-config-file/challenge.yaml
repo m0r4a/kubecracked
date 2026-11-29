@@ -3,7 +3,7 @@ title: Ship a config file with a ConfigMap
 category: config
 resource: configmaps
 type: build
-difficulty: 4
+difficulty: 3
 tags: [cka, ckad]
 prereqs: [cm-001]
 description: |

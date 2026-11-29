@@ -1,0 +1,126 @@
+id: role-012
+title: Undo one commit, keep the next
+category: security
+resource: roles
+resources: [rolebindings, serviceaccounts]
+type: rollback
+difficulty: 4
+tags: [cka, cks]
+prereqs: [role-001]
+description: |
+  RBAC for `kc-role-012` lives in Git: the repository `rbac/` in your workspace, applied to the cluster after
+  every commit. Role `deployer` is used by the CI ServiceAccount `ci`. Since the latest commit, every CI run fails
+  at `kubectl rollout restart`. Kubernetes keeps no history of a Role, so `kubectl rollout undo` won't help here.
+
+  Roll back **only the commit that broke CI**, in Git and in the cluster:
+
+  - `ci` can `patch` deployments again, and still can't `delete` them.
+  - The other recent change (reading ConfigMaps, for feature flags) stays: `ci` can `get` configmaps.
+  - The repository records the rollback as a new commit (history is never rewritten), and the live Role matches
+    `rbac/role.yaml` exactly.
+hints:
+  - "`git -C rbac log --oneline` and `git -C rbac show <commit>`: which commit removed what CI needs?"
+  - "`git revert <commit>` creates a new commit that undoes exactly one earlier commit, keeping everything after it."
+  - "After reverting, apply the file: `kubectl apply -f rbac/role.yaml`. `kubectl auth can-i patch deployments --as=system:serviceaccount:kc-role-012:ci -n kc-role-012` confirms it."
+docs:
+  - title: Using RBAC Authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: Roles, verbs and resources, and how bindings grant them to ServiceAccounts
+    explain: roles.rules.verbs
+  - title: Declarative management with kubectl apply
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/
+    summary: How kubectl apply makes the live object match a file, including removed fields
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: ci
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: deployer
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: deployer}
+    subjects: [{kind: ServiceAccount, name: ci}]
+  script: |
+    r="$KC_WORKSPACE/rbac"
+    if [ ! -d "$r/.git" ]; then
+      mkdir -p "$r"
+      g() { git -C "$r" -c user.name="Platform team" -c user.email=platform@example.com -c commit.gpgsign=false "$@" > /dev/null; }
+      g init -q -b main
+      cat > "$r/role.yaml" <<'YAML'
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: deployer
+      namespace: kc-role-012
+    rules:
+      - apiGroups: [apps]
+        resources: [deployments]
+        verbs: [get, list, watch, patch, update]
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list, watch]
+    YAML
+      g add role.yaml
+      g commit -q -m "deployer: what CI needs to roll out"
+      cat >> "$r/role.yaml" <<'YAML'
+      - apiGroups: [""]
+        resources: [configmaps]
+        verbs: [get, list]
+    YAML
+      g commit -q -am "deployer: read ConfigMaps for feature flags"
+      sed -i 's/verbs: \[get, list, watch, patch, update\]/verbs: [get, list, watch]/' "$r/role.yaml"
+      g commit -q -am "deployer: least privilege, CI only needs to read deployments"
+    fi
+    kubectl apply -f "$r/role.yaml" > /dev/null
+    git -C "$r" rev-list --count HEAD > "$KC_WORKSPACE/.commits"
+solution:
+  notes: |
+    RBAC objects have no revision history: Git is the history. `git log` shows three commits; the last one
+    ("least privilege") removed `patch` and `update` on deployments, which `kubectl rollout restart` needs (it
+    patches an annotation in the Pod template). The one before it added ConfigMap reads, which must stay.
+
+    `git revert HEAD` adds a new commit that undoes only the last one; `git reset` would rewrite shared history.
+    Then `kubectl apply -f rbac/role.yaml` makes the live Role match. `kubectl auth can-i ... --as
+    system:serviceaccount:kc-role-012:ci` checks the result without running CI.
+  script: |
+    git -C "$KC_WORKSPACE/rbac" -c user.name=you -c user.email=you@example.com -c commit.gpgsign=false revert --no-edit HEAD
+    kubectl apply -f "$KC_WORKSPACE/rbac/role.yaml"
+checks:
+  - name: ci can patch deployments
+    type: can-i
+    as: system:serviceaccount:kc-role-012:ci
+    verb: patch
+    resource: deployments
+    group: apps
+    expect: true
+  - name: ci still can't delete deployments
+    type: can-i
+    as: system:serviceaccount:kc-role-012:ci
+    verb: delete
+    resource: deployments
+    group: apps
+    expect: false
+  - name: ci can still read ConfigMaps
+    type: can-i
+    as: system:serviceaccount:kc-role-012:ci
+    verb: get
+    resource: configmaps
+    expect: true
+  - name: the rollback is a new commit, and history is intact
+    type: script
+    run: |
+      r="$KC_WORKSPACE/rbac"
+      n=$(git -C "$r" rev-list --count HEAD 2>/dev/null || echo 0)
+      old=$(cat "$KC_WORKSPACE/.commits")
+      [ "$n" -gt "$old" ] || { echo "the repository has $n commits: the rollback must be a new commit on top of the $old there were"; exit 1; }
+      git -C "$r" log --format=%s | grep 'feature flags' > /dev/null || { echo "the feature flags commit is gone from history"; exit 1; }
+      [ -z "$(git -C "$r" status --porcelain)" ] || { echo "rbac/ has uncommitted changes"; exit 1; }
+  - name: the live Role matches rbac/role.yaml
+    type: script
+    run: |
+      if ! out=$(kubectl diff -f "$KC_WORKSPACE/rbac/role.yaml" 2>&1); then
+        echo "the live Role differs from rbac/role.yaml: $(echo "$out" | grep '^[-+] ' | head -4 | tr '\n' ' ')"; exit 1
+      fi

@@ -1,0 +1,219 @@
+id: vwh-004
+title: The webhook's certificate expired at midnight
+category: extensibility
+resource: validatingwebhookconfigurations
+resources: [secrets, pods]
+type: incident
+difficulty: 7
+tags: [cka, cks]
+prereqs: [vwh-001]
+description: |
+  A validating webhook guards every Pod created in namespace `kc-vwh-004-shop`: ValidatingWebhookConfiguration
+  `kc-vwh-004`, served by Deployment `admission` in `kc-vwh-004`. Overnight the shop's Pods were replaced during
+  node maintenance, and none came back: every Pod creation in the shop namespace is rejected, and the shop has
+  been down since.
+
+  This incident has two tasks: get the shop up first, then put the guard back the way it was.
+tasks:
+  - title: Get the shop serving again
+    description: |
+      Deployment `shop` in `kc-vwh-004-shop` must have its **2 available replicas** again, as fast as possible.
+      Any mitigation is acceptable for now, except deleting the webhook configuration: the security team needs
+      it in place.
+    solution:
+      notes: |
+        `kubectl describe rs -n kc-vwh-004-shop` shows the ReplicaSet's failed creations: the API server couldn't
+        call the webhook because `x509: certificate has expired`, and `failurePolicy: Fail` turns any failed call
+        into a rejection. The fastest mitigation that keeps the configuration is to fail open for a while:
+        `failurePolicy: Ignore`. It's a deliberate, temporary hole in the guard, which the next task closes.
+        After many failed creations the ReplicaSet waits longer and longer between retries (minutes): a
+        `kubectl rollout restart deployment/shop` makes a new ReplicaSet create the Pods right away.
+      script: |
+        kubectl patch validatingwebhookconfiguration kc-vwh-004 --type json -p '[{"op":"replace","path":"/webhooks/0/failurePolicy","value":"Ignore"}]'
+        sleep 2
+        kubectl rollout restart deployment/shop -n kc-vwh-004-shop
+        kubectl rollout status deployment/shop -n kc-vwh-004-shop --timeout=120s
+    checks:
+      - name: shop has 2 available replicas
+        resource: deployments
+        objName: shop
+        namespace: kc-vwh-004-shop
+        timeout: 120s
+        assert:
+          - path: .status.availableReplicas
+            equals: 2
+      - name: the webhook configuration still exists
+        resource: validatingwebhookconfigurations
+        objName: kc-vwh-004
+        namespace: ""
+  - title: Put the guard back
+    description: |
+      Restore the guard completely: the webhook **fails closed** again (`failurePolicy: Fail`), the API server
+      trusts its serving certificate, and a Pod with a container named `webhook-disallow` is rejected in
+      `kc-vwh-004-shop` by the webhook itself. The CA that signed the old serving certificate is in Secret
+      `admission-ca` in `kc-vwh-004` (certificate and key) and is still valid. `shop` keeps its 2 replicas.
+    solution:
+      notes: |
+        The serving certificate in Secret `admission-tls` expired (`openssl x509 -noout -dates`). Sign a new one
+        with the same CA, so the `caBundle` in the webhook configuration keeps trusting it: a key, a CSR for
+        `CN=admission.kc-vwh-004.svc` with that name as a DNS subjectAltName, signed with the CA's key. Replace
+        the Secret, restart `admission` (it reads its certificate at startup), and set `failurePolicy: Fail`
+        again. A certificate with a known expiry date needs a renewal process (cert-manager is the usual one), or
+        this incident repeats.
+      script: |
+        t=$(mktemp -d)
+        kubectl get secret admission-ca -n kc-vwh-004 -o jsonpath='{.data.tls\.crt}' | base64 -d > "$t/ca.crt"
+        kubectl get secret admission-ca -n kc-vwh-004 -o jsonpath='{.data.tls\.key}' | base64 -d > "$t/ca.key"
+        openssl req -newkey rsa:2048 -nodes -keyout "$t/tls.key" -out "$t/tls.csr" -subj "/CN=admission.kc-vwh-004.svc" 2> /dev/null
+        printf 'subjectAltName=DNS:admission.kc-vwh-004.svc\n' > "$t/ext"
+        openssl x509 -req -in "$t/tls.csr" -CA "$t/ca.crt" -CAkey "$t/ca.key" -days 365 -extfile "$t/ext" -out "$t/tls.crt" 2> /dev/null
+        kubectl create secret tls admission-tls -n kc-vwh-004 --cert="$t/tls.crt" --key="$t/tls.key" --dry-run=client -o yaml | kubectl apply -f -
+        rm -rf "$t"
+        kubectl rollout restart deployment/admission -n kc-vwh-004
+        kubectl rollout status deployment/admission -n kc-vwh-004 --timeout=120s
+        kubectl patch validatingwebhookconfiguration kc-vwh-004 --type json -p '[{"op":"replace","path":"/webhooks/0/failurePolicy","value":"Fail"}]'
+    checks:
+      - name: the webhook fails closed again
+        resource: validatingwebhookconfigurations
+        objName: kc-vwh-004
+        namespace: ""
+        assert:
+          - path: .webhooks[0].failurePolicy
+            equals: Fail
+          - path: .webhooks[0].clientConfig.service.path
+            equals: /pods
+      - name: a normal Pod can be created in the shop namespace
+        type: script
+        timeout: 60s
+        run: |
+          out=$(kubectl run kc-probe -n kc-vwh-004-shop --image=busybox:1.37 --dry-run=server -o name 2>&1) || { echo "creating a Pod fails: $(echo "$out" | tail -1)"; exit 1; }
+      - name: a Pod with a container named webhook-disallow is rejected by the webhook
+        type: script
+        timeout: 60s
+        run: |
+          out=$(kubectl run kc-probe -n kc-vwh-004-shop --image=busybox:1.37 --dry-run=server -o name \
+            --overrides='{"spec":{"containers":[{"name":"webhook-disallow","image":"busybox:1.37"}]}}' 2>&1) && { echo "a Pod with a container named webhook-disallow was accepted"; exit 1; }
+          echo "$out" | grep 'unwanted container name' > /dev/null || { echo "that Pod was rejected, but not by the webhook: $(echo "$out" | tail -1)"; exit 1; }
+      - name: shop keeps 2 available replicas
+        resource: deployments
+        objName: shop
+        namespace: kc-vwh-004-shop
+        timeout: 60s
+        assert:
+          - path: .status.availableReplicas
+            equals: 2
+hints:
+  - "Pods that can't be created leave their reason on the ReplicaSet: `kubectl describe rs -n kc-vwh-004-shop`."
+  - "`x509: certificate has expired`: the API server refuses to talk to the webhook, and `failurePolicy` decides what a failed call means. `kubectl get secret admission-tls -n kc-vwh-004 -o jsonpath='{.data.tls\\.crt}' | base64 -d | openssl x509 -noout -dates`."
+  - "To mitigate, fail open temporarily (`failurePolicy: Ignore`), then `kubectl rollout restart` the shop so it doesn't wait for the ReplicaSet's next retry. To fix, sign a new serving certificate with the CA in `admission-ca` (same CN and DNS subjectAltName as the old one), replace `admission-tls`, restart `admission`, then fail closed again."
+docs:
+  - title: Dynamic Admission Control
+    url: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+    summary: Webhook configuration, TLS between the API server and the webhook, and failurePolicy
+    explain: validatingwebhookconfigurations.webhooks.failurePolicy
+  - title: Certificates
+    url: https://kubernetes.io/docs/tasks/administer-cluster/certificates/
+    summary: Generate keys, CSRs and certificates signed by your own CA with openssl
+setup:
+  manifests: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: admission
+    spec:
+      replicas: 1
+      selector:
+        matchLabels: {app: admission}
+      template:
+        metadata:
+          labels: {app: admission}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - name: webhook
+              image: registry.k8s.io/e2e-test-images/agnhost:2.67.0
+              args: [webhook, --tls-cert-file=/tls/tls.crt, --tls-private-key-file=/tls/tls.key, --port=8443]
+              ports: [{containerPort: 8443}]
+              readinessProbe:
+                tcpSocket: {port: 8443}
+              volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+          volumes:
+            - name: tls
+              secret: {secretName: admission-tls}
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: admission
+    spec:
+      selector: {app: admission}
+      ports: [{port: 443, targetPort: 8443}]
+  script: |
+    # A CA valid for 10 years, and a serving certificate it signed that expired last year.
+    if ! kubectl get secret admission-ca -n "$KC_NS" > /dev/null 2>&1; then
+      t=$(mktemp -d)
+      openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout "$t/ca.key" -out "$t/ca.crt" -subj "/CN=kc-vwh-004 admission CA" 2> /dev/null
+      openssl req -newkey rsa:2048 -nodes -keyout "$t/tls.key" -out "$t/tls.csr" -subj "/CN=admission.$KC_NS.svc" 2> /dev/null
+      printf 'subjectAltName=DNS:admission.%s.svc\n' "$KC_NS" > "$t/ext"
+      y=$(( $(date +%Y) - 1 ))
+      openssl x509 -req -in "$t/tls.csr" -CA "$t/ca.crt" -CAkey "$t/ca.key" -extfile "$t/ext" \
+        -not_before "${y}0101000000Z" -not_after "${y}0201000000Z" -out "$t/tls.crt" 2> /dev/null \
+        || { rm -rf "$t"; echo "openssl can't backdate a certificate (needs OpenSSL 3.4 or later)"; exit 1; }
+      kubectl create secret tls admission-ca -n "$KC_NS" --cert="$t/ca.crt" --key="$t/ca.key" > /dev/null
+      kubectl create secret tls admission-tls -n "$KC_NS" --cert="$t/tls.crt" --key="$t/tls.key" > /dev/null
+      rm -rf "$t"
+    fi
+    kubectl rollout status deployment/admission -n "$KC_NS" --timeout=180s
+    ca=$(kubectl get secret admission-ca -n "$KC_NS" -o jsonpath='{.data.tls\.crt}')
+
+    kubectl create namespace kc-vwh-004-shop --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl label namespace kc-vwh-004-shop kubecracked.dev/challenge=vwh-004 --overwrite > /dev/null
+    kubectl apply -n kc-vwh-004-shop -f - <<'YAML'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: shop
+    spec:
+      replicas: 2
+      selector:
+        matchLabels: {app: shop}
+      template:
+        metadata:
+          labels: {app: shop}
+        spec:
+          terminationGracePeriodSeconds: 1
+          containers:
+            - {name: shop, image: nginx:1.27-alpine}
+    YAML
+    kubectl rollout status deployment/shop -n kc-vwh-004-shop --timeout=120s
+    kubectl apply -f - <<YAML
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingWebhookConfiguration
+    metadata:
+      name: kc-vwh-004
+    webhooks:
+      - name: pods.kc-vwh-004.kubecracked.dev
+        clientConfig:
+          service: {name: admission, namespace: $KC_NS, path: /pods, port: 443}
+          caBundle: $ca
+        rules:
+          - operations: [CREATE]
+            apiGroups: [""]
+            apiVersions: [v1]
+            resources: [pods]
+        namespaceSelector:
+          matchLabels: {kubernetes.io/metadata.name: kc-vwh-004-shop}
+        sideEffects: None
+        admissionReviewVersions: [v1]
+        failurePolicy: Fail
+        timeoutSeconds: 5
+    YAML
+    # The overnight maintenance: every shop Pod is replaced.
+    kubectl delete pods -n kc-vwh-004-shop -l app=shop --wait=true > /dev/null
+    sleep 5
+    a=$(kubectl get deployment shop -n kc-vwh-004-shop -o jsonpath='{.status.availableReplicas}')
+    [ "${a:-0}" = 0 ] || { echo "shop Pods were recreated despite the expired certificate"; exit 1; }
+cleanup:
+  resources:
+    - {resource: validatingwebhookconfigurations, name: kc-vwh-004}
+  namespaces: [kc-vwh-004-shop]

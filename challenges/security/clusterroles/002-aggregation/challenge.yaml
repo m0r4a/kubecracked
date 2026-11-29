@@ -3,7 +3,7 @@ title: Aggregated ClusterRoles
 category: security
 resource: clusterroles
 type: rbac
-difficulty: 7
+difficulty: 6
 tags: [cka, cks]
 prereqs: [crole-001]
 description: |

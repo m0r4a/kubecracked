@@ -3,7 +3,7 @@ title: Only some keys, where they belong
 category: config
 resource: configmaps
 type: build
-difficulty: 4
+difficulty: 3
 tags:
 - cka
 - ckad

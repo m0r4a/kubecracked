@@ -1,0 +1,151 @@
+id: tokrev-002
+title: Prove who's calling, with a token meant for you
+category: security
+resource: tokenreviews
+resources: [serviceaccounts, clusterrolebindings, pods]
+type: build
+difficulty: 7
+tags: [cka, cks]
+prereqs: [tokrev-001, sa-003]
+description: |
+  Service `orders` in `kc-tokrev-002` (it runs as ServiceAccount `orders`) must know which workload calls it,
+  without shared passwords. The plan: each caller sends a Kubernetes-issued token **meant only for `orders`**, and
+  `orders` asks the API server to verify it with a TokenReview. Set it up:
+
+  - ServiceAccount `orders` may **create TokenReviews**, and nothing else is needed for that. Bind it with a
+    ClusterRoleBinding named `kc-tokrev-002-orders`.
+  - Pod `billing` (ServiceAccount `billing`) carries a token with audience **`orders`**, valid for **1 hour**, in
+    the file `/var/run/secrets/orders/token`. Its manifest is `billing.yaml` in your workspace.
+  - Verified by `orders` for the audience `orders`, that token authenticates as
+    `system:serviceaccount:kc-tokrev-002:billing`. The token `billing` uses for the API server must **not** be
+    accepted by `orders`.
+hints:
+  - "A TokenReview is created by the service that receives a token, so the service needs `create` on `tokenreviews` (group `authentication.k8s.io`). The built-in ClusterRole `system:auth-delegator` grants exactly that (and SubjectAccessReviews)."
+  - "A projected volume can request a ServiceAccount token with any `audience` and `expirationSeconds`. The default token in every Pod has the API server as its audience."
+  - "Verify it as `orders` would: create a TokenReview with `spec.token` and `spec.audiences: [orders]`, impersonating the ServiceAccount (`kubectl create --validate=false -f review.yaml -o yaml --as=system:serviceaccount:kc-tokrev-002:orders`; without `--validate=false`, kubectl tries to download the API schema as `orders`, which isn't allowed to)."
+docs:
+  - title: Managing Service Accounts
+    url: https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/
+    summary: Bound service account tokens, audiences, and the TokenReview API
+  - title: Configure Service Accounts for Pods
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#serviceaccount-token-volume-projection
+    summary: Request a token with your own audience and lifetime through a projected volume
+    explain: pods.spec.volumes.projected.sources.serviceAccountToken
+  - title: Authenticating
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
+    summary: How the API server authenticates tokens, and the TokenReview webhook flow
+files:
+  billing.yaml: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: billing
+    spec:
+      serviceAccountName: billing
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: billing
+          image: busybox:1.37
+          command: [sleep, "86400"]
+setup:
+  manifests: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: orders
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: billing
+solution:
+  notes: |
+    Two halves of workload identity with plain Kubernetes:
+
+    - **The caller** gets a token with its own audience from a projected volume:
+
+      ```yaml
+      volumes:
+        - name: orders-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: orders, expirationSeconds: 3600, path: token}
+      ```
+
+      mounted at `/var/run/secrets/orders`. The kubelet refreshes it before it expires. Because the audience is
+      `orders`, the token is useless against the API server or any other service, and vice versa.
+    - **The receiver** verifies it with a TokenReview (`spec.audiences: [orders]`), which needs `create` on
+      `tokenreviews`: `system:auth-delegator` is the standard ClusterRole for that.
+
+    The review returns `authenticated: true` with the caller's ServiceAccount as `user.username`. The default
+    API server token fails the same review, because its audience doesn't match.
+  script: |
+    kubectl create clusterrolebinding kc-tokrev-002-orders --clusterrole=system:auth-delegator --serviceaccount=kc-tokrev-002:orders
+    cat > "$KC_WORKSPACE/billing.yaml" <<'YAML'
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      name: billing
+    spec:
+      serviceAccountName: billing
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: billing
+          image: busybox:1.37
+          command: [sleep, "86400"]
+          volumeMounts:
+            - {name: orders-token, mountPath: /var/run/secrets/orders, readOnly: true}
+      volumes:
+        - name: orders-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: orders, expirationSeconds: 3600, path: token}
+    YAML
+    kubectl apply -n "$KC_NS" -f "$KC_WORKSPACE/billing.yaml"
+    kubectl wait pod/billing -n "$KC_NS" --for=condition=Ready --timeout=120s
+checks:
+  - name: orders can create TokenReviews through kc-tokrev-002-orders
+    type: script
+    run: |
+      kubectl get clusterrolebinding kc-tokrev-002-orders > /dev/null 2>&1 || { echo "ClusterRoleBinding kc-tokrev-002-orders doesn't exist"; exit 1; }
+      r=$(kubectl auth can-i create tokenreviews.authentication.k8s.io --as=system:serviceaccount:kc-tokrev-002:orders 2>/dev/null || true)
+      [ "$r" = yes ] || { echo "orders can't create TokenReviews"; exit 1; }
+  - name: orders can't do anything risky with it
+    type: can-i
+    as: system:serviceaccount:kc-tokrev-002:orders
+    verb: list
+    resource: secrets
+    namespace: ""
+    expect: false
+  - name: billing's token for orders is a 1-hour token with audience orders
+    resource: pods
+    objName: billing
+    timeout: 60s
+    assert:
+      - path: '.spec.volumes[*].projected.sources[?(@.serviceAccountToken.audience=="orders")].serviceAccountToken.expirationSeconds'
+        equals: 3600
+      - path: .spec.serviceAccountName
+        equals: billing
+      - path: .status.phase
+        equals: Running
+  - name: orders verifies billing's token as billing
+    type: script
+    timeout: 30s
+    run: |
+      t=$(kubectl exec -n "$KC_NS" billing -- cat /var/run/secrets/orders/token 2>/dev/null || true)
+      [ -n "$t" ] || { echo "billing has no /var/run/secrets/orders/token"; exit 1; }
+      out=$(printf '{"apiVersion":"authentication.k8s.io/v1","kind":"TokenReview","spec":{"token":"%s","audiences":["orders"]}}' "$t" \
+        | kubectl create --validate=false -f - -o jsonpath='{.status.authenticated} {.status.user.username}' --as=system:serviceaccount:kc-tokrev-002:orders 2>&1) || { echo "the TokenReview failed: $out"; exit 1; }
+      [ "$out" = "true system:serviceaccount:kc-tokrev-002:billing" ] || { echo "the review returned: $out"; exit 1; }
+  - name: billing's API server token is rejected by orders
+    type: script
+    timeout: 30s
+    run: |
+      t=$(kubectl exec -n "$KC_NS" billing -- cat /var/run/secrets/kubernetes.io/serviceaccount/token 2>/dev/null || true)
+      [ -n "$t" ] || exit 0
+      out=$(printf '{"apiVersion":"authentication.k8s.io/v1","kind":"TokenReview","spec":{"token":"%s","audiences":["orders"]}}' "$t" \
+        | kubectl create --validate=false -f - -o jsonpath='{.status.authenticated}' --as=system:serviceaccount:kc-tokrev-002:orders 2>&1 || true)
+      [ "$out" != true ] || { echo "orders accepted a token meant for the API server"; exit 1; }
+cleanup:
+  resources:
+    - {resource: clusterrolebindings, name: kc-tokrev-002-orders}

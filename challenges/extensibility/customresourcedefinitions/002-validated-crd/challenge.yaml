@@ -3,7 +3,7 @@ title: A production-grade CRD
 category: extensibility
 resource: customresourcedefinitions
 type: build
-difficulty: 7
+difficulty: 6
 tags: [cka, ckad]
 prereqs: [crd-001]
 description: |

@@ -1,0 +1,124 @@
+id: apisvc-002
+title: The namespace that waits for a dead addon
+category: extensibility
+resource: apiservices
+resources: [namespaces]
+type: troubleshoot
+difficulty: 6
+tags: [cka]
+namespace: ""
+prereqs: [apisvc-001]
+description: |
+  Namespace `kc-apisvc-002-old` was deleted an hour ago and is still `Terminating`. Around the same time,
+  `kubectl api-resources` started ending with an error about a group nobody recognises. The team that ran a
+  custom metrics addon in `kc-apisvc-002-addon` says they uninstalled it last month.
+
+  Make `kc-apisvc-002-old` finish deleting **properly**: everything that was in it must really be gone, not
+  just hidden. `kubectl api-resources` must complete without errors again. The empty namespace
+  `kc-apisvc-002-addon` stays.
+hints:
+  - "`kubectl get namespace kc-apisvc-002-old -o yaml` explains itself: read `status.conditions`. Then look at the error at the end of `kubectl api-resources`."
+  - "Before deleting a namespace, Kubernetes must list every namespaced resource type to delete its contents, including types served by aggregated API servers. `kubectl get apiservices` shows which one is `False`, and why."
+  - "The addon is gone but its `APIService` registration isn't. Delete the registration; the namespace controller retries on its own. Removing the namespace's finalizer by hand would leave its objects behind in etcd."
+docs:
+  - title: Namespaces walkthrough
+    url: https://kubernetes.io/docs/tasks/administer-cluster/namespaces/
+    summary: How namespaces are created and deleted, and what happens to their contents
+    explain: namespaces.status.conditions
+  - title: Kubernetes API Aggregation Layer
+    url: https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/
+    summary: How APIService objects register extra API servers, and what happens when one is unavailable
+  - title: Using Finalizers to Control Deletion
+    url: https://kubernetes.io/blog/2021/05/14/using-finalizers-to-control-deletion/
+    summary: Why forcing a finalizer off is dangerous, with the namespace case as an example
+setup:
+  script: |
+    for ns in kc-apisvc-002-addon kc-apisvc-002-old; do
+      kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+      kubectl label namespace "$ns" kubecracked.dev/challenge=apisvc-002 --overwrite > /dev/null
+    done
+    kubectl apply -f - <<'YAML'
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: custom-metrics
+      namespace: kc-apisvc-002-addon
+    spec:
+      selector: {app: custom-metrics}
+      ports: [{port: 443, targetPort: 6443}]
+    ---
+    apiVersion: apiregistration.k8s.io/v1
+    kind: APIService
+    metadata:
+      name: v1beta1.kc-metrics.example.com
+    spec:
+      group: kc-metrics.example.com
+      version: v1beta1
+      groupPriorityMinimum: 100
+      versionPriority: 100
+      insecureSkipTLSVerify: true
+      service:
+        name: custom-metrics
+        namespace: kc-apisvc-002-addon
+        port: 443
+    ---
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: billing-export
+      namespace: kc-apisvc-002-old
+    data:
+      state: "exported"
+    YAML
+    for _ in $(seq 1 30); do
+      a=$(kubectl get apiservice v1beta1.kc-metrics.example.com -o jsonpath='{.status.conditions[?(@.type=="Available")].status}')
+      [ "$a" = False ] && break
+      sleep 2
+    done
+    [ "$a" = False ] || { echo "the APIService isn't reported unavailable"; exit 1; }
+    kubectl delete namespace kc-apisvc-002-old --wait=false > /dev/null
+    for _ in $(seq 1 30); do
+      c=$(kubectl get namespace kc-apisvc-002-old -o jsonpath='{.status.conditions[?(@.type=="NamespaceDeletionDiscoveryFailure")].status}' 2>/dev/null || true)
+      [ "$c" = True ] && break
+      sleep 2
+    done
+    [ "$c" = True ] || { echo "kc-apisvc-002-old isn't stuck on discovery"; exit 1; }
+solution:
+  notes: |
+    To delete a namespace, the namespace controller lists every namespaced resource type the API offers and
+    deletes each one inside it. An `APIService` adds a group served by another API server; when that server is
+    unavailable, discovery of the group fails, and the controller refuses to finish (condition
+    `NamespaceDeletionDiscoveryFailure`): it can't prove the namespace is empty. The same failing group is the
+    error at the end of `kubectl api-resources`.
+
+    The addon was uninstalled but its `APIService` `v1beta1.kc-metrics.example.com` was left behind. Delete it;
+    discovery is clean again and the namespace finishes within seconds, deleting `billing-export` with it.
+    Removing `kubernetes` from the namespace's `spec.finalizers` by hand would also make it disappear, but its
+    objects would stay in etcd, invisible, and come back if a namespace with the same name is created.
+  script: |
+    kubectl delete apiservice v1beta1.kc-metrics.example.com
+    kubectl wait --for=delete namespace/kc-apisvc-002-old --timeout=120s
+checks:
+  - name: kc-apisvc-002-old is gone
+    resource: namespaces
+    objName: kc-apisvc-002-old
+    timeout: 120s
+    absent: true
+  - name: its contents were really deleted
+    type: script
+    run: |
+      if kubectl get configmap billing-export -n kc-apisvc-002-old > /dev/null 2>&1; then
+        echo "ConfigMap billing-export still exists in etcd: the namespace was forced away, not deleted"; exit 1
+      fi
+  - name: kubectl api-resources completes without errors
+    type: script
+    timeout: 60s
+    run: |
+      out=$(kubectl api-resources -o name 2>&1 > /dev/null) || { echo "$(echo "$out" | tail -1)"; exit 1; }
+  - name: kc-apisvc-002-addon still exists
+    resource: namespaces
+    objName: kc-apisvc-002-addon
+cleanup:
+  resources:
+    - {resource: apiservices, name: v1beta1.kc-metrics.example.com}
+  namespaces: [kc-apisvc-002-old, kc-apisvc-002-addon]

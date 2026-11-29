@@ -1,0 +1,110 @@
+id: role-013
+title: Applied without errors, forbidden anyway
+category: security
+resource: roles
+resources: [rolebindings]
+type: fix
+difficulty: 3
+tags: [cka, ckad]
+prereqs: [role-001]
+description: |
+  The dashboard in `kc-role-013` runs as ServiceAccount `dashboard`. Its RBAC is in `rbac.yaml` in your
+  workspace, and `kubectl apply -f rbac.yaml` succeeds without a single warning. Yet the dashboard gets
+  `Forbidden` for everything it tries.
+
+  Fix `rbac.yaml` and apply it, so that `dashboard` can, in `kc-role-013`:
+
+  - `get`, `list` and `watch` **deployments**;
+  - `get` the **logs** of Pods (`pods/log`).
+
+  And nothing more: it still can't `delete` deployments or `create` pods.
+hints:
+  - "`kubectl auth can-i --list --as=system:serviceaccount:kc-role-013:dashboard -n kc-role-013` shows what it really has. RBAC accepts rules that match nothing: there's no validation of names."
+  - "Everything in a rule is matched as an exact, case-sensitive string: verbs are lowercase, resources are plural, and each resource lives in one API group (`kubectl api-resources` shows it)."
+  - "Three mistakes: a verb with a capital letter, a singular resource name, and deployments in the core group (`\"\"`) instead of `apps`. Logs are the subresource `pods/log`."
+docs:
+  - title: Using RBAC Authorization
+    url: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+    summary: Rules, verbs, resources, API groups and subresources such as pods/log
+    explain: roles.rules.apiGroups
+  - title: Checking API access
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authorization/#checking-api-access
+    summary: kubectl auth can-i, including --list and --as
+files:
+  rbac.yaml: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: dashboard
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: dashboard
+    rules:
+      - apiGroups: [""]
+        resources: [deployments]
+        verbs: [Get, list, watch]
+      - apiGroups: [""]
+        resources: [pod/log]
+        verbs: [get]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: dashboard
+    roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: dashboard}
+    subjects:
+      - {kind: ServiceAccount, name: dashboard}
+setup:
+  script: |
+    kubectl apply -n "$KC_NS" -f "$KC_WORKSPACE/rbac.yaml" > /dev/null
+solution:
+  notes: |
+    The API server validates a Role's structure, not its contents: any string is a valid verb, resource or group,
+    so a typo grants nothing and nobody warns you. Three of them here:
+
+    - `Get` isn't `get`: verbs are lowercase.
+    - Deployments are in the `apps` group, not the core group `""`.
+    - `pod/log` isn't `pods/log`: resources are plural, and the subresource follows a slash.
+
+    `kubectl auth can-i --list --as=system:serviceaccount:kc-role-013:dashboard` shows the effective permissions,
+    which is the quickest way to spot a rule that matches nothing.
+  script: |
+    sed -i 's/verbs: \[Get, list, watch\]/verbs: [get, list, watch]/; s#resources: \[pod/log\]#resources: [pods/log]#' "$KC_WORKSPACE/rbac.yaml"
+    sed -i '0,/apiGroups: \[""\]/s//apiGroups: [apps]/' "$KC_WORKSPACE/rbac.yaml"
+    kubectl apply -n "$KC_NS" -f "$KC_WORKSPACE/rbac.yaml"
+checks:
+  - name: dashboard can get, list and watch deployments
+    type: script
+    run: |
+      for v in get list watch; do
+        r=$(kubectl auth can-i "$v" deployments.apps --as=system:serviceaccount:kc-role-013:dashboard -n "$KC_NS" 2>/dev/null || true)
+        [ "$r" = yes ] || { echo "dashboard can't $v deployments"; exit 1; }
+      done
+  - name: dashboard can read Pod logs
+    type: can-i
+    as: system:serviceaccount:kc-role-013:dashboard
+    verb: get
+    resource: pods
+    subresource: log
+    expect: true
+  - name: dashboard can't delete deployments
+    type: can-i
+    as: system:serviceaccount:kc-role-013:dashboard
+    verb: delete
+    resource: deployments
+    group: apps
+    expect: false
+  - name: dashboard can't create pods
+    type: can-i
+    as: system:serviceaccount:kc-role-013:dashboard
+    verb: create
+    resource: pods
+    expect: false
+  - name: rbac.yaml is what's applied
+    type: script
+    run: |
+      if ! out=$(kubectl diff -n "$KC_NS" -f "$KC_WORKSPACE/rbac.yaml" 2>&1); then
+        echo "the cluster differs from rbac.yaml: $(echo "$out" | grep '^[-+] ' | head -4 | tr '\n' ' ')"; exit 1
+      fi

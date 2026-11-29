@@ -3,7 +3,7 @@ title: Onboard a user with a client certificate
 category: security
 resource: certificatesigningrequests
 type: imperative
-difficulty: 7
+difficulty: 5
 tags: [cka, cks]
 prereqs: [role-002]
 description: |

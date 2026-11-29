@@ -3,7 +3,7 @@ title: A binary file in a ConfigMap
 category: config
 resource: configmaps
 type: build
-difficulty: 4
+difficulty: 3
 tags:
 - ckad
 prereqs:
